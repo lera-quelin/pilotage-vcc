@@ -1,360 +1,1379 @@
 #!/usr/bin/env python3
-"""VCC Collector — Tourne sur GitHub Actions (job long-lived 4h50).
-Scrape Vonage toutes les 1 secondes, push vers Cloudflare Worker.
-
-Optimisé pour :
-- Cache Playwright (setup ~10s au lieu de 60s)
-- Auth persistée (re-auth toutes les 30 min si besoin)
-- Auto-release inclus (POST vers Vonage API)
-- Push données vers Worker à chaque tick
-
-Variables d'environnement :
-- VONAGE_USER / VONAGE_PASS : credentials Vonage
-- CLOUDFLARE_API_URL : URL du Worker (ex: https://pilotage-vcc.user.workers.dev)
-- PUSH_API_KEY : clé API pour pousser vers le Worker
-- TICK_INTERVAL : secondes entre chaque scrape (défaut: 1)
-- MAX_RUNTIME_S : durée max avant exit (défaut: 17400 = 4h50)
+"""
+VCC Collector — Version Cloud (Basé à 100% sur pilot.py original)
+Conserve : Flash QS complet, Automatisation avancée, DMT API, Warmup, Scraping.
+Auth : Fonction login robuste de collector.py original (Azure AD, AngularJS).
 """
 
-import asyncio, json, os, time, re, sys
-from datetime import datetime, timezone, timedelta
-from playwright.async_api import async_playwright
+import asyncio, json, logging, re, sys, time, uuid, os, unicodedata, calendar
+from collections import deque
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse, parse_qsl, urlencode
+try:
+    from zoneinfo import ZoneInfo
+    PARIS_TZ = ZoneInfo("Europe/Paris")
+except Exception:
+    PARIS_TZ = timezone(timedelta(hours=1))
+
+from playwright.async_api import async_playwright, Page
 import httpx
 
 # ═══ Config ═══
-VONAGE_USER = os.environ.get("VONAGE_USER", "rlerajacquelin@fr.auchan.com")
-VONAGE_PASS = os.environ.get("VONAGE_PASS", "r30T10A199604.")
-WORKER_URL = os.environ.get("CLOUDFLARE_API_URL", "")
-PUSH_KEY = os.environ.get("PUSH_API_KEY", "")
-TICK_INTERVAL = float(os.environ.get("TICK_INTERVAL", "1"))
+VONAGE_USER = os.environ.get("VONAGE_USER") or ""
+VONAGE_PASS = os.environ.get("VONAGE_PASS") or ""
+WORKER_URL = os.environ.get("CLOUDFLARE_API_URL") or ""
+PUSH_KEY = os.environ.get("PUSH_API_KEY") or ""
+TICK_INTERVAL = float(os.environ.get("TICK_INTERVAL", "2"))
 MAX_RUNTIME_S = int(os.environ.get("MAX_RUNTIME_S", "17400"))
+# 90 secondes = 960 écritures/jour (reste sous la limite KV de 1000/jour)
+PUSH_INTERVAL = float(os.environ.get("PUSH_INTERVAL", "90.0"))
+# Tirage des commandes du dashboard (skills, réglages) : 10 s ≈ 26k lectures KV/jour
+PULL_INTERVAL = float(os.environ.get("PULL_INTERVAL", "10.0"))
 
-PARIS_TZ = timezone(+1)
+if not all([VONAGE_USER, VONAGE_PASS, WORKER_URL, PUSH_KEY]):
+    print("❌ Secrets manquants"); sys.exit(1)
+
+TEAM_URL = "https://emea.cc.vonage.com/CallCentre/portal/teamdashboards/2aafc04d-2682-453a-9a54-b2399ba04035?FilterSet=test&density=compact"
+RTA_URL  = "https://emea.cc.vonage.com/CallCentre/portal/dashboards/438cbecf-3391-48c0-aace-51f0eccd8250?density=compact"
 API_BASE = "https://emea.api.newvoicemedia.com"
-TEAM_DASH = "https://emea.cc.vonage.com/CallCentre/portal/teamdashboards/2aafc04d-2682-453a-9a54-b2399ba04035?FilterSet=test&density=compact"
-RTA_DASH = "https://emea.cc.vonage.com/CallCentre/portal/dashboards/438cbecf-3391-48c0-aace-51f0eccd8250?density=compact"
-STATS_HEADERS = {
-    "accept": "application/vnd.newvoicemedia.v3+json",
-    "content-type": "application/json",
-    "x-external-id": "CC-Dashboards",
-    "x-requested-with": "XMLHttpRequest",
+CONTAINER_CACHE_TTL = 300
+
+COMPETENCIES = {
+    "HYPER": ["FNR","QUALITE","RED","SUPER","THYPER","TSUPER","UPROXY","A2PAS","MYAUCHAN","TQUALITE","HYPER","AUCHAN GO"],
+    "AFR":   ["TAUCHANFR","AFR"],
+    "DRIVE": ["TDRIVE","DRIVE"],
+    "SAV":   ["RED SAV","SAV","SAVED","TSAV"],
+    "BCN":   ["BARCELONE FR"],
+    "MAIL":  ["C Case","C A320","C Auchan GO","C Defi Waaoh","C Repartition Auchan Drive","C Repartition Auchan FR","C Repartition Hyper","C Repartition SAV"],
 }
 
-# Config automation (auto-release)
-AUTO_CFG = {"enabled": True, "wrap_max_s": 45, "na_delay_s": 0, "rejected_delay_s": 5}
-PAUSE_CATS = {"Away"}
-PAUSE_SKIP = {"Connexion"}
-WORK_CATS = {"Ready"}
-RELEASE_SKIP = {"connected", "held", "alerting", "reserved", "dialing", "ringing", "consulting", "transferring"}
-PRESENCE_READY_ID = "734966bb-e646-46c3-a122-617765e92f89"
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(levelname)s: %(message)s", handlers=[logging.StreamHandler(sys.stdout)])
+log = logging.getLogger("collector")
 
+FLASH_QUEUE_COMP = {"Hyper": "HYPER", "AFR": "AFR", "Drive": "DRIVE", "SAV": "SAV", "C2E": "HYPER", "SAM": "SAV"}
+DMT_TARGETS = {"HYPER": 300, "AFR": 350, "DRIVE": 343, "SAV": 382, "MAIL": 514}
+ALERT_QUEUE_COMP = {"Hyper": "HYPER", "AFR": "AFR", "Drive": "DRIVE", "SAV": "SAV", "C2E": "HYPER", "SAM": "SAV", "BCN FR": "MAIL", "BCN EN": "MAIL"}
 
-def _now_paris(): return datetime.now(PARIS_TZ)
-def _start_of_day_utc():
-    n = _now_paris()
-    s = n.replace(hour=0, minute=0, second=0, microsecond=0)
-    return s.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+STATS_HEADERS = {"accept": "application/vnd.newvoicemedia.v3+json", "content-type": "application/json", "x-external-id": "CC-Dashboards", "x-requested-with": "XMLHttpRequest"}
+INTERACTIONS_HEADERS = {"accept": "application/vnd.newvoicemedia.v5+json", "x-nvm-application": "TeamDashboardsUI"}
+PRESENCE_HEADERS = {"accept": "application/vnd.newvoicemedia.v1+json", "x-nvm-application": "TeamDashboardsUI"}
 
-def _dur_s(txt):
+def _ns(s) -> str:
+    t = unicodedata.normalize("NFD", str(s or "")).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[\s_\-]+", " ", t).strip()
+
+def _dur_s(txt) -> int | None:
     m = re.findall(r"(\d+)\s*([dhms])", str(txt or "").lower())
     if not m: return None
     mult = {"d": 86400, "h": 3600, "m": 60, "s": 1}
     return sum(int(n) * mult[u] for n, u in m)
 
-def _ns(s):
-    import unicodedata
-    t = unicodedata.normalize("NFD", str(s or "")).encode("ascii","ignore").decode().lower()
-    return re.sub(r"[\s_\-]+", " ", t).strip()
+def _start_of_day_utc_iso():
+    n = datetime.now(PARIS_TZ)
+    s = n.replace(hour=0, minute=0, second=0, microsecond=0)
+    return s.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
-def _is_offline(s):
-    n = _ns(s)
-    return n.startswith("deconnexion") or n in ("logout", "offline", "logged out")
+# ═══════════════════════════════════════════════════════════════════════
+#  FLASH QS (Code original complet)
+# ═══════════════════════════════════════════════════════════════════════
+class FlashQS:
+    def __init__(self, prev_path: Path, manual_path: Path, snapshots_path: Path | None = None):
+        self.prev_path = prev_path
+        self.manual_path = manual_path
+        self.snapshots_path = snapshots_path or (prev_path.parent / "flash_qs_snapshots.json")
+        self.prev = self._load_prev()
+        self.manual = self._load_manual()
+        self.snapshots: dict[str, list] = {c: [None]*self.creneaux_count for c in self.competencies}
+        self.last_snap_cre_idx = -1
+        self.current_cumuls: dict[str, dict[str, int]] = {c: {"offered": 0, "answered": 0} for c in self.competencies}
+        self.last_queues_seen_at = 0.0
+        self._dmt_api_last = 0.0
+        self._load_snapshots()
 
-def _is_rejected(s):
-    n = _ns(s)
-    return n.startswith("rejected") or "callrejected" in n or n == "unexpected" or "noanswer" in n or "notaccepted" in n.replace(" ","")
+    def _load_prev(self) -> dict:
+        try: return json.loads(self.prev_path.read_text(encoding="utf-8"))
+        except Exception as e:
+            log.warning("[FLASH-QS] prévisions non chargées (%s)", e)
+            return {"start_hour_paris": 8, "start_minute_paris": 0, "creneaux_count": 13, "creneau_minutes": 60, "competencies": ["HYPER","AFR","DRIVE","SAV"], "daily_previsions": {}, "weight_matrix": {"weekday": [], "sunday": []}, "capacitaire_slots": []}
 
-
-async def api_fetch(page, path, method="GET", body=None):
-    url = API_BASE + path
-    js = """
-    async ([url, method, body, headers]) => {
-        const opts = {method, credentials: 'include', headers: headers || {}};
-        if (body) opts.body = JSON.stringify(body);
-        try {
-            const r = await fetch(url, opts);
-            const text = await r.text();
-            let data = null; try { data = JSON.parse(text); } catch(e) { data = text; }
-            return {ok: r.ok, status: r.status, data};
-        } catch(e) { return {ok: false, error: String(e), status: 0}; }
-    }
-    """
-    return await page.evaluate(js, [url, method, body, dict(STATS_HEADERS)])
-
-
-async def login(context):
-    page = await context.new_page()
-    try:
-        await page.goto("https://emea.cc.vonage.com/CallCentre/portal", timeout=30000)
-        await page.wait_for_load_state("networkidle", timeout=15000)
-        if "/portal/" in page.url and "login" not in page.url.lower():
-            return True
+    def _load_manual(self) -> dict:
         try:
-            await page.fill('input[type="email"], input[name="username"], #username', VONAGE_USER, timeout=5000)
-            await page.fill('input[type="password"], input[name="password"], #password', VONAGE_PASS, timeout=5000)
-            await page.click('button[type="submit"], #submit, .login-btn', timeout=5000)
-            await page.wait_for_load_state("networkidle", timeout=20000)
+            if self.manual_path.exists(): return json.loads(self.manual_path.read_text(encoding="utf-8"))
+            return {}
+        except: return {}
+
+    def _save_manual(self):
+        try: self.manual_path.write_text(json.dumps(self.manual, indent=2, ensure_ascii=False), encoding="utf-8")
         except: pass
-        ok = "portal" in page.url and "login" not in page.url.lower()
-        return ok
-    finally:
-        await page.close()
 
+    def _load_snapshots(self):
+        try:
+            if not self.snapshots_path.exists(): return
+            d = json.loads(self.snapshots_path.read_text(encoding="utf-8"))
+            if d.get("date") != self._today_paris(): return
+            idx = int(d.get("last_snap_cre_idx", -1))
+            if idx >= 0 and idx < self.creneaux_count: self.last_snap_cre_idx = idx
+            cc = d.get("current_cumuls") or {}
+            for comp in self.competencies:
+                if comp in cc and isinstance(cc[comp], dict): self.current_cumuls[comp].update(cc[comp])
+            snaps = d.get("snapshots") or {}
+            for comp in self.competencies:
+                if comp in snaps and isinstance(snaps[comp], list):
+                    for i, s in enumerate(snaps[comp]):
+                        if i < self.creneaux_count and isinstance(s, dict): self.snapshots[comp][i] = s
+        except Exception as e:
+            log.warning("[FLASH-QS] chargement snapshots échoué (%s)", e)
 
-async def scrape_agents(page):
-    js = """
-    () => {
-        const trs = document.querySelectorAll('table#agent-table tbody tr[data-testid^="row-"]');
-        const agents = [];
-        trs.forEach(tr => {
-            const rowUuid = tr.getAttribute('data-testid') || '';
-            const isUuid = /^row-[0-9a-f]{8}-/.test(rowUuid);
-            const cells = tr.querySelectorAll('td');
-            if (cells.length < 5) return;
-            function ext(td) {
-                const cl = td.querySelectorAll('.clone');
-                return cl.length > 1 ? cl[cl.length-1].textContent.trim() : td.textContent.trim();
+    def _save_snapshots(self):
+        try:
+            data = {"date": self._today_paris(), "saved_at": self._now_paris().isoformat(), "last_snap_cre_idx": self.last_snap_cre_idx, "current_cumuls": {c: dict(self.current_cumuls[c]) for c in self.competencies}, "snapshots": {c: self.snapshots[c] for c in self.competencies}}
+            self.snapshots_path.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        except: pass
+
+    # ─── 🔥 Édition distante (index.html → Worker → collector) ───
+    def set_manual(self, comp, creneau_idx, field, value):
+        try:
+            if comp not in self.competencies: return False
+            if not (0 <= int(creneau_idx) < self.creneaux_count): return False
+            if field not in ("offered", "answered", "answered_lt60"): return False
+            self.manual.setdefault(comp, {}).setdefault(str(int(creneau_idx)), {})[field] = value
+            self._save_manual()
+            return True
+        except Exception as e:
+            log.warning("[FLASH-QS] set_manual KO: %s", str(e)[:80]); return False
+
+    def clear_manual(self, comp, creneau_idx, field=None):
+        try:
+            if comp not in self.manual: return False
+            removed = False
+            if field:
+                if str(creneau_idx) in self.manual.get(comp, {}) and field in self.manual[comp][str(creneau_idx)]:
+                    del self.manual[comp][str(creneau_idx)][field]; removed = True
+                    if not self.manual[comp][str(creneau_idx)]: del self.manual[comp][str(creneau_idx)]
+            else:
+                if str(creneau_idx) in self.manual.get(comp, {}):
+                    del self.manual[comp][str(creneau_idx)]; removed = True
+            if not self.manual.get(comp): self.manual.pop(comp, None)
+            self._save_manual()
+            return removed
+        except Exception as e:
+            log.warning("[FLASH-QS] clear_manual KO: %s", str(e)[:80]); return False
+
+    def clear_all_manual(self) -> int:
+        count = sum(len(v) for v in (self.manual or {}).values())
+        self.manual = {}
+        self._save_manual()
+        return count
+
+    def update_prev_capa(self, previsions=None, capacitaire=None) -> bool:
+        changed = False
+        if previsions and isinstance(previsions, dict):
+            for comp, vals in previsions.items():
+                if comp in self.competencies and isinstance(vals, list) and len(vals) == self.creneaux_count:
+                    self.prev.setdefault("previsions", {})[comp] = [int(v) for v in vals]; changed = True
+        if capacitaire and isinstance(capacitaire, dict):
+            for comp, vals in capacitaire.items():
+                if comp in self.competencies and isinstance(vals, list) and len(vals) == self.creneaux_count:
+                    self.prev.setdefault("capacitaire", {})[comp] = [int(v) for v in vals]; changed = True
+        if changed:
+            try: self.prev_path.write_text(json.dumps(self.prev, indent=2, ensure_ascii=False), encoding="utf-8")
+            except Exception as e: log.warning("[FLASH-QS] sauvegarde prévisions KO: %s", str(e)[:80])
+        return changed
+
+    def reload_prev(self):
+        self.prev = self._load_prev()
+        self.snapshots = {c: [None]*self.creneaux_count for c in self.competencies}
+        self.last_snap_cre_idx = -1
+        self._load_snapshots()
+
+    @property
+    def creneaux_count(self) -> int: return int(self.prev.get("creneaux_count", 13))
+    @property
+    def creneau_minutes(self) -> int: return int(self.prev.get("creneau_minutes", 60))
+    @property
+    def start_hour_paris(self) -> int: return int(self.prev.get("start_hour_paris", 8))
+    @property
+    def start_minute_paris(self) -> int: return int(self.prev.get("start_minute_paris", 0))
+    @property
+    def competencies(self) -> list[str]: return list(self.prev.get("competencies", ["HYPER","AFR","DRIVE","SAV"]))
+
+    def _now_paris(self) -> datetime: return datetime.now(PARIS_TZ)
+    def _today_paris(self) -> str: return self._now_paris().strftime('%Y-%m-%d')
+    def _is_sunday(self) -> bool: return self._now_paris().weekday() == 6
+    
+    def _start_today_paris(self) -> datetime:
+        n = self._now_paris(); return n.replace(hour=self.start_hour_paris, minute=self.start_minute_paris, second=0, microsecond=0)
+        
+    def creneau_start_paris(self, idx: int) -> datetime: return self._start_today_paris() + timedelta(minutes=self.creneau_minutes * idx)
+    
+    def current_creneau_idx(self) -> int:
+        elapsed_min = (self._now_paris() - self._start_today_paris()).total_seconds() / 60.0
+        if elapsed_min < 0: return -1
+        return min(int(elapsed_min // self.creneau_minutes), self.creneaux_count - 1)
+
+    def _get_daily_prev(self) -> dict:
+        daily = self.prev.get("daily_previsions", {}); today = self._today_paris()
+        if today in daily: return daily[today]
+        if daily: return daily[min(daily.keys(), key=lambda d: abs(datetime.strptime(d, '%Y-%m-%d') - self._now_paris()))]
+        return {c: 0 for c in self.competencies}
+
+    def _get_weight_slots(self) -> list:
+        wm = self.prev.get("weight_matrix", {}); return wm.get("sunday" if self._is_sunday() else "weekday", wm.get("weekday", []))
+
+    def _compute_creneau_prev(self, comp: str, creneau_idx: int) -> int:
+        daily_vol = self._get_daily_prev().get(comp, 0); slots = self._get_weight_slots()
+        w1 = slots[creneau_idx * 2].get(comp, 0) if creneau_idx * 2 < len(slots) else 0
+        w2 = slots[creneau_idx * 2 + 1].get(comp, 0) if creneau_idx * 2 + 1 < len(slots) else 0
+        return round(daily_vol * (w1 + w2))
+
+    def _compute_creneau_capa(self, comp: str, creneau_idx: int) -> int:
+        capa_slots = self.prev.get("capacitaire_slots", [])
+        c1 = capa_slots[creneau_idx * 2].get(comp, 0) if creneau_idx * 2 < len(capa_slots) else 0
+        c2 = capa_slots[creneau_idx * 2 + 1].get(comp, 0) if creneau_idx * 2 + 1 < len(capa_slots) else 0
+        return c1 + c2
+
+    @property
+    def previsions(self) -> dict[str, list[int]]:
+        if "daily_previsions" not in self.prev and "previsions" in self.prev: return self.prev.get("previsions", {})
+        return {comp: [self._compute_creneau_prev(comp, i) for i in range(self.creneaux_count)] for comp in self.competencies}
+
+    @property
+    def capacitaire(self) -> dict[str, list[int]]:
+        if "capacitaire_slots" not in self.prev and "capacitaire" in self.prev: return self.prev.get("capacitaire", {})
+        return {comp: [self._compute_creneau_capa(comp, i) for i in range(self.creneaux_count)] for comp in self.competencies}
+
+    def update_from_queues(self, queues: list[dict]):
+        if not queues: return
+        self.last_queues_seen_at = time.time()
+        for comp in self.competencies:
+            queue_names = [k for k, v in FLASH_QUEUE_COMP.items() if v == comp]
+            q = next((qq for qq in queues if (qq.get("name", "") or "").strip() in queue_names), None)
+            if q:
+                try:
+                    off = int(q.get("offered", 0) or 0); ans = int(q.get("answered", 0) or 0)
+                    self.current_cumuls[comp]["offered"] = off; self.current_cumuls[comp]["answered"] = ans
+                except: off, ans = self.current_cumuls[comp].get("offered", 0), self.current_cumuls[comp].get("answered", 0)
+                sl = q.get("serviceLevel"); sla_pct = None
+                if sl is not None:
+                    try:
+                        sl_str = str(sl).strip().rstrip('%').replace(',', '.').replace(' ', '')
+                        sla_pct = round(float(sl_str), 1) if sl_str else None
+                        self.current_cumuls[comp]["sla"] = sla_pct
+                    except: pass
+                if sla_pct is not None: self.current_cumuls[comp]["answered_lt60"] = round(sla_pct * off / 100)
+                aht = q.get("avgHandleTime")
+                if aht is not None:
+                    aht_secs = _dur_s(str(aht))
+                    if aht_secs and aht_secs > 0: self.current_cumuls[comp]["dmt_actual"] = aht_secs
+        cur_idx = self.current_creneau_idx()
+        if cur_idx < 0: return
+        if cur_idx > self.last_snap_cre_idx:
+            for comp in self.competencies:
+                self.snapshots[comp][cur_idx] = {"ts": self._now_paris().isoformat(), "offered": self.current_cumuls[comp]["offered"], "answered": self.current_cumuls[comp]["answered"], "answered_lt60": self.current_cumuls[comp].get("answered_lt60", 0), "sla": self.current_cumuls[comp].get("sla"), "dmt_actual": self.current_cumuls[comp].get("dmt_actual")}
+            for missing_idx in range(self.last_snap_cre_idx + 1, cur_idx):
+                if self.snapshots[self.competencies[0]][missing_idx] is None:
+                    for comp in self.competencies:
+                        self.snapshots[comp][missing_idx] = {"ts": self.creneau_start_paris(missing_idx).isoformat(), "offered": self.current_cumuls[comp]["offered"], "answered": self.current_cumuls[comp]["answered"], "dmt_actual": self.current_cumuls[comp].get("dmt_actual")}
+            self.last_snap_cre_idx = cur_idx
+        self._save_snapshots()
+
+    async def refresh_dmt_from_api(self, container) -> bool:
+        now = time.time()
+        if now - self._dmt_api_last < 30.0: return True
+        self._dmt_api_last = now
+        start_iso = _start_of_day_utc_iso()
+        all_items = []
+        for page in range(1, 4):
+            path = f"/stats/agent-activities/interactions?include=Processed&start={start_iso}&limit=5000&page={page}"
+            try: r = await _api_fetch(container, path, "GET", None, timeout=15, extra_headers=STATS_HEADERS)
+            except: break
+            if not r.get("ok") or not isinstance(r.get("data"), dict): break
+            all_items.extend(r["data"].get("items") or [])
+            if page >= int(r["data"].get("meta", {}).get("pageCount", 1) or 1): break
+        
+        agent_comp_map = {}
+        for a in STATE.get("agents", []):
+            aid = str(a.get("agentNumber") or "")
+            skills = {str(x).strip() for x in (a.get("skills") or [])}
+            for comp, req in COMPETENCIES.items():
+                if comp in skills or any(s in req for s in skills):
+                    agent_comp_map[aid] = comp; break
+        comp_stats = {}
+        for item in all_items:
+            aid = str(item.get("agentId") or ""); comp = agent_comp_map.get(aid)
+            if not comp: continue
+            if (item.get("interaction") or {}).get("direction", "").lower() == "outbound": continue
+            state = item.get("state") or item.get("category") or ""; dur = item.get("duration") or 0
+            if comp not in comp_stats: comp_stats[comp] = [0, 0]
+            if state == "Connected" and item.get("status") == "Completed":
+                comp_stats[comp][0] += int(dur); comp_stats[comp][1] += 1
+            elif state == "Wrap": comp_stats[comp][0] += int(dur)
+        
+        for comp in self.competencies:
+            s = comp_stats.get(comp)
+            if s and s[1] > 0:
+                aht_s = int(round(s[0] / 1000 / s[1]))
+                if aht_s > 0: self.current_cumuls[comp]["dmt_actual"] = aht_s
+        return True
+
+    def _creneau_cumul(self, comp: str, idx: int) -> dict:
+        mo = self.manual.get(comp, {}).get(str(idx), {})
+        cur_idx = self.current_creneau_idx()
+        cum_off, cum_ans, cum_lt60 = mo.get("offered"), mo.get("answered"), mo.get("answered_lt60")
+        if cum_off is not None and cum_ans is not None and cum_lt60 is not None:
+            return {"offered": int(cum_off), "answered": int(cum_ans), "answered_lt60": int(cum_lt60)}
+        snap_end = self.snapshots[comp][idx + 1] if idx + 1 < self.creneaux_count else None
+        if snap_end is None and idx == cur_idx:
+            snap_end = {"offered": self.current_cumuls[comp]["offered"], "answered": self.current_cumuls[comp]["answered"], "answered_lt60": self.current_cumuls[comp].get("answered_lt60", 0)}
+        if snap_end:
+            off, ans, lt60 = int(snap_end.get("offered", 0)), int(snap_end.get("answered", 0)), int(snap_end.get("answered_lt60", 0))
+            if cum_off is not None: off = int(cum_off)
+            if cum_ans is not None: ans = int(cum_ans)
+            if cum_lt60 is not None: lt60 = int(cum_lt60)
+            return {"offered": off, "answered": ans, "answered_lt60": lt60}
+        snap_start = self.snapshots[comp][idx] if idx < len(self.snapshots[comp]) else None
+        if snap_start:
+            off, ans, lt60 = int(snap_start.get("offered", 0)), int(snap_start.get("answered", 0)), int(snap_start.get("answered_lt60", 0))
+            if cum_off is not None: off = int(cum_off)
+            if cum_ans is not None: ans = int(cum_ans)
+            if cum_lt60 is not None: lt60 = int(cum_lt60)
+            return {"offered": off, "answered": ans, "answered_lt60": lt60}
+        return {"offered": int(cum_off) if cum_off is not None else 0, "answered": int(cum_ans) if cum_ans is not None else 0, "answered_lt60": int(cum_lt60) if cum_lt60 is not None else 0}
+
+    def _creneau_delta(self, comp: str, idx: int) -> tuple[int, int, int]:
+        end = self._creneau_cumul(comp, idx)
+        start = {"offered": 0, "answered": 0, "answered_lt60": 0} if idx == 0 else self._creneau_cumul(comp, idx - 1)
+        return max(0, end["offered"] - start["offered"]), max(0, end["answered"] - start["answered"]), max(0, end["answered_lt60"] - start["answered_lt60"])
+
+    def _creneau_sla(self, comp: str, idx: int) -> float | None:
+        cur_idx = self.current_creneau_idx()
+        if cur_idx < 0 or idx > cur_idx: return None
+        if idx == cur_idx: return self.current_cumuls[comp].get("sla")
+        if idx + 1 < self.creneaux_count:
+            snap_end = self.snapshots[comp][idx + 1]
+            if snap_end and snap_end.get("sla") is not None: return snap_end.get("sla")
+        return self.current_cumuls[comp].get("sla")
+
+    def _creneau_dmt_cumul(self, comp: str, idx: int) -> int | None:
+        cur_idx = self.current_creneau_idx()
+        if cur_idx < 0 or idx > cur_idx: return None
+        if idx == cur_idx: return self.current_cumuls[comp].get("dmt_actual")
+        if idx + 1 < self.creneaux_count:
+            snap_end = self.snapshots[comp][idx + 1]
+            if snap_end and snap_end.get("dmt_actual") is not None: return snap_end.get("dmt_actual")
+        return None
+
+    def _creneau_dmt(self, comp: str, idx: int) -> int | None:
+        dmt_end = self._creneau_dmt_cumul(comp, idx); vol_end = self._creneau_cumul(comp, idx)["answered"]
+        if dmt_end is None or vol_end <= 0: return None
+        if idx == 0: return int(round(dmt_end))
+        dmt_start = self._creneau_dmt_cumul(comp, idx - 1); vol_start = self._creneau_cumul(comp, idx - 1)["answered"]
+        if dmt_start is None or vol_start < 0: return None
+        vol_delta = vol_end - vol_start
+        if vol_delta <= 0: return None
+        dmt_creneau = (dmt_end * vol_end - dmt_start * vol_start) / vol_delta
+        return int(round(dmt_creneau)) if dmt_creneau >= 0 else None
+
+    def get_creneau_data(self, idx: int) -> dict:
+        out = {}
+        total_recus_creneau = sum(self._creneau_delta(c, idx)[0] for c in self.competencies)
+        for comp in self.competencies:
+            prev_list = self.previsions.get(comp, []); capa_list = self.capacitaire.get(comp, [])
+            prev = prev_list[idx] if idx < len(prev_list) else 0; capa = capa_list[idx] if idx < len(capa_list) else 0
+            cum_prev = sum(prev_list[:idx + 1]) if idx < len(prev_list) else (prev if prev else 0)
+            recus, traites, lt60 = self._creneau_delta(comp, idx)
+            qs = (traites / recus) if recus > 0 else None; qp = (recus / prev) if prev > 0 else None; tp = (traites / prev) if prev > 0 else None
+            qs_60 = (lt60 / recus) if recus > 0 else None; qs_115 = (traites / (prev * 1.15)) if (prev > 0 and qp is not None and qp > 1.15) else None
+            adh_pen = (0.92 * tp) if (qp is not None and qp > 1.15 and tp is not None) else qs
+            t_capa = (traites / capa) if (capa > 0 and (recus > 0 or traites > 0)) else None
+            r_capa = (recus / capa) if (capa > 0 and (recus > 0 or traites > 0)) else None
+            poids = (recus / total_recus_creneau) if total_recus_creneau > 0 else None
+            sla_vonage = self._creneau_sla(comp, idx); ecart = recus - prev; alerte_qp = abs(ecart) > 50
+            cumuls = self._creneau_cumul(comp, idx); has_manual = bool(self.manual.get(comp, {}).get(str(idx), {}))
+            dmt_actual = self.current_cumuls[comp].get("dmt_actual"); dmt_target = DMT_TARGETS.get(comp)
+            dmt_ecart = (dmt_target - dmt_actual) if (dmt_target is not None and dmt_actual is not None) else None
+            dmt_creneau = self._creneau_dmt(comp, idx)
+            
+            out[comp] = {
+                "prev": prev, "capa": capa, "recus": recus, "traites": traites, "traites_lt60": lt60,
+                "cum_off": cumuls["offered"], "cum_ans": cumuls["answered"], "cum_lt60": cumuls["answered_lt60"],
+                "cum_prev": cum_prev, "has_manual": has_manual,
+                "qs": round(qs * 100, 1) if qs is not None else None, "qp": round(qp * 100, 1) if qp is not None else None,
+                "tp": round(tp * 100, 1) if tp is not None else None, "qs_60": round(qs_60 * 100, 1) if qs_60 is not None else None,
+                "qs_115": round(qs_115 * 100, 1) if qs_115 is not None else None, "adh_pen": round(adh_pen * 100, 1) if adh_pen is not None else None,
+                "poids": round(poids * 100, 1) if poids is not None else None, "sla_vonage": sla_vonage,
+                "t_capa": round(t_capa * 100, 1) if t_capa is not None else None, "r_capa": round(r_capa * 100, 1) if r_capa is not None else None,
+                "ecart": ecart, "alerte_qp": alerte_qp, "dmt_target": dmt_target, "dmt_actual": dmt_actual,
+                "dmt_ecart": dmt_ecart, "dmt_creneau": dmt_creneau,
             }
-            function ps(t) {
-                const p = t.split(/\\s+/); const d = p.length>1?p.slice(-1)[0]:''; 
-                return [p.slice(0,-1).join(' ')||t, d];
-            }
-            const nm = ext(cells[0]); const name = nm.split(/\\s+/).slice(0,-1).join(' ')||nm;
-            const [st,stD] = ps(ext(cells[1])); const [pr,prD] = ps(ext(cells[2]));
-            const [it,itD] = ps(ext(cells[3]));
-            const sk = ext(cells[4]).split('|').map(s=>s.trim()).filter(s=>s&&!s.startsWith('+'));
-            agents.push({uuid:isUuid?rowUuid.replace('row-',''):'',agentNumber:'',name,agentState:st||'Unknown',
-                agentStateDuration:stD,presenceState:pr||'Unknown',interactionState:it||'No interaction',
-                interactionDuration:itD,skills:sk,groups:[]});
-        });
-        return agents;
-    }
-    """
-    try: return await page.evaluate(js)
-    except: return []
+        return out
 
+    def get_state(self) -> dict:
+        cur_idx = self.current_creneau_idx()
+        creneaux = [{"idx": i, "start": self.creneau_start_paris(i).strftime("%H:%M"), "end": (self.creneau_start_paris(i) + timedelta(minutes=self.creneau_minutes)).strftime("%H:%M"), "label": f"{self.creneau_start_paris(i).strftime('%Hh')} - {(self.creneau_start_paris(i) + timedelta(minutes=self.creneau_minutes)).strftime('%Hh')}", "data": self.get_creneau_data(i), "is_current": i == cur_idx, "is_past": (i < cur_idx) if cur_idx >= 0 else False, "is_future": (i > cur_idx) if cur_idx >= 0 else True, "is_realisees": cur_idx >= 0 and i < cur_idx} for i in range(self.creneaux_count)]
+        totals = {}; last_idx = max(0, cur_idx) if cur_idx >= 0 else -1; grand_total_recus = 0; grand_total_lt60 = 0; comp_data_cache = {}
+        for comp in self.competencies:
+            cumul_recus = cumul_traites = cumul_lt60 = 0
+            for i in range(self.creneaux_count):
+                if i <= last_idx:
+                    r, t, l = self._creneau_delta(comp, i); cumul_recus += r; cumul_traites += t; cumul_lt60 += l
+            comp_data_cache[comp] = (cumul_recus, cumul_traites, cumul_lt60); grand_total_recus += cumul_recus; grand_total_lt60 += cumul_lt60
+        for comp in self.competencies:
+            prev_list = self.previsions.get(comp, []); capa_list = self.capacitaire.get(comp, [])
+            cumul_prev = sum(prev_list[:last_idx + 1]) if last_idx >= 0 else 0; cumul_capa = sum(capa_list[:last_idx + 1]) if last_idx >= 0 else 0
+            cumul_recus, cumul_traites, cumul_lt60 = comp_data_cache[comp]
+            qs = (cumul_traites / cumul_recus) if cumul_recus > 0 else None; qp = (cumul_recus / cumul_prev) if cumul_prev > 0 else None; tp = (cumul_traites / cumul_prev) if cumul_prev > 0 else None
+            qs_60 = (cumul_lt60 / cumul_recus) if cumul_recus > 0 else None; qs_115 = (cumul_traites / (cumul_prev * 1.15)) if (cumul_prev > 0 and qp is not None and qp > 1.15) else None
+            adh_pen = (0.92 * tp) if (qp is not None and qp > 1.15 and tp is not None) else qs
+            t_capa = (cumul_traites / cumul_capa) if (cumul_capa > 0 and (cumul_recus > 0 or cumul_traites > 0)) else None
+            r_capa = (cumul_recus / cumul_capa) if (cumul_capa > 0 and (cumul_recus > 0 or cumul_traites > 0)) else None
+            poids = (cumul_recus / grand_total_recus) if grand_total_recus > 0 else None
+            sla_vonage = self.current_cumuls[comp].get("sla"); dmt_actual = self.current_cumuls[comp].get("dmt_actual"); dmt_target = DMT_TARGETS.get(comp)
+            dmt_ecart = (dmt_target - dmt_actual) if (dmt_target is not None and dmt_actual is not None) else None
+            totals[comp] = {"prev": cumul_prev, "capa": cumul_capa, "recus": cumul_recus, "traites": cumul_traites, "traites_lt60": cumul_lt60, "qs": round(qs * 100, 1) if qs is not None else None, "qp": round(qp * 100, 1) if qp is not None else None, "tp": round(tp * 100, 1) if tp is not None else None, "qs_60": round(qs_60 * 100, 1) if qs_60 is not None else None, "qs_115": round(qs_115 * 100, 1) if qs_115 is not None else None, "adh_pen": round(adh_pen * 100, 1) if adh_pen is not None else None, "poids": round(poids * 100, 1) if poids is not None else None, "sla_vonage": sla_vonage, "t_capa": round(t_capa * 100, 1) if t_capa is not None else None, "r_capa": round(r_capa * 100, 1) if r_capa is not None else None, "dmt_target": dmt_target, "dmt_actual": dmt_actual, "dmt_ecart": dmt_ecart}
+        return {"creneaux": creneaux, "totals": totals, "current_creneau_idx": cur_idx, "competencies": self.competencies, "current_cumuls": {c: dict(self.current_cumuls[c]) for c in self.competencies}, "dmt_targets": DMT_TARGETS, "grand_total_recus": grand_total_recus, "grand_total_lt60": grand_total_lt60, "now_paris": self._now_paris().strftime("%H:%M:%S"), "date_paris": self._now_paris().strftime("%Y-%m-%d"), "daily_previsions_today": self._get_daily_prev(), "is_sunday": self._is_sunday(), "weight_type": "sunday" if self._is_sunday() else "weekday", "available_dates": list(self.prev.get("daily_previsions", {}).keys()), "last_queues_seen_at": self.last_queues_seen_at}
 
-async def scrape_rta(page):
-    js = """
-    () => {
-        const KNOWN = new Set(['Hyper','SAV','AFR','Drive','C2E','SAM','BCN FR','BCN EN',
-            'Stock RED','Stock UPROXY','Stock FNR','Stock TSUPER','Stock THYPER',
-            'Stock TQUALITE','Stock A2PAS','Global Appel','Global Mail']);
-        const byT = {};
-        document.querySelectorAll('.widget[id]').forEach(w => {
-            const tEl = w.querySelector(':scope > .widget__header > .widget__header__title > .titleText');
-            if (!tEl) return; const t = (tEl.textContent||'').trim(); if (!KNOWN.has(t)) return;
-            const txt = (w.innerText||'').trim(); if (!txt) return;
-            if (!byT[t] || byT[t].length > txt.length) byT[t] = {titre:t, texte:txt};
-        });
-        return Object.values(byT);
-    }
-    """
-    try: ws = await page.evaluate(js)
-    except: ws = []
+# 🔥 CHARGEMENT DEPUIS LE BON DOSSIER (Path(__file__).parent)
+HERE = Path(__file__).parent
+FLASH_QS = FlashQS(HERE / "flash_qs_prev.json", HERE / "flash_qs_manual.json", HERE / "flash_qs_snapshots.json")
+
+STATE: dict[str, Any] = {"agents": [], "queues": [], "globals": {}, "last_agent_scrape": 0.0, "last_queue_scrape": 0.0, "connected": False, "mode": "starting", "errors": []}
+TEAM_PAGE: Page | None = None
+RTA_PAGE_REF: list[Page] = []
+CONTAINER_CACHE: dict[str, tuple[Any, float]] = {}
+TEAM_CONTAINER: Any = None
+RTA_CONTAINER: Any = None
+AUTH_STATE: dict[str, Any] = {"authorization": "", "headers": {}, "useradmin_headers": {}, "skills_headers": {}, "accepted_version": "", "ts": 0.0}
+
+# ═══════════════ AUTOMATISATION ═══════════════
+RELEASE_SKIP_PHASES = {"connected", "held", "alerting", "reserved", "dialing", "ringing", "consulting", "transferring"}
+REJECTED_REASONS = {"NoAnswer", "CallRejected", "NumberBusy", "ConnectionUnavailable", "NumberUnobtainable"}
+PRESENCE_READY_ID = "734966bb-e646-46c3-a122-617765e92f89"
+
+AUTO_CFG = {"enabled": True, "wrap_enabled": True, "wrap_max_s": 90, "wrap_only_ready": True, "na_enabled": True, "na_delay_s": 10, "rejected_enabled": True, "rejected_delay_s": 5, "competencies": [], "max_per_min": 20}
+AUTO_RT: dict[str, Any] = {"first_seen": {}, "cooldown": {}, "fails": {}, "acts": deque(maxlen=300), "paused": "", "consec_err": 0}
+AUTO_LOG: deque = deque(maxlen=100)
+INTERACTIONS: dict[str, list] = {}
+
+def _auto_status() -> dict:
+    """Statut d'automatisation pour le panneau « Auto-Prêt » du dashboard (identique pilot.py)."""
+    now = time.time()
+    acts = AUTO_RT["acts"]
+    while acts and now - acts[0] > 60: acts.popleft()
+    n_na = n_wr = n_rej = 0
+    for a in STATE.get("agents", []):
+        if not _agent_in_scope(a): continue
+        st = _ns(a.get("agentState")); d = _dur_s(a.get("agentStateDuration")) or 0
+        if _is_rejected_state(st): n_rej += 1
+        elif st.replace(" ", "").startswith("notaccepted"): n_na += 1
+        elif st == "wrap" and d >= AUTO_CFG["wrap_max_s"]: n_wr += 1
+    return {"config": AUTO_CFG, "paused": AUTO_RT["paused"], "actions_last_min": len(acts),
+            "release_template": {"learned": True, "desc": "POST /interaction-control/channels/{guid}/end-wrap (API)", "source": "défaut"},
+            "pending": {"wrap_over_limit": n_wr, "not_accepted": n_na, "rejected": n_rej},
+            "competencies": list(COMPETENCIES.keys()), "log": list(AUTO_LOG)[:40]}
+INTERACTIONS_TS = 0.0
+
+def _is_offline_state(s) -> bool:
+    n = _ns(s); return n.startswith("deconnexion") or n in ("logout", "offline", "logged out")
+
+def _is_rejected_state(s) -> bool:
+    n = _ns(s)
+    if n.startswith("rejected") or "callrejected" in n or "call rejected" in n: return True
+    if n == "unexpected": return True
+    if "noanswer" in n or "no answer" in n or "notaccepted" in n.replace(" ", ""): return True
+    return False
+
+def _agent_has_comp(agent: dict, comp: str) -> bool:
+    required = COMPETENCIES.get(comp, [])
+    if not required: return False
+    ss = {str(x).strip() for x in agent.get("skills", [])}
+    present = sum(1 for x in required if x in ss)
+    n = len(required)
+    if comp in ss: return True
+    if n == 1 or comp == "MAIL": return present >= 1
+    if n <= 2: return present == n
+    if n <= 4: return present >= n - 1
+    return present >= n // 2
+
+def _agent_in_scope(a: dict) -> bool:
+    comps = AUTO_CFG.get("competencies") or []
+    return True if not comps else any(_agent_has_comp(a, c) for c in comps)
+
+def _presence_ready_dom(a: dict) -> bool:
+    p = _ns(a.get("presenceState"))
+    return bool(re.fullmatch(r"(\d+\s*[dhms]\s*)+", p)) or p in ("ready", "pret", "pret pour appel sortant")
+
+def _smap_has_rejected(real: dict) -> bool:
+    for inter in (real.get("interaction") or []):
+        state = (inter.get("state") or "").lower(); reason = inter.get("reason") or ""
+        if state == "unexpected" and reason in REJECTED_REASONS: return True
+    return False
+
+def _interactions_have_rejected(items: list) -> bool:
+    for it in items:
+        phase = _ns(it.get("phase")); act = _ns(it.get("activityName"))
+        if phase == "concluding" and any(w in act for w in ("no answer", "noanswer", "rejected", "call rejected", "call transferred")): return True
+    return False
+
+def _auto_backoff(key, ok: bool, now: float):
+    if ok:
+        AUTO_RT["fails"].pop(key, None); AUTO_RT["cooldown"][key] = now + 20
+    else:
+        n = AUTO_RT["fails"][key] = AUTO_RT["fails"].get(key, 0) + 1
+        AUTO_RT["cooldown"][key] = now + min(300, 20 * 2 ** n)
+
+async def _automation_tick(c):
+    now = time.time()
+    acts = AUTO_RT["acts"]
+    while acts and now - acts[0] > 60: acts.popleft()
+    budget = int(AUTO_CFG["max_per_min"]) - len(acts)
+    live, na, wr, rej = set(), [], [], []
+    classified = set()
+
+    for a in STATE.get("agents", []):
+        u = a.get("uuid")
+        if not u or _is_offline_state(a.get("agentState")): continue
+        st = _ns(a.get("agentState")); kind = None
+        if AUTO_CFG.get("rejected_enabled", True) and _is_rejected_state(st): kind = "rejected"
+        elif AUTO_CFG["na_enabled"] and st.replace(" ", "").startswith("notaccepted"): kind = "na"
+        elif AUTO_CFG["wrap_enabled"] and st == "wrap": kind = "wrap"
+        if not kind: continue
+        classified.add(u); key = (u, kind); live.add(key)
+        fs = AUTO_RT["first_seen"].setdefault(key, now)
+        dur = _dur_s(a.get("agentStateDuration")); age = dur if dur is not None else now - fs
+        limit = AUTO_CFG.get("rejected_delay_s", 5) if kind == "rejected" else (AUTO_CFG["na_delay_s"] if kind == "na" else AUTO_CFG["wrap_max_s"])
+        if age < limit or AUTO_RT["cooldown"].get(key, 0) > now or not _agent_in_scope(a): continue
+        (rej if kind == "rejected" else (na if kind == "na" else wr)).append(a)
+
+    smap = None
+    if c: smap = await _agent_status_map(c)
+
+    if AUTO_CFG.get("rejected_enabled", True) and smap:
+        for a in STATE.get("agents", []):
+            u = a.get("uuid")
+            if not u or u in classified or _is_offline_state(a.get("agentState")): continue
+            real = smap.get(str(a.get("agentNumber")))
+            if not real: continue
+            if (real.get("presence") or {}).get("name") == "LoggedOut": continue
+            if _smap_has_rejected(real):
+                kind = "rejected"; classified.add(u); key = (u, kind); live.add(key)
+                fs = AUTO_RT["first_seen"].setdefault(key, now)
+                dur = _dur_s(a.get("agentStateDuration")); age = dur if dur is not None else now - fs
+                if age < AUTO_CFG.get("rejected_delay_s", 5) or AUTO_RT["cooldown"].get(key, 0) > now or not _agent_in_scope(a): continue
+                rej.append(a)
+
+    if AUTO_CFG.get("rejected_enabled", True) and INTERACTIONS_TS and now - INTERACTIONS_TS <= 15:
+        for a in STATE.get("agents", []):
+            u = a.get("uuid")
+            if not u or u in classified or _is_offline_state(a.get("agentState")): continue
+            items = INTERACTIONS.get(str(a.get("agentNumber")), [])
+            if _interactions_have_rejected(items):
+                kind = "rejected"; classified.add(u); key = (u, kind); live.add(key)
+                fs = AUTO_RT["first_seen"].setdefault(key, now)
+                dur = _dur_s(a.get("agentStateDuration")); age = dur if dur is not None else now - fs
+                if age < AUTO_CFG.get("rejected_delay_s", 5) or AUTO_RT["cooldown"].get(key, 0) > now or not _agent_in_scope(a): continue
+                rej.append(a)
+
+    for key in [k for k in AUTO_RT["first_seen"] if k not in live]: AUTO_RT["first_seen"].pop(key, None)
+
+    if budget <= 0 or not (na or wr or rej) or not c: return
+
+    for kind, group in (("rejected", rej), ("na", na), ("wrap", wr)):
+        for a in group:
+            if budget <= 0 or AUTO_RT["paused"]: break
+            key = (a["uuid"], kind)
+            real = (smap or {}).get(str(a.get("agentNumber")))
+            pres = (real or {}).get("presence") or {}
+            if real and pres.get("name") == "LoggedOut":
+                AUTO_RT["cooldown"][key] = now + 30; continue
+            if kind == "wrap" and AUTO_CFG["wrap_only_ready"]:
+                ready = (pres.get("name") == "Ready") if real else _presence_ready_dom(a)
+                if not ready: AUTO_RT["cooldown"][key] = now + 30; continue
+            if not INTERACTIONS_TS or now - INTERACTIONS_TS > 15: continue
+            
+            agent_num = str(a.get("agentNumber") or "")
+            fresh_r = await _api_fetch(c, "/interaction-control/interactions", "POST", {"agents": [agent_num]}, timeout=8, extra_headers=INTERACTIONS_HEADERS)
+            fresh_data = fresh_r.get("data") if fresh_r.get("ok") else None
+            fresh_items = []
+            if isinstance(fresh_data, list) and fresh_data:
+                row = next((r for r in fresh_data if str(r.get("agentId")) == agent_num), None)
+                if row and isinstance(row, dict): fresh_items = [_light_interaction(it) for it in (row.get("interactions") or [])]
+            if not fresh_items: continue
+            
+            cands = [i for i in fresh_items if _ns(i.get("phase")) not in RELEASE_SKIP_PHASES and i.get("guid")]
+            if not cands:
+                AUTO_RT["cooldown"][key] = now + 15; continue
+            
+            it = cands[0]; cguid = it.get("channelGuid", "")
+            if not cguid:
+                AUTO_RT["cooldown"][key] = now + 30; continue
+            
+            path = f"/interaction-control/channels/{cguid}/end-wrap"
+            r = await _api_fetch(c, path, "POST", None, timeout=10, extra_headers={"accept": "application/vnd.newvoicemedia.v5+json"})
+            ok, status = bool(r.get("ok")), r.get("status")
+            acts.append(now); budget -= 1
+            AUTO_LOG.append({"t": time.strftime("%H:%M:%S"), "agent": a.get("name", "?"), "action": f"Release ({kind})", "ok": ok, "detail": f"HTTP {status}"})
+            _auto_backoff(key, ok, now)
+            if ok: AUTO_RT["consec_err"] = 0
+            else: AUTO_RT["consec_err"] += 1
+
+            user_uuid = a.get("uuid") or ""
+            if ok and user_uuid and re.match(r'^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$', user_uuid, re.I):
+                await asyncio.sleep(1.0)
+                await _api_fetch(c, f"/agents/{user_uuid}/presence", "PATCH", {"presenceId": PRESENCE_READY_ID}, timeout=10, extra_headers=PRESENCE_HEADERS)
+
+# ═══════════════ SCRAPING & API ═══════════════
+def _iter_frames(page: Page):
+    seen, stack = set(), list(page.frames)
+    while stack:
+        fr = stack.pop()
+        if id(fr) in seen: continue
+        seen.add(id(fr)); yield fr
+        try: stack.extend(fr.child_frames)
+        except Exception: pass
+
+def _dash_id(url: str) -> str:
+    m = re.search(r"(?:dashboards|teamdashboards)/([a-f0-9-]{36})", url or "", re.I); return m.group(1) if m else ""
+
+async def _score(frame, url: str, tid: str) -> int:
+    if not url: return -1
+    ul = url.lower()
+    if any(b in ul for b in ("/auth/","checksession","about:blank","lightning.force.com","google","doubleclick","walkme.com","silentrenew","wsfed")): return -1
+    score = 1000 if (tid and tid.lower() in ul) else 0
+    if any(g in ul for g in ("newvoicemedia.com","dashboards-ui","team-monitoring-ui","team-dashboards-ui","wallboard")): score += 10
+    if "dashboard" in ul: score += 5
+    try:
+        wc = await asyncio.wait_for(frame.locator("[data-widget-id], .widget-container, .dashboard-widget, [class*='widget-wrapper'], [class*='WidgetContainer'], [class*='widgetContainer'], [class*='widget']").count(), timeout=1.5)
+        if wc: score += min(wc, 15)
+    except Exception: pass
+    try:
+        if await asyncio.wait_for(frame.locator("table#agent-table").count(), timeout=1): score += 50
+    except Exception: pass
+    return score
+
+async def find_container(page: Page, target_url: str, max_wait: int = 6):
+    cache_key = f"{target_url}:{id(page)}"
+    cached = CONTAINER_CACHE.get(cache_key)
+    if cached and time.time() - cached[1] < CONTAINER_CACHE_TTL: return cached[0]
+    tid = _dash_id(target_url)
+    for attempt in range(max_wait):
+        cands = []
+        for fr in _iter_frames(page):
+            if fr == page.main_frame: continue
+            try: url = fr.url or ""
+            except Exception: url = ""
+            s = await _score(fr, url, tid)
+            if s < 0: continue
+            cands.append((s, fr, url))
+        if cands:
+            cands.sort(key=lambda x: x[0], reverse=True)
+            if cands[0][0] >= 20:
+                CONTAINER_CACHE[cache_key] = (cands[0][1], time.time()); return cands[0][1]
+        await asyncio.sleep(0.3)
+    return None
+
+async def _get_team_container(max_wait: int = 5):
+    global TEAM_CONTAINER
+    if TEAM_CONTAINER is not None:
+        try:
+            if await asyncio.wait_for(TEAM_CONTAINER.locator("table#agent-table").count(), timeout=0.5): return TEAM_CONTAINER
+        except Exception: TEAM_CONTAINER = None
+    if TEAM_PAGE is None: return None
+    c = await find_container(TEAM_PAGE, TEAM_URL, max_wait=max_wait)
+    if c: TEAM_CONTAINER = c
+    return c
+
+async def _get_rta_container(max_wait: int = 5):
+    global RTA_CONTAINER
+    if RTA_CONTAINER is not None:
+        try:
+            if await asyncio.wait_for(RTA_CONTAINER.locator(".widget[id]").count(), timeout=0.5): return RTA_CONTAINER
+        except Exception: RTA_CONTAINER = None
+    if not RTA_PAGE_REF: return None
+    c = await find_container(RTA_PAGE_REF[0], RTA_URL, max_wait=max_wait)
+    if c: RTA_CONTAINER = c
+    return c
+
+_AGENTS_JS = r"""
+() => {
+    const table = document.querySelector('table#agent-table');
+    if (!table) return [];
+    const cleanPrefix = (s) => s.replace(/^(Groups|Skills|Agent state|Presence state|Interaction state|Current Media Type|Name)\s*:\s*/i, '');
+    const extractCellText = (td) => {
+        const parts = [];
+        const add = (s) => { s = (s||'').trim(); if (s && !parts.includes(s)) parts.push(s); };
+        try { (td.innerText||'').split('\n').forEach(add); } catch(e){}
+        try { const a = (td.getAttribute('aria-label')||'').trim(); if (a) cleanPrefix(a).split(',').forEach(p => add(p)); } catch(e){}
+        try { td.querySelectorAll('vvd3-badge').forEach(b => { const t = b.getAttribute('text'); if (t) add(t); }); } catch(e){}
+        return parts.join(' | ');
+    };
+    const parseState = (text) => {
+        if (!text) return ['', ''];
+        if (text.includes('|')) { const [a, b] = text.split('|', 2); return [b.trim(), a.trim()]; }
+        return [text.trim(), ''];
+    };
+    const rows = table.querySelectorAll('tbody tr[data-testid^="row-"]');
+    const agents = [];
+    rows.forEach((tr, idx) => {
+        const testId = tr.getAttribute('data-testid') || '';
+        const rowUuid = testId.startsWith('row-') ? testId.slice(4) : '';
+        const isUuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(rowUuid);
+        const cells = tr.querySelectorAll('td');
+        if (!cells.length) return;
+        const name = (cells[0].innerText||'').trim() || `Agent ${idx+1}`;
+        const nameTestId = cells[0].getAttribute('data-testid') || '';
+        const m = nameTestId.match(/name-column-(\d+)/);
+        const agentNumber = m ? m[1] : '';
+        const [st, stD] = parseState(cells[1] ? extractCellText(cells[1]) : '');
+        const [pr, prD] = parseState(cells[2] ? extractCellText(cells[2]) : '');
+        const [it, itD] = parseState(cells[3] ? extractCellText(cells[3]) : '');
+        const skRaw = cells[4] ? extractCellText(cells[4]) : '';
+        const skills = skRaw.split('|').map(s => s.trim()).filter(s => s && !s.startsWith('+'));
+        const grRaw = cells[5] ? extractCellText(cells[5]) : '';
+        const groups = grRaw.split('|').map(g => g.trim()).filter(g => g && !g.startsWith('+'));
+        agents.push({ uuid: isUuid ? rowUuid : '', agentNumber, name, agentState: st||'Unknown', agentStateDuration: stD, presenceState: pr||'Unknown', interactionState: it||'No interaction', interactionDuration: itD, skills, groups });
+    });
+    return agents;
+}
+"""
+
+_RTA_JS = r"""
+() => {
+    const KNOWN = new Set(['Global Appel', 'Global Mail', 'Hyper', 'SAV', 'AFR', 'Drive', 'C2E', 'SAM', 'BCN FR', 'BCN EN', 'Stock Hyper', 'Stock AFR', 'Stock Drive', 'Stock A320', 'Stock Defi Waaoh', 'Stock SAV', 'Stock C2E', 'Stock Direct', 'Stock BCN FR', 'Stock BCN EN', 'Stock SAM', 'Stock Go', 'Stock Auchan Go', 'Stock MYAUCHAN', 'Stock QUALITE', 'Stock SUPER', 'Stock RED', 'Stock UPROXY', 'Stock FNR', 'Stock TSUPER', 'Stock THYPER', 'Stock TQUALITE', 'Stock A2PAS']);
+    const byTitle = {};
+    document.querySelectorAll('.widget[id]').forEach(w => {
+      const titleEl = w.querySelector(':scope > .widget__header > .widget__header__title > .titleText');
+      if (!titleEl) return;
+      const title = (titleEl.textContent || '').trim();
+      if (!KNOWN.has(title)) return;
+      const txt = (w.innerText || '').trim();
+      if (!txt || txt.length < 5) return;
+      if (!byTitle[title] || byTitle[title].length > txt.length) byTitle[title] = { titre: title, texte: txt, length: txt.length };
+    });
+    return Object.values(byTitle);
+}
+"""
+
+def _parse_kpis(text: str) -> dict:
+    k: dict[str, Any] = {}
+    def find_after(label: str):
+        m = re.search(rf"{re.escape(label)}\s*\n\s*([^\n]+)", text)
+        return m.group(1).strip() if m else None
+    for label, key in [("Answer Rate","answerRate"), ("Service Level","serviceLevel"), ("Average Wait Time","avgWaitTime"), ("Longest Wait Time","longestWaitTime"), ("Avg Time to Answer","avgTimeToAnswer"), ("Agents Availability","agentsAvailability"), ("Average Handle Time","avgHandleTime"), ("Avg Handle Time","avgHandleTime"), ("Average Talk Time","avgTalkTime"), ("AHT","avgHandleTime")]:
+        v = find_after(label)
+        if v: k[key] = v
+    for label, key in [("Currently Waiting","currentlyWaiting"), ("Offered","offered"), ("Answered","answered")]:
+        v = find_after(label)
+        if v:
+            try: k[key] = int(v)
+            except ValueError: pass
+    return k
+
+async def scrape_agents(container, fast: bool = True) -> list[dict]:
+    if not fast:
+        for _ in range(3):
+            try:
+                if await asyncio.wait_for(container.locator("table#agent-table").count(), timeout=0.5): break
+            except Exception: pass
+            await asyncio.sleep(0.2)
+    try: return (await asyncio.wait_for(container.evaluate(_AGENTS_JS), timeout=5)) or []
+    except Exception as e:
+        log.error("scrape_agents: %s", str(e)[:120]); return []
+
+async def scrape_rta(container) -> dict:
+    try: widgets = await asyncio.wait_for(container.evaluate(_RTA_JS), timeout=5)
+    except Exception as e:
+        log.error("scrape_rta: %s", str(e)[:120]); return {"queues": [], "globals": {}}
     queues, globals_ = [], {}
-    for w in ws:
+    for w in widgets or []:
         t, txt = w["titre"], w["texte"]
-        k = {}
-        for label, key in [("Average Handle Time","avgHandleTime"),("Service Level","serviceLevel"),
-                           ("Offered","offered"),("Answered","answered")]:
-            m = re.search(rf"{re.escape(label)}\s*\n\s*([^\n]+)", txt)
-            if m:
-                v = m.group(1).strip()
-                try: k[key] = int(v) if key in ("offered","answered") else v
-                except: k[key] = v
         if t.startswith("Stock ") or t in ["Hyper","SAV","AFR","Drive","C2E","SAM","BCN FR","BCN EN"]:
-            queues.append({"name": t, **k})
-        elif t in ("Global Appel","Global Mail"): globals_[t] = k
+            k = _parse_kpis(txt)
+            if k: queues.append({"name": t, **k})
+        elif t in ("Global Appel", "Global Mail"):
+            globals_[t] = _parse_kpis(txt)
     return {"queues": queues, "globals": globals_}
 
+def _light_interaction(it: dict) -> dict:
+    chans = it.get("channels") or []
+    me = next((c for c in chans if (c.get("party") or {}).get("role") == "ControllingAgent"), chans[0] if chans else {})
+    ip = it.get("inboundProperties") or {}
+    live = (it.get("liveness") or "").lower().replace("_", "-").replace(" ", "-"); media = (it.get("mediaType") or "").lower()
+    if live == "live": kind = "phone"
+    elif live == "non-live": kind = "mail"
+    elif live == "semi-live": kind = "chat"
+    elif media in ("phone", "voice"): kind = "phone"
+    elif any(w in media for w in ("case", "mail")): kind = "mail"
+    elif any(w in media for w in ("chat", "messag", "sms", "whatsapp")): kind = "chat"
+    else: kind = "other"
+    if (it.get("direction") or "").lower() == "internal": kind = "internal"
+    act = me.get("agentActivity") or {}
+    return {"kind": kind, "media": it.get("mediaType") or "", "direction": it.get("direction") or "", "phase": (me.get("lifeCycle") or {}).get("phase") or "", "since": (me.get("lifeCycle") or {}).get("since") or "", "held": bool(me.get("held")), "queue": ip.get("queueName") or "", "service": ip.get("serviceName") or "", "guid": it.get("guid") or "", "channelGuid": me.get("guid") or "", "activityName": act.get("name") or "", "activityCategory": act.get("category") or ""}
 
-async def fetch_interactions(page, agent_nums):
-    """Fetch interactions per agent."""
-    if not agent_nums: return {}
-    fresh = {}
-    for i in range(0, len(agent_nums), 100):
-        batch = agent_nums[i:i+100]
-        r = await api_fetch(page, "/interaction-control/interactions", "POST", {"agents": batch})
-        if not r.get("ok"): continue
+async def refresh_interactions(container) -> bool:
+    global INTERACTIONS, INTERACTIONS_TS
+    nums = [a.get("agentNumber") for a in STATE.get("agents", []) if a.get("agentNumber")]
+    if not nums: return False
+    fresh: dict[str, list] = {}
+    for i in range(0, len(nums), 100):
+        r = await _api_fetch(container, "/interaction-control/interactions", "POST", {"agents": nums[i:i + 100]}, timeout=10, extra_headers=INTERACTIONS_HEADERS)
         data = r.get("data")
-        if not isinstance(data, list): continue
+        if not r.get("ok") or not isinstance(data, list): return False
         for row in data:
             if isinstance(row, dict) and row.get("agentId") is not None:
-                items = []
-                for it in (row.get("interactions") or []):
-                    chans = it.get("channels") or []
-                    me = next((c for c in chans if (c.get("party") or {}).get("role") == "ControllingAgent"), chans[0] if chans else {})
-                    ip = it.get("inboundProperties") or {}
-                    act = me.get("agentActivity") or {}
-                    live = (it.get("liveness") or "").lower().replace("_","-").replace(" ","-")
-                    media = it.get("mediaType") or ""
-                    if live == "live": kind = "phone"
-                    elif live == "non-live": kind = "mail"
-                    elif live == "semi-live": kind = "chat"
-                    elif "phone" in media.lower() or "voice" in media.lower(): kind = "phone"
-                    elif "case" in media.lower() or "mail" in media.lower(): kind = "mail"
-                    else: kind = "other"
-                    if (it.get("direction") or "").lower() == "internal": kind = "internal"
-                    items.append({"kind":kind,"media":media,"direction":it.get("direction",""),
-                        "phase":(me.get("lifeCycle") or {}).get("phase",""),"since":(me.get("lifeCycle") or {}).get("since",""),
-                        "held":bool(me.get("held")),"queue":ip.get("queueName",""),"service":ip.get("serviceName",""),
-                        "guid":it.get("guid",""),"channelGuid":me.get("guid",""),
-                        "activityName":act.get("name",""),"activityCategory":act.get("category","")})
-                fresh[str(row["agentId"])] = items
-    return fresh
+                fresh[str(row["agentId"])] = [_light_interaction(it) for it in (row.get("interactions") or [])]
+    INTERACTIONS = fresh; INTERACTIONS_TS = time.time(); return True
 
+def _build_headers(path: str, body: Any) -> dict:
+    if "/useradmin/" in path:
+        base = (AUTH_STATE.get("skills_headers") or AUTH_STATE.get("useradmin_headers") or {})
+        hdrs = {"accept": base.get("accept", "application/json"), "authorization": AUTH_STATE.get("authorization") or ""}
+        for k in ("x-nvm-application", "accept-version", "accept-language"):
+            if base.get(k): hdrs[k] = base[k]
+        if AUTH_STATE.get("accepted_version"): hdrs["accept-version"] = AUTH_STATE["accepted_version"]
+    else:
+        hdrs = {"accept": "application/json", "authorization": AUTH_STATE.get("authorization") or ""}
+    if body is not None: hdrs["content-type"] = "application/json"
+    return {k: v for k, v in hdrs.items() if k.lower() not in {"host", "connection", "content-length", "content-encoding", "user-agent", "referer", "origin", "cookie", "set-cookie", "accept-encoding"} and v}
 
-async def auto_release(page, agents, interactions_map):
-    """Auto-release agents in Rejected/Not Accepted/Wrap Up states."""
-    if not AUTO_CFG["enabled"]: return []
+async def _api_fetch(container, path: str, method: str = "GET", body: Any = None, timeout: int = 20, extra_headers: dict | None = None) -> dict:
+    url = API_BASE + path
+    hdrs = _build_headers(path, body)
+    if extra_headers: hdrs.update(extra_headers)
+    js = """async ([url, method, body, headers]) => {
+        const opts = { method, credentials: 'include', headers: headers || {} };
+        if (body !== null && body !== undefined) opts.body = JSON.stringify(body);
+        try { const r = await fetch(url, opts); const text = await r.text(); let data = null; try { data = JSON.parse(text); } catch(e) { data = text; } return { ok: r.ok, status: r.status, data }; } catch(e) { return { ok: false, error: String(e), status: 0 }; }
+    }"""
+    try: return await asyncio.wait_for(container.evaluate(js, [url, method, body, hdrs]), timeout=timeout)
+    except Exception as e: return {"ok": False, "error": str(e), "status": 0}
+
+async def _agent_status_map(c):
+    r = await _api_fetch(c, "/stats/agent-status?limit=5000&page=1", "GET", None, timeout=12, extra_headers={"accept": "application/vnd.newvoicemedia.v3+json"})
+    data = r.get("data"); items = data.get("items") if isinstance(data, dict) else None
+    if not r.get("ok") or not isinstance(items, list): return None
+    return {str(i.get("agentId")): i for i in items}
+
+# ─── 🔥 Capture du token d'auth API (identique pilot.py) ───
+# Sans ça, AUTH_STATE["authorization"] reste vide et tous les /stats/* renvoient HTTP 401.
+KEEP_HEADER_KEYS = {"authorization", "accept", "content-type", "accept-version", "accept-language", "x-requested-with", "x-nvm-application"}
+FORBIDDEN_FETCH_HEADERS = {"cookie", "referer", "origin", "host", "content-length", "connection", "accept-encoding", "user-agent", "set-cookie"}
+
+def _filter_headers(hdrs: dict) -> dict:
+    return {k: v for k, v in (hdrs or {}).items() if k.lower() in KEEP_HEADER_KEYS and v}
+
+async def _capture_headers_async(req):
+    try:
+        u = (req.url or "").lower()
+        if "newvoicemedia.com" not in u: return
+        all_h = await req.all_headers()
+        interesting = _filter_headers(all_h)
+        if not interesting: return
+        is_useradmin = "/useradmin/" in u
+        is_skills = is_useradmin and "/skills" in u
+        if is_skills: AUTH_STATE["skills_headers"] = interesting
+        elif is_useradmin: AUTH_STATE["useradmin_headers"] = interesting
+        else: AUTH_STATE["headers"] = interesting
+        if interesting.get("authorization"): AUTH_STATE["authorization"] = interesting["authorization"]
+        if interesting.get("accept-version"): AUTH_STATE["accepted_version"] = interesting["accept-version"]
+        AUTH_STATE["ts"] = time.time()
+    except Exception:
+        pass
+
+def install_auth_capture(page):
+    """Écoute les requêtes sortantes des dashboards pour capter le Bearer token."""
+    if not page: return
+    def on_request(req):
+        try:
+            u = (req.url or "").lower()
+            if "newvoicemedia.com" not in u: return
+            asyncio.create_task(_capture_headers_async(req))
+        except Exception:
+            pass
+    try:
+        page.on("request", on_request)
+        log.info("🔐 Capture d'auth installée sur une page.")
+    except Exception as e:
+        log.warning(f"⚠️ install_auth_capture: {str(e)[:80]}")
+
+# ─── 🔥 Modification des skills (portage identique pilot.py) ───
+_UUID_RE = re.compile(r'^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$', re.I)
+
+def _is_uuid(s: str) -> bool:
+    return bool(_UUID_RE.match(s or ""))
+
+def _extract_list(data) -> list:
+    if isinstance(data, list): return data
+    if isinstance(data, dict):
+        for k in ("users", "skills", "data", "items", "results", "content"):
+            v = data.get(k)
+            if isinstance(v, list): return v
+    return []
+
+def _pick_uuid(user: dict) -> str | None:
+    for k in ('userId', 'id', 'uuid', 'user_id', 'contactWorldId', 'contactWorldUserId', 'agentId', 'userGuid'):
+        v = user.get(k)
+        if v and _is_uuid(str(v)): return str(v)
+    return None
+
+def _pick_skill_uuid(s: dict) -> str | None:
+    for k in ('skillId', 'id', 'uuid', 'skillGuid', 'guid', 'value', 'skill_id', 'skillUUID', 'contactWorldSkillId'):
+        v = s.get(k)
+        if v and _is_uuid(str(v)): return str(v)
+    for sub in ('skill', 'meta', 'data'):
+        sub_obj = s.get(sub)
+        if isinstance(sub_obj, dict):
+            for k in ('id', 'uuid', 'skillId', 'guid'):
+                v = sub_obj.get(k)
+                if v and _is_uuid(str(v)): return str(v)
+    return None
+
+def _pick_skill_name(s: dict) -> str | None:
+    n = (s.get("name") or s.get("skillName") or s.get("displayName") or s.get("label") or s.get("title"))
+    if n: return str(n).strip()
+    sub = s.get("skill") or s.get("meta")
+    if isinstance(sub, dict):
+        n = (sub.get("name") or sub.get("displayName") or sub.get("label"))
+        if n: return str(n).strip()
+    return None
+
+SKILL_ENDPOINTS = [
+    "/useradmin/skills?limit=500&page=1",
+    "/useradmin/skills?limit=500",
+    "/useradmin/skills",
+    "/dashboards/skills",
+    "/skills?limit=500&page=1",
+    "/skills?limit=500",
+    "/skills",
+]
+
+API_CACHE: dict[str, Any] = {"users": {}, "skills": {}, "ts": 0.0}
+API_CACHE_TTL = 300.0
+
+async def _api_fetch_any(containers, path: str, method: str = "GET", body: Any = None, timeout: int = 20, extra_headers: dict | None = None) -> dict:
+    last: dict = {"ok": False, "status": 0, "error": "no container"}
+    for c in containers:
+        if c is None: continue
+        r = await _api_fetch(c, path, method=method, body=body, timeout=timeout, extra_headers=extra_headers)
+        if r.get("ok"): return r
+        last = r
+    return last
+
+async def _refresh_skills_cache(container) -> bool:
+    for path in SKILL_ENDPOINTS:
+        r = await _api_fetch_any([container], path)
+        if not r.get("ok"): continue
+        items = _extract_list(r["data"]) or ([r["data"]] if isinstance(r["data"], dict) and _pick_skill_uuid(r["data"]) else [])
+        if not items: continue
+        smap: dict[str, str] = {}
+        for it in items:
+            if not isinstance(it, dict): continue
+            name = _pick_skill_name(it); uuid = _pick_skill_uuid(it)
+            if name and uuid: smap[name] = uuid
+        if smap:
+            log.info("[API] ✅ skills depuis %s : %d skills", path, len(smap))
+            API_CACHE["skills"] = smap
+            return True
+    log.error("[API] ❌ aucun endpoint skill n'a retourné d'UUIDs valides")
+    return False
+
+async def _refresh_api_cache(container, force: bool = False) -> bool:
     now = time.time()
-    released = []
-    for a in agents:
-        u = a.get("uuid")
-        if not u or _is_offline(a.get("agentState")): continue
-        st = _ns(a.get("agentState"))
-        kind = None
-        if _is_rejected(a.get("agentState")): kind = "rejected"
-        elif st == "not accepted": kind = "na"
-        elif "wrap" in st: kind = "wrap"
-        if not kind: continue
-        if kind == "wrap" and AUTO_CFG.get("wrap_only_ready", True):
-            pr = _ns(a.get("presenceState"))
-            if pr != "ready": continue
-        dur = _dur_s(a.get("agentStateDuration"))
-        age = dur if dur is not None else 0
-        if kind == "rejected": limit = AUTO_CFG.get("rejected_delay_s", 5)
-        elif kind == "na": limit = AUTO_CFG.get("na_delay_s", 0)
-        else: limit = AUTO_CFG.get("wrap_max_s", 45)
-        if age < limit: continue
-        items = interactions_map.get(str(a.get("agentNumber")), [])
-        cands = [i for i in items if _ns(i.get("phase")) not in RELEASE_SKIP and i.get("channelGuid")]
-        if not cands: continue
-        it = cands[0]
-        cguid = it.get("channelGuid")
-        path = f"/interaction-control/channels/{cguid}/end-wrap"
-        r = await api_fetch(page, path, "POST", None)
-        ok = r.get("ok")
-        released.append({"agent": a.get("name",""), "kind": kind, "ok": ok, "status": r.get("status")})
-        if ok:
-            # Also set to Prêt
-            await asyncio.sleep(1)
-            pres_path = f"/agents/{u}/presence"
-            pres_r = await api_fetch(page, pres_path, "PATCH", {"presenceId": PRESENCE_READY_ID})
-    return released
+    if (not force and API_CACHE["users"] and API_CACHE["skills"] and now - API_CACHE["ts"] < API_CACHE_TTL):
+        return True
+    r = await _api_fetch(container, "/team-dashboards/users?include=Active")
+    if not r.get("ok"):
+        r = await _api_fetch(container, "/dashboards/users?limit=10000&page=1")
+    if not r.get("ok"):
+        log.warning("[API] users KO status=%s", r.get("status")); return False
+    users = _extract_list(r["data"]); umap: dict[str, str] = {}
+    for u in users:
+        if not isinstance(u, dict): continue
+        name = (u.get("name") or u.get("displayName") or u.get("fullName") or u.get("username"))
+        if not name:
+            name = f"{u.get('firstName','')} {u.get('lastName','')}".strip()
+        if not name: continue
+        uid = _pick_uuid(u)
+        if uid: umap[name.strip()] = uid
+    if not umap:
+        log.warning("[API] users: 0 UUIDs extraits"); return False
+    API_CACHE["users"] = umap
+    if not await _refresh_skills_cache(container): return False
+    API_CACHE["ts"] = now
+    log.info("[API] cache final : %d users, %d skills", len(umap), len(API_CACHE.get("skills") or {}))
+    return True
 
+def _resolve_user_id(agent_name: str):
+    n = (agent_name or "").strip(); umap = API_CACHE["users"]
+    if n in umap: return umap[n]
+    nl = n.lower()
+    for k, v in umap.items():
+        if k.lower() == nl: return v
+    for k, v in umap.items():
+        kl = k.lower()
+        if nl and (nl in kl or kl in nl): return v
+    return None
+
+def _resolve_skill_id(skill_name: str):
+    n = (skill_name or "").strip(); smap = API_CACHE["skills"]
+    if n in smap: return smap[n]
+    nl = n.lower()
+    for k, v in smap.items():
+        if k.lower() == nl: return v
+    return None
+
+def _find_uuid_in_state(agent_name: str) -> str | None:
+    for a in STATE.get("agents", []):
+        if a.get("name") == agent_name and a.get("uuid") and _is_uuid(a["uuid"]): return a["uuid"]
+    nl = (agent_name or "").lower()
+    for a in STATE.get("agents", []):
+        if not a.get("uuid") or not _is_uuid(a["uuid"]): continue
+        an = (a.get("name") or "").lower()
+        if nl and (nl in an or an in nl): return a["uuid"]
+    return None
+
+async def _ensure_agent_uuid(agent_name: str, rid: str) -> str | None:
+    uid = _find_uuid_in_state(agent_name)
+    if uid:
+        log.info("[DO_BATCH %s] uid=%s (state)", rid, uid); return uid
+    try:
+        c = await _get_team_container(max_wait=5)
+        if c:
+            fresh = await scrape_agents(c)
+            if fresh:
+                STATE["agents"] = fresh
+                uid = _find_uuid_in_state(agent_name)
+                if uid:
+                    log.info("[DO_BATCH %s] uid=%s (re-scrape)", rid, uid); return uid
+    except Exception:
+        pass
+    uid = _resolve_user_id(agent_name)
+    if uid and _is_uuid(uid):
+        log.info("[DO_BATCH %s] uid=%s (cache API)", rid, uid); return uid
+    log.error("[DO_BATCH %s] uuid introuvable pour %r", rid, agent_name)
+    return None
+
+# ─── Gel du scraping pendant la synchro Vonage (anti-retour arrière des skills) ───
+SKILLS_FREEZE_UNTIL = 0.0
+SKILLS_FREEZE_SECONDS = 8.0
+SKILLS_FREEZE_AGENT = None
+
+def _apply_optimistic_skills(agent_name: str, added: list[str], removed: list[str]):
+    try:
+        for a in STATE.get("agents", []):
+            if a.get("name") != agent_name: continue
+            skills = list(a.get("skills") or [])
+            rm = set(removed)
+            skills = [s for s in skills if s not in rm]
+            for s in added:
+                if s not in skills: skills.append(s)
+            a["skills"] = skills
+            log.info("[OPTIMISTIC] %s → %d skills", agent_name, len(skills))
+            return
+    except Exception as e:
+        log.warning("[OPTIMISTIC] KO: %s", str(e)[:100])
+
+def _merge_frozen_skills(new_agents: list) -> None:
+    """Pendant le gel post-modification, garde les skills confirmés de l'agent modifié."""
+    if time.time() >= SKILLS_FREEZE_UNTIL or not SKILLS_FREEZE_AGENT: return
+    old = next((a for a in STATE.get("agents", []) if a.get("name") == SKILLS_FREEZE_AGENT), None)
+    if not old: return
+    for a in new_agents or []:
+        if a.get("name") == SKILLS_FREEZE_AGENT:
+            a["skills"] = old.get("skills")
+            log.info("[FREEZE] skills protégés pour %s (%d)", SKILLS_FREEZE_AGENT, len(old.get("skills") or []))
+            break
+
+async def do_batch(agent_name: str, changes: list[dict]) -> dict:
+    """Portage identique de pilot.py do_batch : GET skills → PUT delta → confirmation GET."""
+    rid = uuid.uuid4().hex[:8]
+    res = {"id": rid, "agent": agent_name, "ok": False, "changes": changes, "applied_add": [], "applied_remove": []}
+    log.info("[DO_BATCH %s] ▶ agent=%r changes=%s", rid, agent_name, changes)
+    if TEAM_PAGE is None:
+        res["error"] = "no page"; return res
+    try:
+        container = await _get_team_container(max_wait=8)
+        frames_to_try = [container, TEAM_PAGE.main_frame] if container else [TEAM_PAGE.main_frame]
+        if not AUTH_STATE.get("authorization"):
+            for _ in range(16):
+                if AUTH_STATE.get("authorization"): break
+                await asyncio.sleep(0.5)
+        uid = await _ensure_agent_uuid(agent_name, rid)
+        if not uid:
+            res["error"] = f"uuid introuvable pour '{agent_name}'"; return res
+        res["user_id"] = uid
+        ok = await _refresh_api_cache(container)
+        if not ok:
+            for fr in frames_to_try:
+                if fr is None: continue
+                ok = await _refresh_api_cache(fr, force=True)
+                if ok: break
+        if not API_CACHE["skills"]:
+            res["error"] = "cache skills vide"; return res
+
+        path = f"/useradmin/users/{uid}/skills?limit=500&page=1"
+        r = await _api_fetch_any(frames_to_try, path)
+        if not r.get("ok"):
+            res["error"] = f"GET skills KO status={r.get('status')}"
+            log.error("[DO_BATCH %s] GET KO body=%s", rid, str(r.get("data") or r.get("error"))[:400]); return res
+        cur = r["data"]
+        cur_list = cur.get("agentSkills") if isinstance(cur, dict) else cur
+        if not isinstance(cur_list, list): cur_list = _extract_list(cur) or []
+        current_map: dict[str, int] = {}
+        for e in cur_list:
+            if not isinstance(e, dict): continue
+            sid = e.get("skillId") or e.get("id")
+            lvl = e.get("agentSkillLevel") or e.get("level") or 5
+            if sid and _is_uuid(str(sid)):
+                try: current_map[str(sid)] = int(lvl)
+                except Exception: current_map[str(sid)] = 5
+        log.info("[DO_BATCH %s] %d skills actifs", rid, len(current_map))
+
+        wanted_add, wanted_rm = [], []
+        for ch in changes:
+            comp = (ch.get("competency") or "").upper()
+            act = (ch.get("action") or "").lower()
+            for sn in COMPETENCIES.get(comp, []):
+                sid = _resolve_skill_id(sn)
+                if not sid or not _is_uuid(sid):
+                    log.warning("[DO_BATCH %s] skill ignoré: %r", rid, sn); continue
+                if act == "add": wanted_add.append((sn, sid))
+                elif act == "remove": wanted_rm.append((sn, sid))
+
+        added_names, removed_names = [], []
+        for sn, sid in wanted_add:
+            if sid not in current_map:
+                current_map[sid] = 5; added_names.append(sn)
+        for sn, sid in wanted_rm:
+            if sid in current_map:
+                del current_map[sid]; removed_names.append(sn)
+        res["applied_add"] = added_names; res["applied_remove"] = removed_names
+        log.info("[DO_BATCH %s] delta réel : +%d / −%d", rid, len(added_names), len(removed_names))
+        if not added_names and not removed_names:
+            res["ok"] = True; res["noop"] = True; return res
+
+        payload = {"agentSkills": [{"skillId": sid, "agentSkillLevel": lvl} for sid, lvl in current_map.items()]}
+        path = f"/useradmin/users/{uid}/skills"
+        log.info("[DO_BATCH %s] PUT %s | %d skills", rid, path, len(payload["agentSkills"]))
+        r = await _api_fetch_any(frames_to_try, path, method="PUT", body=payload)
+        if not r.get("ok"):
+            res["error"] = f"PUT KO status={r.get('status')} {(str(r.get('error') or r.get('data')))[:200]}"
+            log.error("[DO_BATCH %s] PUT KO body=%s", rid, str(r.get("data") or r.get("error"))[:400]); return res
+        res["ok"] = True
+        log.info("[DO_BATCH %s] ✅ OK +%d / −%d (uid=%s)", rid, len(added_names), len(removed_names), uid[:8])
+
+        # 🔥 Gel du scraping pendant la synchro Vonage (évite le retour arrière des skills)
+        global SKILLS_FREEZE_UNTIL, SKILLS_FREEZE_AGENT
+        SKILLS_FREEZE_UNTIL = time.time() + SKILLS_FREEZE_SECONDS
+        SKILLS_FREEZE_AGENT = agent_name
+
+        # Confirmation immédiate par GET : état Vonage réel → STATE
+        try:
+            confirm_r = await _api_fetch_any(frames_to_try, f"/useradmin/users/{uid}/skills?limit=500&page=1")
+            if confirm_r.get("ok"):
+                cd = confirm_r["data"]
+                cl = cd.get("agentSkills") if isinstance(cd, dict) else cd
+                if not isinstance(cl, list): cl = _extract_list(cd) or []
+                confirmed = []
+                for e in cl:
+                    if not isinstance(e, dict): continue
+                    sid = e.get("skillId") or e.get("id")
+                    if sid and _is_uuid(str(sid)):
+                        for sn, sv in (API_CACHE.get("skills") or {}).items():
+                            if sv == str(sid): confirmed.append(sn); break
+                if confirmed:
+                    for a in STATE.get("agents", []):
+                        if a.get("name") == agent_name:
+                            a["skills"] = confirmed
+                            log.info("[DO_BATCH %s] 🔄 skills confirmés par API: %d", rid, len(confirmed))
+                            break
+                else:
+                    _apply_optimistic_skills(agent_name, added_names, removed_names)
+            else:
+                _apply_optimistic_skills(agent_name, added_names, removed_names)
+        except Exception as conf_e:
+            log.warning("[DO_BATCH %s] confirmation exception: %s", rid, str(conf_e)[:100])
+            _apply_optimistic_skills(agent_name, added_names, removed_names)
+    except Exception as e:
+        log.error("[DO_BATCH %s] EXCEPTION: %s", rid, str(e)[:200])
+        res["error"] = str(e)
+    return res
+
+# ─── 🔥 Synchronisation des commandes/réglages avec le Worker ───
+async def pull_from_worker() -> dict | None:
+    """Récupère les commandes en attente + réglages distants, et les consomme."""
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            r = await client.get(f"{WORKER_URL}/pull", headers={"X-API-Key": PUSH_KEY})
+            if r.status_code == 200: return r.json()
+    except Exception as e:
+        log.warning("pull KO: %s", str(e)[:80])
+    return None
+
+async def post_cmdresult(cid: str, result: dict):
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            await client.post(f"{WORKER_URL}/cmdresult", json={"id": cid, "result": result},
+                              headers={"X-API-Key": PUSH_KEY, "Content-Type": "application/json"})
+    except Exception as e:
+        log.warning("cmdresult KO: %s", str(e)[:80])
+
+def _apply_pulled(data: dict) -> None:
+    """Applique les réglages distants (automation, flash QS, prévisions)."""
+    try:
+        cfg = data.get("automation_cfg")
+        if isinstance(cfg, dict) and cfg:
+            AUTO_CFG.update({k: v for k, v in cfg.items() if k in AUTO_CFG})
+        for op in (data.get("flash_ops") or []):
+            kind = op.get("op")
+            if kind == "set":
+                FLASH_QS.set_manual(op.get("comp"), op.get("creneau_idx"), op.get("field"), op.get("value"))
+            elif kind == "clear":
+                FLASH_QS.clear_manual(op.get("comp"), op.get("creneau_idx"), op.get("field"))
+            elif kind == "clear_all":
+                FLASH_QS.clear_all_manual()
+            elif kind == "prev_capa":
+                FLASH_QS.update_prev_capa(previsions=op.get("previsions"), capacitaire=op.get("capacitaire"))
+            elif kind == "reload":
+                FLASH_QS.reload_prev()
+    except Exception as e:
+        log.warning("apply pulled KO: %s", str(e)[:80])
+
+async def process_commands(data: dict) -> bool:
+    """Exécute les commandes en attente. Retourne True si au moins une commande exécutée."""
+    cmds = data.get("cmds") or []
+    _apply_pulled(data)
+    if not cmds: return False
+    for cmd in cmds:
+        cid = str(cmd.get("id") or "")
+        try:
+            res = await do_batch(cmd.get("agent"), cmd.get("changes") or [])
+        except Exception as e:
+            res = {"ok": False, "error": str(e)[:200]}
+        if cid: await post_cmdresult(cid, res)
+    return True
+
+# ─── États de présence pour les timelines (identiques pilot.py) ───
+PAUSE_CATEGORIES = {"Away"}           # category Away = pause (Pause cafe, Connexion, Assistance…)
+PAUSE_NAMES_SKIP = {"Connexion"}      # "Connexion" = Away technique de connexion, pas une vraie pause
+WORK_CATEGORIES = {"Ready"}           # category Ready = travail productif
+
+_PERF_CACHE: dict[str, Any] = {"data": {}, "ts": 0.0}
+_PERF_TTL = 30.0
+_TL_CACHE: dict[str, Any] = {"data": {}, "ts": 0.0}
+_TL_TTL = 60.0
+
+def _fmt_duration(secs: int) -> str:
+    """Formate des secondes en 'Xh Ym Zs' ou 'Ym Zs' ou 'Zs' (identique pilot.py)."""
+    secs = max(0, int(secs))
+    h, rem = divmod(secs, 3600)
+    m, s = divmod(rem, 60)
+    if h > 0: return f"{h}h {m}m {s}s"
+    if m > 0: return f"{m}m {s}s"
+    return f"{s}s"
 
 async def fetch_agent_perf(page):
-    start_iso = _start_of_day_utc()
-    all_items = []
+    """Identique pilot.py _fetch_agent_perf : stats par agent avec noms réels + filtre dashboard."""
+    now = time.time()
+    if now - _PERF_CACHE["ts"] < _PERF_TTL:
+        return _PERF_CACHE["data"]
+    start_iso = _start_of_day_utc_iso(); all_items = []; api_error = ""
     for pg in range(1, 4):
-        path = f"/stats/agent-activities/interactions?include=Processed&start={start_iso}&limit=5000&page={pg}"
-        r = await api_fetch(page, path, "GET")
-        if not r.get("ok"): break
-        data = r.get("data")
-        if not isinstance(data, dict): break
-        all_items.extend(data.get("items") or [])
-        meta = data.get("meta") or {}
+        try:
+            r = await _api_fetch(page, f"/stats/agent-activities/interactions?include=Processed&start={start_iso}&limit=5000&page={pg}", "GET", None, timeout=15, extra_headers=STATS_HEADERS)
+        except Exception as e:
+            api_error = f"fetch exc: {str(e)[:80]}"; break
+        if not r.get("ok") or not isinstance(r.get("data"), dict):
+            api_error = ("HTTP " + str(r.get("status")) + " (page " + str(pg) + ")") if not r.get("ok") else "bad response type"
+            break
+        all_items.extend(r["data"].get("items") or []); meta = r["data"].get("meta") or {}
         if pg >= int(meta.get("pageCount", 1) or 1): break
     stats = {}
     for item in all_items:
         aid = str(item.get("agentId") or "")
         if not aid: continue
-        inter = item.get("interaction") or {}
-        direction = (inter.get("direction") or "").lower()
-        medium = (inter.get("medium") or "").lower()
-        mmgr = (inter.get("mediumManager") or "").lower()
+        inter = item.get("interaction") or {}; direction = (inter.get("direction") or "").lower(); medium = (inter.get("medium") or "").lower(); mmgr = (inter.get("mediumManager") or "").lower()
         is_mail = "case" in medium or "salesforce" in mmgr
         if direction == "outbound":
-            if (item.get("state") or "") == "Connected" and item.get("status") == "Completed":
-                stats.setdefault(aid, _new_stats())["outbound_calls"] += 1
+            if item.get("state") == "Connected" and item.get("status") == "Completed": stats.setdefault(aid, _new_stats())["outbound_calls"] += 1
             continue
-        state = item.get("state") or ""
-        dur = item.get("duration") or 0
-        s = stats.setdefault(aid, _new_stats())
+        state = item.get("state") or ""; dur = item.get("duration") or 0; s = stats.setdefault(aid, _new_stats())
         if is_mail:
             if state == "Ringing": s["mail_offered"] += 1
-            elif state == "Connected" and item.get("status") == "Completed": s["mail_answered"] += 1; s["mail_talk_ms"] += dur
-            elif state == "Wrap": s["mail_wrap_ms"] += dur
+            elif state == "Connected" and item.get("status") == "Completed": s["mail_answered"] += 1; s["mail_talk_ms"] += int(dur)
+            elif state == "Wrap": s["mail_wrap_ms"] += int(dur)
         else:
             if state == "Ringing": s["call_offered"] += 1
-            elif state == "Connected" and item.get("status") == "Completed": s["call_answered"] += 1; s["call_talk_ms"] += dur
-            elif state == "Wrap": s["call_wrap_ms"] += dur
+            elif state == "Connected" and item.get("status") == "Completed": s["call_answered"] += 1; s["call_talk_ms"] += int(dur)
+            elif state == "Wrap": s["call_wrap_ms"] += int(dur)
+    # 🔥 Filtre : uniquement les agents visibles sur le dashboard + vrais noms (comme pilot.py)
+    known_agent_ids = {str(a.get("agentNumber")) for a in STATE.get("agents", [])}
+    name_map = {str(a.get("agentNumber")): a.get("name", "") for a in STATE.get("agents", [])}
     result = []
     for aid, s in stats.items():
-        ca, co = s["call_answered"], s["call_offered"]
-        ma, mo = s["mail_answered"], s["mail_offered"]
-        result.append({"agentId":aid,"name":aid,
-            "call_offered":co,"call_answered":ca,
-            "call_dmt":int(round((s["call_talk_ms"]+s["call_wrap_ms"])/1000/ca)) if ca>0 else None,
-            "call_qs":round(ca/co*100,1) if co>0 else None,
-            "mail_offered":mo,"mail_answered":ma,
-            "mail_dmt":int(round((s["mail_talk_ms"]+s["mail_wrap_ms"])/1000/ma)) if ma>0 else None,
-            "mail_qs":round(ma/mo*100,1) if mo>0 else None,
-            "outbound_calls":s["outbound_calls"],
-            "qs":round((ca+ma)/(co+mo)*100,1) if (co+mo)>0 else None})
+        if aid not in known_agent_ids: continue
+        ca, co, ma, mo = s["call_answered"], s["call_offered"], s["mail_answered"], s["mail_offered"]
+        result.append({"agentId":aid,"name":name_map.get(aid, aid),"call_offered":co,"call_answered":ca,"call_dmt":int(round((s["call_talk_ms"]+s["call_wrap_ms"])/1000/ca)) if ca>0 else None,
+            "call_qs":round(ca/co*100,1) if co>0 else None,"mail_offered":mo,"mail_answered":ma,"mail_dmt":int(round((s["mail_talk_ms"]+s["mail_wrap_ms"])/1000/ma)) if ma>0 else None,
+            "mail_qs":round(ma/mo*100,1) if mo>0 else None,"outbound_calls":s["outbound_calls"],"qs":round((ca+ma)/(co+mo)*100,1) if (co+mo)>0 else None})
     result.sort(key=lambda x: x["call_answered"]+x["mail_answered"], reverse=True)
-    return {"agents": result, "server_ts": time.time()}
+    _PERF_CACHE["data"] = {"agents": result, "server_ts": now, "total_events": len(all_items), "api_error": api_error, "start": start_iso}
+    _PERF_CACHE["ts"] = now
+    log.info("[AGENT-PERF] %d agents, %d events (error=%s)", len(result), len(all_items), api_error or "none")
+    return _PERF_CACHE["data"]
 
 def _new_stats():
-    return {"call_offered":0,"call_answered":0,"call_talk_ms":0,"call_wrap_ms":0,
-            "mail_offered":0,"mail_answered":0,"mail_talk_ms":0,"mail_wrap_ms":0,"outbound_calls":0}
+    return {"call_offered":0,"call_answered":0,"call_talk_ms":0,"call_wrap_ms":0,"mail_offered":0,"mail_answered":0,"mail_talk_ms":0,"mail_wrap_ms":0,"outbound_calls":0}
 
-
-async def fetch_timelines(page, known_ids):
-    start_iso = _start_of_day_utc()
-    all_items = []
+async def fetch_timelines(page):
+    """Identique pilot.py /agent_timelines : chronologies de TOUS les agents du dashboard.
+    Filtre LoggedOut sauf entre périodes de travail · pauses (Away ≠ Connexion) en jaune."""
+    now = time.time()
+    if now - _TL_CACHE["ts"] < _TL_TTL:
+        return _TL_CACHE["data"]
+    start_iso = _start_of_day_utc_iso(); all_items = []; api_error = ""
     for pg in range(1, 4):
-        path = f"/stats/agent-activities?include=Processed&start={start_iso}&limit=5000&page={pg}"
-        r = await api_fetch(page, path, "GET")
-        if not r.get("ok"): break
-        data = r.get("data")
-        if not isinstance(data, dict): break
-        all_items.extend(data.get("items") or [])
-        meta = data.get("meta") or {}
+        try:
+            r = await _api_fetch(page, f"/stats/agent-activities?include=Processed&start={start_iso}&limit=5000&page={pg}", "GET", None, timeout=15, extra_headers=STATS_HEADERS)
+        except Exception as e:
+            api_error = f"fetch exc: {str(e)[:60]}"; break
+        if not r.get("ok") or not isinstance(r.get("data"), dict):
+            api_error = ("HTTP " + str(r.get("status"))) if not r.get("ok") else ""
+            break
+        all_items.extend(r["data"].get("items") or []); meta = r["data"].get("meta") or {}
         if pg >= int(meta.get("pageCount", 1) or 1): break
     by_agent = {}
     for it in all_items:
         aid = str(it.get("agentId") or "")
         if aid: by_agent.setdefault(aid, []).append(it)
+    known_ids = {str(a.get("agentNumber")) for a in STATE.get("agents", [])}
+    name_map = {str(a.get("agentNumber")): a.get("name", "") for a in STATE.get("agents", [])}
     result = []
     for aid in known_ids:
         items = by_agent.get(aid, [])
         if not items: continue
         items.sort(key=lambda x: x.get("start") or "")
-        fw = lw = None
+        first_work = last_work = None
         for i, it in enumerate(items):
             if it.get("type") == "Workload": continue
             if (it.get("category") or "") == "LoggedOut": continue
-            if fw is None: fw = i
-            lw = i
-        tl = []
-        sm = {"ready_ms":0,"pause_ms":0,"connected_ms":0,"wrap_ms":0,"connexion_ms":0,"loggedout_ms":0,"pause_count":0,"has_pause":False}
+            if first_work is None: first_work = i
+            last_work = i
+        tl = []; sm = {"ready_ms":0,"pause_ms":0,"connected_ms":0,"wrap_ms":0,"connexion_ms":0,"chat_ms":0,"loggedout_ms":0,"ringing_ms":0,"pause_count":0,"has_pause":False}
         for i, it in enumerate(items):
-            typ = it.get("type") or ""; cat = it.get("category") or ""; name = it.get("name") or ""; dur = it.get("duration") or 0
+            typ, cat, name, dur = it.get("type") or "", it.get("category") or "", it.get("name") or "", it.get("duration") or 0
             if typ == "Workload": continue
             is_lo = cat == "LoggedOut"
             if is_lo:
-                if fw is not None and lw is not None:
-                    if i < fw or i > lw: continue
+                if first_work is not None and last_work is not None:
+                    if i < first_work or i > last_work: continue
                 else: continue
-            is_pause = typ == "Presence" and cat in PAUSE_CATS and name not in PAUSE_SKIP
-            is_work = typ == "Presence" and cat in WORK_CATS
+            is_pause = typ == "Presence" and cat in PAUSE_CATEGORIES and name not in PAUSE_NAMES_SKIP
+            is_work = typ == "Presence" and cat in WORK_CATEGORIES
             is_conn = typ == "Presence" and cat == "Away" and name == "Connexion"
-            if typ == "Presence": label = name or cat
-            elif typ == "Interaction": label = {"Ringing":"Sonnerie","Connected":"En appel","Wrap":"Wrap-up","Unexpected":"Non répondu"}.get(cat, cat)
-            else: label = cat or typ
+            label = (name or cat) if typ == "Presence" else ({"Ringing":"Sonnerie","Connected":"En appel","Wrap":"Wrap-up","Unexpected":"Non répondu"}.get(cat, cat) if typ == "Interaction" else (cat or typ))
             color = "gray" if is_lo else "amber" if is_pause else "green" if is_work else "blue" if cat=="Connected" else "violet" if cat=="Wrap" else "cyan" if cat=="Ringing" else "rose" if cat=="Unexpected" else "orange" if is_conn else "slate"
             tl.append({"s":it.get("start") or "","l":label,"d":int(dur),"p":is_pause,"w":is_work,"lo":is_lo,"c":color,"m":(it.get("interaction") or {}).get("medium"),"dir":(it.get("interaction") or {}).get("direction")})
             if is_pause: sm["pause_ms"] += int(dur); sm["pause_count"] += 1; sm["has_pause"] = True
@@ -364,143 +1383,355 @@ async def fetch_timelines(page, known_ids):
             elif typ == "Interaction":
                 if cat == "Connected": sm["connected_ms"] += int(dur)
                 elif cat == "Wrap": sm["wrap_ms"] += int(dur)
-        result.append({"agentId":aid,"name":aid,"timeline":tl,"summary":sm})
+                elif cat == "Ringing": sm["ringing_ms"] += int(dur)
+        result.append({"agentId":aid,"name":name_map.get(aid, aid),"timeline":tl,"summary":sm})
     result.sort(key=lambda x: x["name"])
-    return {"agents": result, "server_ts": time.time()}
-
+    _TL_CACHE["data"] = {"agents": result, "server_ts": now, "total_events": len(all_items), "api_error": api_error, "start": start_iso}
+    _TL_CACHE["ts"] = now
+    log.info("[AGENT-TIMELINES] %d agents, %d events (error=%s)", len(result), len(all_items), api_error or "none")
+    return _TL_CACHE["data"]
 
 async def fetch_alerts(agents):
+    """Identique pilot.py /alerts : appels et mails longs dépassant le DMT cible par compétence.
+    HYPER 300s | AFR 350s | DRIVE 343s | SAV 382s | MAIL 514s."""
+    now = time.time()
     phone, mail = [], []
-    DMT_T = {"HYPER":300,"AFR":350,"DRIVE":343,"SAV":382,"MAIL":514}
     for a in agents:
-        if _is_offline(a.get("agentState")): continue
+        if _is_offline_state(a.get("agentState")): continue
+        name = a.get("name", "?"); st = a.get("agentState", "")
+        st_dur = _dur_s(a.get("agentStateDuration"))
+        agent_comps = [comp for comp in COMPETENCIES if _agent_has_comp(a, comp)]
         for it in (a.get("interactions") or []):
-            kind = it.get("kind","")
-            if kind not in ("phone","mail"): continue
-            dur = _dur_s(it.get("since",""))
-            if dur and dur > 300:
-                alert = {"name":a.get("name",""),"state":a.get("agentState",""),"kind":kind,"duration_s":dur,"since":it.get("since",""),"queue":it.get("queue","")}
-                (phone if kind=="phone" else mail).append(alert)
-    return {"phone_alerts":phone,"mail_alerts":mail,"total":len(phone)+len(mail),"dmt_targets":DMT_T,"server_ts":time.time()}
-
+            kind = it.get("kind", "")
+            if kind not in ("phone", "mail"): continue
+            # Durée depuis le timestamp ISO "since" (fallback: agentStateDuration)
+            since_str = it.get("since", "")
+            duration_s = None
+            if since_str:
+                try:
+                    dt_since = datetime.fromisoformat(since_str.replace("Z", "+00:00"))
+                    if dt_since.tzinfo: duration_s = int(now - dt_since.timestamp())
+                    else: duration_s = int(now - calendar.timegm(dt_since.timetuple()))
+                except (ValueError, TypeError): pass
+            if duration_s is None and st_dur is not None: duration_s = st_dur
+            if duration_s is None: continue
+            # DMT cible : priorité au mapping queue -> comp, sinon 1re comp de l'agent
+            queue_name = (it.get("queue") or it.get("service") or "").strip()
+            comp = ALERT_QUEUE_COMP.get(queue_name)
+            if not comp:
+                comp = "MAIL" if kind == "mail" else (agent_comps[0] if agent_comps else "HYPER")
+            dmt_target = DMT_TARGETS.get(comp, 400)
+            if duration_s <= dmt_target: continue
+            entry = {"agent": name, "agentState": st, "duration_s": duration_s, "duration_str": _fmt_duration(duration_s),
+                "kind": kind, "direction": it.get("direction", ""), "phase": it.get("phase", ""),
+                "queue": it.get("queue", ""), "service": it.get("service", ""),
+                "activityName": it.get("activityName", ""), "activityCategory": it.get("activityCategory", ""),
+                "media": it.get("media", ""), "competency": comp, "dmt_target": dmt_target,
+                "overtime_s": duration_s - dmt_target, "overtime_str": _fmt_duration(duration_s - dmt_target)}
+            (phone if kind == "phone" else mail).append(entry)
+    return {"phone_alerts": phone, "mail_alerts": mail, "total": len(phone) + len(mail),
+            "dmt_targets": DMT_TARGETS, "server_ts": now}
 
 async def push_to_worker(data):
-    if not WORKER_URL or not PUSH_KEY: return False
-    headers = {"Content-Type":"application/json","X-API-Key":PUSH_KEY}
     try:
         async with httpx.AsyncClient(timeout=15) as c:
-            r = await c.post(f"{WORKER_URL}/push", json=data, headers=headers)
+            r = await c.post(f"{WORKER_URL}/push", json=data, headers={"Content-Type":"application/json","X-API-Key":PUSH_KEY})
             return r.status_code == 200
     except: return False
 
+# ═══════════════ AUTHENTIFICATION (Fonction exacte de ton collector original) ═══════════════
+async def login(context):
+    """Authentification Vonage VCC via Playwright.
+    Gère les différents types de login : Microsoft/Azure AD, formulaire direct, SAML.
+    Prend un screenshot si échec pour debug."""
+    page = await context.new_page()
+    try:
+        print(f"   → Navigation vers Vonage portal...")
+        await page.goto("https://emea.cc.vonage.com/CallCentre/portal", timeout=30000, wait_until="domcontentloaded")
+        await page.wait_for_load_state("networkidle", timeout=15000)
+
+        # Si déjà connecté (session persistante), on est sur le portal
+        current_url = page.url
+        print(f"   → URL après redirect: {current_url}")
+
+        if "/portal" in current_url and "/Auth/login" not in current_url and "microsoft" not in current_url.lower():
+            print("   → Déjà connecté !")
+            return True
+
+        # Cas 1 : Microsoft / Azure AD (login.microsoftonline.com ou login.live.com)
+        if "microsoftonline" in current_url or "login.live" in current_url or "login.microsoft" in current_url:
+            print("   → Login Microsoft/Azure AD détecté")
+            # Étape 1 : email
+            try:
+                email_input = page.locator('input[name="loginfmt"], input[type="email"], input[id="i0116"]')
+                await email_input.wait_for(timeout=10000)
+                await email_input.fill(VONAGE_USER)
+                await page.click('input[type="submit"], #idSIButton9, button[type="submit"]')
+                await page.wait_for_load_state("networkidle", timeout=10000)
+                print(f"   → Email soumis, URL: {page.url}")
+            except Exception as e:
+                print(f"   → Erreur email: {str(e)[:80]}")
+
+            # Étape 2 : mot de passe (peut être sur la même page ou une nouvelle)
+            try:
+                pass_input = page.locator('input[name="passwd"], input[type="password"], input[id="i0118"]')
+                await pass_input.wait_for(timeout=10000)
+                await pass_input.fill(VONAGE_PASS)
+                await page.click('input[type="submit"], #idSIButton9, button[type="submit"]')
+                await page.wait_for_load_state("networkidle", timeout=15000)
+                print(f"   → Mot de passe soumis, URL: {page.url}")
+            except Exception as e:
+                print(f"   → Erreur password: {str(e)[:80]}")
+
+            # Étape 3 : "Stay signed in?" — cliquer Non ou Oui
+            try:
+                await page.wait_for_timeout(2000)
+                if "sts" in page.url.lower() or "login" in page.url.lower():
+                    no_btn = page.locator('#idBtn_Back, #KmsiCheckboxTable button, input[value="No"]')
+                    if await no_btn.count() > 0:
+                        await no_btn.first.click()
+                        await page.wait_for_load_state("networkidle", timeout=10000)
+                        print(f"   → 'Stay signed in' géré, URL: {page.url}")
+            except: pass
+
+        # Cas 2 : formulaire de login direct Vonage (AngularJS)
+        elif "login" in current_url.lower() or "saml" in current_url.lower():
+            print("   → Login Vonage direct détecté (AngularJS)")
+            try:
+                for sel in ['input[name="username"]', 'input[type="email"]', '#username', 'input[ng-model="username"]', 'input[ng-model="userName"]']:
+                    el = page.locator(sel)
+                    if await el.count() > 0:
+                        await el.first.fill(VONAGE_USER)
+                        print(f"   → Username rempli via {sel}")
+                        break
+                for sel in ['input[name="password"]', 'input[type="password"]', '#password', 'input[ng-model="password"]', 'input[ng-model="passwd"]']:
+                    el = page.locator(sel)
+                    if await el.count() > 0:
+                        await el.first.fill(VONAGE_PASS)
+                        print(f"   → Password rempli via {sel}")
+                        break
+                submitted = False
+                for sel in ['button[type="submit"]', 'input[type="submit"]', '#submit', '.login-btn', '#submitButton', 'button[ng-click*="login"]', 'button[ng-click*="submit"]', 'button[ng-click*="Login"]', 'a[ng-click*="login"]', '.btn-primary', 'button.btn', '.login-button']:
+                    el = page.locator(sel)
+                    if await el.count() > 0:
+                        await el.first.click()
+                        print(f"   → Submit via {sel}")
+                        submitted = True
+                        break
+                if not submitted:
+                    pass_input = page.locator('input[name="password"], input[type="password"]')
+                    if await pass_input.count() > 0:
+                        await pass_input.first.press("Enter")
+                        submitted = True
+                if not submitted:
+                    form = page.locator('form')
+                    if await form.count() > 0:
+                        await form.first.press("Enter")
+                        print("   → Enter sur form")
+                await page.wait_for_timeout(5000)
+                await page.wait_for_load_state("networkidle", timeout=15000)
+                print(f"   → URL après submit: {page.url}")
+            except Exception as e:
+                print(f"   → Erreur login Vonage: {str(e)[:80]}")
+
+        # Cas 3 : page inconnue — essayer quand même
+        else:
+            print(f"   → Page inconnue, tentative de login générique...")
+            try:
+                inputs = page.locator('input[type="email"], input[type="text"]')
+                if await inputs.count() > 0: await inputs.first.fill(VONAGE_USER)
+                pass_inputs = page.locator('input[type="password"]')
+                if await pass_inputs.count() > 0: await pass_inputs.first.fill(VONAGE_PASS)
+                submit = page.locator('button[type="submit"], input[type="submit"]')
+                if await submit.count() > 0: await submit.first.click()
+                await page.wait_for_load_state("networkidle", timeout=20000)
+            except: pass
+
+        await page.wait_for_timeout(3000)
+        final_url = page.url
+        print(f"   → URL finale: {final_url}")
+
+        ok = "/portal" in final_url and "/Auth/login" not in final_url and "microsoft" not in final_url.lower()
+        if not ok:
+            try:
+                await page.screenshot(path="/tmp/auth_debug.png", full_page=True)
+                print(f"   → Screenshot sauvé: /tmp/auth_debug.png")
+                html = await page.content()
+                print(f"   → HTML title: {html[:500]}")
+            except: pass
+        return ok
+    except Exception as e:
+        print(f"   → Exception login: {str(e)[:100]}")
+        return False
+    finally:
+        await page.close()
 
 async def main():
-    start_time = time.time()
-    print(f"🚀 VCC Collector démarré — {datetime.now().isoformat()}")
-    print(f"   Tick: {TICK_INTERVAL}s | Max runtime: {MAX_RUNTIME_S}s ({MAX_RUNTIME_S//3600}h{(MAX_RUNTIME_S%3600)//60}m)")
+    start_time = time.time(); last_push_time = 0.0; tick_count = 0; rta_fail = 0; last_pull_time = 0.0; had_cmd = False
+    
+    # 🔥 Chargement initial de l'état (snapshots) depuis le Worker
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            r = await client.get(f"{WORKER_URL}/state")
+            if r.status_code == 200:
+                prev_state = r.json()
+                if "flash_qs_internal" in prev_state:
+                    (HERE / "flash_qs_snapshots.json").write_text(json.dumps(prev_state["flash_qs_internal"]), encoding="utf-8")
+                    FLASH_QS._load_snapshots()
+                    fqi = prev_state["flash_qs_internal"] or {}
+                    if isinstance(fqi.get("manual"), dict) and fqi["manual"]:
+                        FLASH_QS.manual = fqi["manual"]
+                        FLASH_QS._save_manual()
+                    log.info("✅ État Flash QS restauré depuis le Worker.")
+    except Exception as e:
+        log.warning(f"⚠️ Impossible de restaurer l'état : {e}")
 
-    async with async_playwright() as p:
-        browser = await p.chromium.launch_headless()
-        context = await browser.new_context(viewport={"width":1920,"height":1080},
-            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-
-        # Auth
-        print("🔐 Auth Vonage...")
-        if not await login(context):
-            print("❌ Auth échouée — retry dans 30s")
-            await asyncio.sleep(30)
+    try:
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(headless=True)
+            context = await browser.new_context(viewport={"width": 1920, "height": 1080}, user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+            
             if not await login(context):
-                print("❌ Auth échouée définitivement — exit")
+                log.error("❌ Auth échouée après 2 tentatives")
                 await browser.close()
                 return
-        print("✅ Authentifié")
+                
+            log.info("✅ Authentifié")
+            
+            global TEAM_PAGE, RTA_PAGE_REF, RTA_CONTAINER
+            TEAM_PAGE = await context.new_page()
+            install_auth_capture(TEAM_PAGE)   # 🔥 capture le Bearer token dès les premières requêtes
+            await TEAM_PAGE.goto(TEAM_URL, timeout=60000, wait_until="domcontentloaded")
+            
+            rta_page = await context.new_page()
+            install_auth_capture(rta_page)    # 🔥 idem
+            await rta_page.goto(RTA_URL, timeout=60000, wait_until="domcontentloaded")
+            RTA_PAGE_REF = [rta_page]
+            
+            await asyncio.sleep(10)
+            c_team = await _get_team_container(max_wait=20)
+            c_rta = await _get_rta_container(max_wait=20)
+            
+            if not c_team or not c_rta:
+                log.error("❌ Containers introuvables"); return
+                
+            last_auth_check = time.time()
 
-        # Pages
-        team_page = await context.new_page()
-        await team_page.goto(TEAM_DASH, timeout=30000)
-        await team_page.wait_for_load_state("networkidle", timeout=15000)
+            while time.time() - start_time < MAX_RUNTIME_S:
+                tick_start = time.time()
+                tick_count += 1
+                try:
+                    if time.time() - last_auth_check > 1800:
+                        if await login(context): last_auth_check = time.time()
+                    
+                    agents = await scrape_agents(c_team)
+                    rta = await scrape_rta(c_rta)
 
-        rta_page = await context.new_page()
-        await rta_page.goto(RTA_DASH, timeout=30000)
-        await rta_page.wait_for_load_state("networkidle", timeout=15000)
+                    # 🔥 Commandes du dashboard en ligne (skills, réglages) + réglages distants
+                    had_cmd = False
+                    if time.time() - last_pull_time >= PULL_INTERVAL:
+                        last_pull_time = time.time()
+                        pulled = await pull_from_worker()
+                        had_cmd = await process_commands(pulled or {})
+                    if had_cmd:
+                        agents = await scrape_agents(c_team)   # re-scrape post-commande (skills confirmés)
 
-        last_auth_check = time.time()
-        tick_count = 0
-
-        # ═══ Boucle principale (1 tick = 1 scrape + push) ═══
-        while time.time() - start_time < MAX_RUNTIME_S:
-            tick_start = time.time()
-            tick_count += 1
-            try:
-                # Re-auth si nécessaire (toutes les 30 min)
-                if time.time() - last_auth_check > 1800:
-                    print("🔄 Re-auth...")
-                    if await login(context):
-                        last_auth_check = time.time()
-                        print("✅ Re-auth OK")
-
-                # Scrape agents
-                agents = await scrape_agents(team_page)
-                # Scrape queues
-                rta = await scrape_rta(rta_page)
-                # Fetch interactions
-                nums = [a.get("agentNumber") for a in agents if a.get("agentNumber")]
-                inter_map = await fetch_interactions(team_page, nums)
-                for a in agents:
-                    a["interactions"] = inter_map.get(str(a.get("agentNumber")), [])
-
-                # Auto-release
-                releases = await auto_release(team_page, agents, inter_map)
-                if releases:
-                    print(f"  🔄 {len(releases)} releases: {releases[0]['agent']}")
-
-                # Fetch perf + timelines + alerts (moins fréquent = toutes les 30s)
-                if tick_count % 30 == 1:
-                    print("  📊 Fetch perf/timelines/alerts...")
-                    perf = await fetch_agent_perf(team_page)
-                    known_ids = {a.get("agentNumber") for a in agents if a.get("agentNumber")}
-                    if not known_ids:
-                        known_ids = {a.get("agentId") for a in perf.get("agents", [])}
-                    timelines = await fetch_timelines(team_page, known_ids)
-                    alerts = await fetch_alerts(agents)
-                else:
-                    perf = {"agents": [], "server_ts": time.time()}
-                    timelines = {"agents": [], "server_ts": time.time()}
-                    alerts = {"phone_alerts": [], "mail_alerts": [], "total": 0}
-
-                # Push vers Worker
-                push_data = {
-                    "agents": agents,
-                    "queues": rta.get("queues", []),
-                    "globals": rta.get("globals", {}),
-                    "connected": True,
-                    "mode": "cloud",
-                    "last_agent_scrape": time.time(),
-                    "last_queue_scrape": time.time(),
-                    "agent_perf": perf,
-                    "agent_timelines": timelines,
-                    "alerts": alerts,
-                    "releases": releases,
-                }
-                ok = await push_to_worker(push_data)
-
-                # Log
-                elapsed = time.time() - tick_start
-                if tick_count % 60 == 1:  # Log toutes les 60 ticks (~1 min)
-                    print(f"  ✅ Tick #{tick_count} — {len(agents)} agents, {elapsed:.1f}s, push={'OK' if ok else 'KO'}")
-
-            except Exception as e:
-                print(f"  ❌ Tick #{tick_count} erreur: {str(e)[:100]}")
-
-            # Sleep
-            sleep_s = max(0, TICK_INTERVAL - (time.time() - tick_start))
-            if sleep_s > 0:
-                await asyncio.sleep(sleep_s)
-
-    print(f"✅ Collector terminé — {tick_count} ticks en {int((time.time()-start_time)/60)}min")
-
-    await browser.close()
-
+                    # 🔥 On n'écrase JAMAIS avec du vide : on garde les dernières bonnes données
+                    if agents:
+                        _merge_frozen_skills(agents)           # protège les skills tout juste modifiés
+                        STATE["agents"] = agents
+                        STATE["last_agent_scrape"] = time.time()
+                    if rta.get("queues") or rta.get("globals"):
+                        STATE["queues"] = rta["queues"]
+                        STATE["globals"] = rta["globals"]
+                        STATE["last_queue_scrape"] = time.time()
+                        rta_fail = 0
+                    else:
+                        rta_fail += 1
+                        if rta_fail >= 3:
+                            log.warning("♻️ RTA vide %d ticks de suite — reload de la page RTA", rta_fail)
+                            rta_fail = 0
+                            try:
+                                RTA_CONTAINER = None
+                                if RTA_PAGE_REF:
+                                    await RTA_PAGE_REF[0].reload(timeout=60000, wait_until="domcontentloaded")
+                            except Exception as re_err:
+                                log.warning("reload RTA KO: %s", str(re_err)[:80])
+                    
+                    FLASH_QS.update_from_queues(STATE["queues"])
+                    await FLASH_QS.refresh_dmt_from_api(c_team)
+                    
+                    if tick_count % 5 == 1:
+                        await refresh_interactions(c_team)
+                        for a in STATE["agents"]:
+                            items = INTERACTIONS.get(str(a.get("agentNumber")), [])
+                            kinds = sorted({i["kind"] for i in items})
+                            a["interactions"] = items
+                            a["interactionKinds"] = kinds
+                            a["interactionKind"] = "" if not kinds else (kinds[0] if len(kinds) == 1 else "multi")
+                    
+                    if tick_count % 2 == 1:
+                        await _automation_tick(c_team)
+                        
+                    if (time.time() - last_push_time >= PUSH_INTERVAL) or had_cmd:
+                        # 🔥 Onglets Détail Perf / Timelines / Alertes / Prévision : calcul au moment du push
+                        try: perf = await fetch_agent_perf(c_team)
+                        except Exception as e:
+                            log.error(f"❌ agent_perf: {str(e)[:80]}"); perf = _PERF_CACHE.get("data") or None
+                        try: tls = await fetch_timelines(c_team)
+                        except Exception as e:
+                            log.error(f"❌ agent_timelines: {str(e)[:80]}"); tls = _TL_CACHE.get("data") or None
+                        try: al = await fetch_alerts(STATE["agents"])
+                        except Exception as e:
+                            log.error(f"❌ alerts: {str(e)[:80]}"); al = None
+                        prev_capa = {
+                            "previsions": FLASH_QS.previsions,
+                            "capacitaire": FLASH_QS.capacitaire,
+                            "daily_totals": FLASH_QS._get_daily_prev(),
+                            "competencies": FLASH_QS.competencies,
+                            "creneaux_count": FLASH_QS.creneaux_count,
+                            "creneaux_labels": [
+                                f"{FLASH_QS.creneau_start_paris(i).strftime('%Hh')} - "
+                                f"{(FLASH_QS.creneau_start_paris(i) + timedelta(minutes=FLASH_QS.creneau_minutes)).strftime('%Hh')}"
+                                for i in range(FLASH_QS.creneaux_count)
+                            ],
+                        }
+                        push_data = {
+                            "agents": STATE["agents"],
+                            "queues": STATE["queues"],
+                            "globals": STATE["globals"],
+                            "connected": True,
+                            "mode": "cloud",
+                            "competency_skills": COMPETENCIES,
+                            "server_ts": time.time(),
+                            "last_agent_scrape": STATE["last_agent_scrape"],
+                            "last_queue_scrape": STATE["last_queue_scrape"],
+                            "agent_perf": perf,
+                            "agent_timelines": tls,
+                            "alerts": al,
+                            "automation": _auto_status(),
+                            "flash_qs": FLASH_QS.get_state(),
+                            "flash_prev_capa": prev_capa,
+                            "flash_qs_internal": {
+                                "date": FLASH_QS._today_paris(),
+                                "saved_at": FLASH_QS._now_paris().isoformat(),
+                                "last_snap_cre_idx": FLASH_QS.last_snap_cre_idx,
+                                "current_cumuls": FLASH_QS.current_cumuls,
+                                "snapshots": FLASH_QS.snapshots,
+                                "manual": FLASH_QS.manual
+                            }
+                        }
+                        if await push_to_worker(push_data):
+                            last_push_time = time.time()
+                            log.info(f"✅ Push KV réussi (Tick #{tick_count})") 
+                except Exception as e:
+                    log.error(f"❌ Tick #{tick_count} erreur: {str(e)[:100]}")
+                
+                await asyncio.sleep(max(0, TICK_INTERVAL - (time.time() - tick_start)))
+                
+    finally:
+        try: await push_to_worker({"connected": False, "last_agent_scrape": time.time()})
+        except: pass
 
 if __name__ == "__main__":
     asyncio.run(main())
