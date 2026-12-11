@@ -140,6 +140,13 @@ export default {
       return json({ ok: true, cleared_count: 0 }, 200, CORS);
     }
 
+    // POST /flash_qs/reset_all : RESET COMPLET — efface snapshots + cumuls + manuel + cache KV
+    // Utilisé pour repartir à zéro quand les données d'hier persistent dans le dashboard
+    if (path === "/flash_qs/reset_all" && request.method === "POST") {
+      await kvAppend(env, OPS_KEY, { op: "reset_all" });
+      return json({ ok: true, message: "Reset complet transmis au collector" }, 200, CORS);
+    }
+
     // POST /flash_qs/prev_capa : prévisions/capacitaire {previsions?, capacitaire?}
     if (path === "/flash_qs/prev_capa" && request.method === "POST") {
       const b = await request.json().catch(() => null);
