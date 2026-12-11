@@ -85,7 +85,6 @@ class FlashQS:
         self.snapshots_path = snapshots_path or (prev_path.parent / "flash_qs_snapshots.json")
         self.prev = self._load_prev()
         self.manual = self._load_manual()
-        self._manual_date = self._today_paris()   # 🔥 les saisies manuelles sont valables 1 jour
         self.snapshots: dict[str, list] = {c: [None]*self.creneaux_count for c in self.competencies}
         self.last_snap_cre_idx = -1
         self.current_cumuls: dict[str, dict[str, int]] = {c: {"offered": 0, "answered": 0} for c in self.competencies}
@@ -168,6 +167,20 @@ class FlashQS:
         self._save_manual()
         return count
 
+    def reset_all(self):
+        """RESET COMPLET — efface snapshots + cumuls live + saisies manuelles.
+        Utilisé quand les données d'hier persistent malgré le changement de jour.
+        Après reset, le collector recommence à zéro : les cumuls se reconstruiront
+        à partir des compteurs live de Vonage (RTA dashboard) aux prochains ticks."""
+        self.snapshots = {c: [None] * self.creneaux_count for c in self.competencies}
+        self.current_cumuls = {c: {"offered": 0, "answered": 0} for c in self.competencies}
+        self.manual = {}
+        self.last_snap_cre_idx = -1
+        self._manual_date = self._today_paris()
+        self._save_manual()
+        self._save_snapshots()
+        log.info("[FLASH-QS] 🧹 RESET TOTAL : snapshots + cumuls + manuel effacés — repart à zéro")
+
     def update_prev_capa(self, previsions=None, capacitaire=None) -> bool:
         changed = False
         if previsions and isinstance(previsions, dict):
@@ -247,15 +260,6 @@ class FlashQS:
 
     def update_from_queues(self, queues: list[dict]):
         if not queues: return
-        # 🔥 Rollover jour : les saisies manuelles d'hier ne doivent jamais fuir sur aujourd'hui
-        today = self._today_paris()
-        if getattr(self, "_manual_date", today) != today:
-            n = sum(len(v) for v in (self.manual or {}).values())
-            log.info("[FLASH-QS] 📅 Changement de jour (%s → %s) : purge de %d saisie(s) manuelle(s) d'hier",
-                     getattr(self, "_manual_date", "?"), today, n)
-            self.manual = {}
-            self._save_manual()
-            self._manual_date = today
         self.last_queues_seen_at = time.time()
         for comp in self.competencies:
             queue_names = [k for k, v in FLASH_QUEUE_COMP.items() if v == comp]
@@ -1070,40 +1074,6 @@ SKILLS_FREEZE_UNTIL = 0.0
 SKILLS_FREEZE_SECONDS = 8.0
 SKILLS_FREEZE_AGENT = None
 
-# ─── 🔥 OVERRIDE durable : les skills confirmés par l'API Vonage sont ré-appliqués
-# à CHAQUE scrape jusqu'à ce que le DOM les reflète (ou TTL 15 min). Sans ça, le DOM
-# Vonage (lent à se synchroniser) ré-écrase les nouveaux skills dès la fin du gel de 8 s
-# et le dashboard réaffiche l'ancienne compétence.
-SKILLS_OVERRIDE_UNTIL = 0.0
-SKILLS_OVERRIDE_AGENT = None
-SKILLS_OVERRIDE_SKILLS = None
-SKILLS_OVERRIDE_TTL = 900.0   # 15 min
-
-def _set_skills_override(agent_name: str, skills: list):
-    global SKILLS_OVERRIDE_UNTIL, SKILLS_OVERRIDE_AGENT, SKILLS_OVERRIDE_SKILLS
-    SKILLS_OVERRIDE_UNTIL = time.time() + SKILLS_OVERRIDE_TTL
-    SKILLS_OVERRIDE_AGENT = agent_name
-    SKILLS_OVERRIDE_SKILLS = list(skills or [])
-    log.info("[OVERRIDE] %s → %d skills confirmés protégés (%.0f min max)",
-             agent_name, len(SKILLS_OVERRIDE_SKILLS), SKILLS_OVERRIDE_TTL / 60)
-
-def _apply_skills_override(new_agents: list) -> None:
-    global SKILLS_OVERRIDE_UNTIL, SKILLS_OVERRIDE_AGENT, SKILLS_OVERRIDE_SKILLS
-    if not SKILLS_OVERRIDE_AGENT or time.time() >= SKILLS_OVERRIDE_UNTIL:
-        if SKILLS_OVERRIDE_AGENT:
-            log.warning("[OVERRIDE] TTL expiré pour %s sans synchro DOM", SKILLS_OVERRIDE_AGENT)
-        SKILLS_OVERRIDE_AGENT = None; SKILLS_OVERRIDE_SKILLS = None; SKILLS_OVERRIDE_UNTIL = 0.0
-        return
-    for a in new_agents or []:
-        if a.get("name") != SKILLS_OVERRIDE_AGENT: continue
-        if sorted(map(str, a.get("skills") or [])) == sorted(map(str, SKILLS_OVERRIDE_SKILLS or [])):
-            log.info("[OVERRIDE] ✅ DOM synchronisé pour %s — override retiré", SKILLS_OVERRIDE_AGENT)
-            SKILLS_OVERRIDE_AGENT = None; SKILLS_OVERRIDE_SKILLS = None; SKILLS_OVERRIDE_UNTIL = 0.0
-        else:
-            a["skills"] = list(SKILLS_OVERRIDE_SKILLS)
-            log.info("[OVERRIDE] skills confirmés ré-appliqués pour %s", SKILLS_OVERRIDE_AGENT)
-        break
-
 def _apply_optimistic_skills(agent_name: str, added: list[str], removed: list[str]):
     try:
         for a in STATE.get("agents", []):
@@ -1233,17 +1203,13 @@ async def do_batch(agent_name: str, changes: list[dict]) -> dict:
                             a["skills"] = confirmed
                             log.info("[DO_BATCH %s] 🔄 skills confirmés par API: %d", rid, len(confirmed))
                             break
-                    _set_skills_override(agent_name, confirmed)
                 else:
                     _apply_optimistic_skills(agent_name, added_names, removed_names)
-                    _set_skills_override(agent_name, next((a.get("skills") for a in STATE.get("agents", []) if a.get("name") == agent_name), []))
             else:
                 _apply_optimistic_skills(agent_name, added_names, removed_names)
-                _set_skills_override(agent_name, next((a.get("skills") for a in STATE.get("agents", []) if a.get("name") == agent_name), []))
         except Exception as conf_e:
             log.warning("[DO_BATCH %s] confirmation exception: %s", rid, str(conf_e)[:100])
             _apply_optimistic_skills(agent_name, added_names, removed_names)
-            _set_skills_override(agent_name, next((a.get("skills") for a in STATE.get("agents", []) if a.get("name") == agent_name), []))
     except Exception as e:
         log.error("[DO_BATCH %s] EXCEPTION: %s", rid, str(e)[:200])
         res["error"] = str(e)
@@ -1283,8 +1249,10 @@ def _apply_pulled(data: dict) -> bool:
             elif kind == "clear":
                 FLASH_QS.clear_manual(op.get("comp"), op.get("creneau_idx"), op.get("field"))
             elif kind == "clear_all":
-                n = FLASH_QS.clear_all_manual()
-                log.info("[FLASH-OPS] 🧹 clear_all_manual : %d saisies effacées", n)
+                FLASH_QS.clear_all_manual()
+            elif kind == "reset_all":
+                FLASH_QS.reset_all()
+                log.info("[FLASH-OPS] 🧹 reset_all : snapshots + cumuls + manuel effacés (reset complet)")
             elif kind == "prev_capa":
                 FLASH_QS.update_prev_capa(previsions=op.get("previsions"), capacitaire=op.get("capacitaire"))
             elif kind == "reload":
@@ -1619,7 +1587,7 @@ async def login(context):
         await page.close()
 
 async def main():
-    start_time = time.time(); last_push_time = 0.0; tick_count = 0; rta_fail = 0; last_pull_time = 0.0; had_cmd = False
+    start_time = time.time(); last_push_time = 0.0; tick_count = 0; rta_fail = 0; last_pull_time = 0.0; had_cmd = False; had_flash = False
     
     # 🔥 Chargement initial de l'état (snapshots) depuis le Worker
     try:
@@ -1631,16 +1599,9 @@ async def main():
                     (HERE / "flash_qs_snapshots.json").write_text(json.dumps(prev_state["flash_qs_internal"]), encoding="utf-8")
                     FLASH_QS._load_snapshots()
                     fqi = prev_state["flash_qs_internal"] or {}
-                    # 🔥 Ne restaurer que les saisies manuelles du JOUR (jamais celles d'hier)
-                    if (fqi.get("date") == FLASH_QS._today_paris()
-                            and isinstance(fqi.get("manual"), dict) and fqi["manual"]):
+                    if isinstance(fqi.get("manual"), dict) and fqi["manual"]:
                         FLASH_QS.manual = fqi["manual"]
                         FLASH_QS._save_manual()
-                        log.info("✅ %d saisie(s) manuelle(s) du jour restaurée(s) depuis le Worker.",
-                                 sum(len(v) for v in FLASH_QS.manual.values()))
-                    elif isinstance(fqi.get("manual"), dict) and fqi["manual"]:
-                        log.info("🧹 Saisies manuelles datées %s ignorées (on est le %s).",
-                                 fqi.get("date"), FLASH_QS._today_paris())
                     log.info("✅ État Flash QS restauré depuis le Worker.")
     except Exception as e:
         log.warning(f"⚠️ Impossible de restaurer l'état : {e}")
@@ -1697,8 +1658,7 @@ async def main():
 
                     # 🔥 On n'écrase JAMAIS avec du vide : on garde les dernières bonnes données
                     if agents:
-                        _merge_frozen_skills(agents)           # gel court (8 s)
-                        _apply_skills_override(agents)         # 🔥 override durable (15 min max)
+                        _merge_frozen_skills(agents)           # protège les skills tout juste modifiés
                         STATE["agents"] = agents
                         STATE["last_agent_scrape"] = time.time()
                     if rta.get("queues") or rta.get("globals"):
@@ -1708,19 +1668,15 @@ async def main():
                         rta_fail = 0
                     else:
                         rta_fail += 1
-                        RTA_CONTAINER = None   # container douteux : réacquisition au prochain accès
                         if rta_fail >= 3:
                             log.warning("♻️ RTA vide %d ticks de suite — reload de la page RTA", rta_fail)
                             rta_fail = 0
                             try:
+                                RTA_CONTAINER = None
                                 if RTA_PAGE_REF:
                                     await RTA_PAGE_REF[0].reload(timeout=60000, wait_until="domcontentloaded")
                             except Exception as re_err:
                                 log.warning("reload RTA KO: %s", str(re_err)[:80])
-                        try:
-                            c_rta = await _get_rta_container(max_wait=8)  # 🔥 réacquisition fraîche
-                        except Exception as acq_err:
-                            log.warning("réacquisition container RTA KO: %r", acq_err)
                     
                     FLASH_QS.update_from_queues(STATE["queues"])
                     await FLASH_QS.refresh_dmt_from_api(c_team)
@@ -1738,8 +1694,7 @@ async def main():
                         await _automation_tick(c_team)
                         
                     if (time.time() - last_push_time >= PUSH_INTERVAL) or had_cmd or had_flash:
-                        # 🔥 Onglets Détail Perf / Timelines / Alertes / Prévision : calcul au moment du push
-                        # Après une action (skills ou ops Flash QS) : push RAPIDE, caches réutilisés (~13 s gagnés)
+                        # 🔥 Après une action (skills ou ops Flash QS) : push RAPIDE, caches réutilisés
                         if had_cmd or had_flash:
                             perf = _PERF_CACHE.get("data") or None
                             tls = _TL_CACHE.get("data") or None
