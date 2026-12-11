@@ -1115,59 +1115,104 @@ SKILLS_FREEZE_UNTIL = 0.0
 SKILLS_FREEZE_SECONDS = 8.0
 SKILLS_FREEZE_AGENT = None
 
-# ─── 🔥 OVERRIDE persistant post-modification (survit entre les ticks) ───
-# Problème : le dashboard Vonage (AngularJS) met 30-90s à propager les changements
-# de skills dans le DOM. Avec seulement 8s de freeze, le prochain scrape ramène
-# les ANCIENS skills et écrase les confirmés par l'API.
+# ─── 🔥 OVERRIDE PERMANENT post-modification (survit aux redémarrages) ───
+# Problème constaté : le DOM du Team Dashboard Vonage NE PROPAGE JAMAIS les changements
+# de skills, même après 5+ minutes. L'API confirme bien les nouveaux skills, mais le
+# DOM scrape retourne toujours les anciens.
 #
-# Solution : après do_batch, on stocke les skills confirmés dans SKILLS_OVERRIDE
-# avec un TTL de 5 min + un MIN_LOCK de 2 min (anti "fantôme").
-#
-# 🔥 MIN_LOCK : pendant les 2 premières minutes, l'override est TOUJOURS appliqué
-# et JAMAIS auto-effacé, même si le DOM Vonage montre brièvement les bons skills.
-# Cela évite le "fantôme" : Vonage peut montrer les bons skills pendant 1 scrape
-# puis revenir aux anciens (bug de propagation), ce qui ferait effacer l'override
-# trop tôt et laisserait les anciens skills revenir.
-SKILLS_OVERRIDE: dict[str, tuple[list[str], float, float]] = {}   # name → (skills, expiry, set_ts)
-SKILLS_OVERRIDE_TTL = 300.0   # 5 minutes max
+# Solution : l'override est PERMANENT (pas de TTL). Il est :
+# 1. Stocké en mémoire (SKILLS_OVERRIDE dict)
+# 2. Persisté dans skills_override.json (survit aux redémarrages du collector)
+# 3. Réappliqué à CHAQUE scrape
+# 4. Auto-effacé UNIQUEMENT quand le DOM correspond enfin (3 scrapes consécutifs identiques)
+#    → require 3 matches pour éviter le "brief match then revert" (Vonage peut montrer
+#      les bons skills pendant 1 scrape puis revenir aux anciens)
+SKILLS_OVERRIDE: dict[str, tuple[list[str], float]] = {}   # name → (skills, set_ts)
 SKILLS_OVERRIDE_MIN_LOCK = 120.0   # 🔥 MIN 2 min avant auto-effacement
+SKILLS_OVERRIDE_MATCH_REQUIRED = 3 # 🔥 Require 3 consecutive DOM matches before clearing
+SKILLS_OVERRIDE_MATCH_COUNT: dict[str, int] = {}  # name → consecutive match count
+
+def _save_skills_override():
+    """Persiste l'override dans skills_override.json (survit aux redémarrages)."""
+    try:
+        data = {}
+        for name, (skills, set_ts) in SKILLS_OVERRIDE.items():
+            data[name] = {"skills": skills, "set_ts": set_ts}
+        import json as _json
+        path = Path(__file__).parent / "skills_override.json"
+        path.write_text(_json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    except Exception as e:
+        log.warning("[OVERRIDE] sauvegarde fichier KO: %s", str(e)[:80])
+
+def _load_skills_override():
+    """Charge l'override depuis skills_override.json au démarrage."""
+    try:
+        import json as _json
+        path = Path(__file__).parent / "skills_override.json"
+        if not path.exists(): return
+        data = _json.loads(path.read_text(encoding="utf-8"))
+        loaded = 0
+        for name, info in data.items():
+            if isinstance(info, dict) and "skills" in info:
+                SKILLS_OVERRIDE[name] = (list(info["skills"]), float(info.get("set_ts", time.time())))
+                SKILLS_OVERRIDE_MATCH_COUNT[name] = 0
+                loaded += 1
+        if loaded:
+            log.info("[OVERRIDE] ✅ %d override(s) restauré(s) depuis skills_override.json", loaded)
+    except Exception as e:
+        log.warning("[OVERRIDE] chargement fichier KO: %s", str(e)[:80])
 
 def _set_skills_override(agent_name: str, skills: list[str]) -> None:
-    """Enregistre un override persistant de skills confirmés par l'API (TTL 5 min, min lock 2 min)."""
+    """Enregistre un override PERMANENT de skills confirmés par l'API.
+    Pas de TTL — l'override reste jusqu'à ce que le DOM corresponde (3 fois) ou
+    qu'une nouvelle modif remplace cet override."""
     now = time.time()
-    SKILLS_OVERRIDE[agent_name] = (list(skills or []), now + SKILLS_OVERRIDE_TTL, now)
-    log.info("[OVERRIDE] %s → %d skills confirmés protégés (%.0f min max, lock %.0fs)",
-             agent_name, len(skills or []), SKILLS_OVERRIDE_TTL / 60, SKILLS_OVERRIDE_MIN_LOCK)
+    SKILLS_OVERRIDE[agent_name] = (list(skills or []), now)
+    SKILLS_OVERRIDE_MATCH_COUNT[agent_name] = 0
+    _save_skills_override()
+    log.info("[OVERRIDE] %s → %d skills confirmés protégés (PERMANENT, lock %.0fs)",
+             agent_name, len(skills or []), SKILLS_OVERRIDE_MIN_LOCK)
 
 def _apply_skills_override(new_agents: list) -> None:
-    """Réapplique les overrides persistants après chaque scrape.
-    🔥 MIN_LOCK : pendant les 2 premières minutes, toujours appliquer, jamais auto-effacer."""
+    """Réapplique les overrides permanents après chaque scrape.
+    🔥 Auto-effacement require 3 scrapes consécutifs où le DOM correspond aux skills confirmés.
+    Pendant MIN_LOCK (2 min) : jamais auto-effacé."""
     if not SKILLS_OVERRIDE or not new_agents: return
     now = time.time()
-    expired = [n for n, (_, exp, _) in SKILLS_OVERRIDE.items() if now >= exp]
-    for n in expired:
-        log.info("[OVERRIDE] %s expiré (TTL 5min) — Vonage aurait dû propager", n)
-        SKILLS_OVERRIDE.pop(n, None)
-    if not SKILLS_OVERRIDE: return
     for a in new_agents:
         nm = a.get("name")
         if not nm: continue
         ov = SKILLS_OVERRIDE.get(nm)
         if not ov: continue
-        confirmed, exp, set_ts = ov
+        confirmed, set_ts = ov
         scraped = a.get("skills") or []
         in_lock = (now - set_ts) < SKILLS_OVERRIDE_MIN_LOCK
-        if not in_lock and set(map(str, scraped)) == set(map(str, confirmed)):
-            log.info("[OVERRIDE] %s ✅ Vonage a propagé (après %.0fs) — override retiré", nm, now - set_ts)
-            SKILLS_OVERRIDE.pop(nm, None)
+        scraped_set = set(map(str, scraped))
+        confirmed_set = set(map(str, confirmed))
+        if not in_lock and scraped_set == confirmed_set:
+            # DOM correspond — incrémenter le compteur de matches consécutifs
+            SKILLS_OVERRIDE_MATCH_COUNT[nm] = SKILLS_OVERRIDE_MATCH_COUNT.get(nm, 0) + 1
+            matches = SKILLS_OVERRIDE_MATCH_COUNT[nm]
+            if matches >= SKILLS_OVERRIDE_MATCH_REQUIRED:
+                log.info("[OVERRIDE] %s ✅ Vonage a propagé (%d scrapes consécutifs identiques, après %.0fs) — override retiré",
+                         nm, matches, now - set_ts)
+                SKILLS_OVERRIDE.pop(nm, None)
+                SKILLS_OVERRIDE_MATCH_COUNT.pop(nm, None)
+                _save_skills_override()
+            else:
+                a["skills"] = list(confirmed)
+                log.info("[OVERRIDE] %s garde %d skills (DOM OK %d/%d) — confirmation en cours",
+                         nm, len(confirmed), matches, SKILLS_OVERRIDE_MATCH_REQUIRED)
         else:
+            # DOM ne correspond pas — reset le compteur
+            SKILLS_OVERRIDE_MATCH_COUNT[nm] = 0
             a["skills"] = list(confirmed)
             if in_lock:
                 log.info("[OVERRIDE] %s garde %d skills (LOCK %+.0fs) — scrape DOM=%d",
                          nm, len(confirmed), SKILLS_OVERRIDE_MIN_LOCK - (now - set_ts), len(scraped))
             else:
-                log.info("[OVERRIDE] %s garde %d skills (scrapé=%d) — reste %.0fs",
-                         nm, len(confirmed), len(scraped), exp - now)
+                log.info("[OVERRIDE] %s garde %d skills (scrapé=%d) — PERMANENT jusqu'à propagation DOM",
+                         nm, len(confirmed), len(scraped))
 
 def _apply_optimistic_skills(agent_name: str, added: list[str], removed: list[str]):
     try:
@@ -1686,7 +1731,10 @@ async def login(context):
 
 async def main():
     start_time = time.time(); last_push_time = 0.0; tick_count = 0; rta_fail = 0; last_pull_time = 0.0; had_cmd = False; had_flash = False
-    
+
+    # 🔥 Restaurer les overrides de skills depuis le fichier (survit aux redémarrages)
+    _load_skills_override()
+
     # 🔥 Chargement initial de l'état (snapshots) depuis le Worker
     try:
         async with httpx.AsyncClient(timeout=10) as client:
@@ -1701,6 +1749,18 @@ async def main():
                         FLASH_QS.manual = fqi["manual"]
                         FLASH_QS._save_manual()
                     log.info("✅ État Flash QS restauré depuis le Worker.")
+                # 🔥 Restaurer les overrides de skills depuis le Worker KV
+                so = prev_state.get("skills_override")
+                if isinstance(so, dict) and so:
+                    loaded = 0
+                    for name, info in so.items():
+                        if isinstance(info, dict) and "skills" in info:
+                            SKILLS_OVERRIDE[name] = (list(info["skills"]), float(info.get("set_ts", time.time())))
+                            SKILLS_OVERRIDE_MATCH_COUNT[name] = 0
+                            loaded += 1
+                    if loaded:
+                        log.info("[OVERRIDE] ✅ %d override(s) restauré(s) depuis le Worker KV: %s",
+                                 loaded, list(SKILLS_OVERRIDE.keys()))
     except Exception as e:
         log.warning(f"⚠️ Impossible de restaurer l'état : {e}")
 
@@ -1845,7 +1905,10 @@ async def main():
                                 "current_cumuls": FLASH_QS.current_cumuls,
                                 "snapshots": FLASH_QS.snapshots,
                                 "manual": FLASH_QS.manual
-                            }
+                            },
+                            # 🔥 Override skills persisté dans Worker KV (survit aux redémarrages GitHub Actions)
+                            "skills_override": {name: {"skills": sk, "set_ts": ts}
+                                               for name, (sk, ts) in SKILLS_OVERRIDE.items()}
                         }
                         if await push_to_worker(push_data):
                             last_push_time = time.time()
