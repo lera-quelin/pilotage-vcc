@@ -19,6 +19,51 @@
         fontFamily: {
           sans: ['"Plus Jakarta Sans"', 'sans-serif'],
         },
+        /* ─── Thème Concentrix : palettes réassignées, aucune classe changée ─── */
+        colors: {
+          /* slate → pétrole sombre (fonds, en-têtes, texte) */
+          slate: {
+            50:  '#f2f7f7',
+            100: '#e2eef0',
+            200: '#c2dde0',
+            300: '#94c2c7',
+            400: '#619fa6',
+            500: '#46848b',
+            600: '#376a71',
+            700: '#2d565c',
+            800: '#1c3d43',
+            900: '#0f2e33',
+            950: '#062126',
+          },
+          /* emerald → turquoise Concentrix (accents, succès, actifs) */
+          emerald: {
+            50:  '#e6fbf5',
+            100: '#c3f5e6',
+            200: '#8aeacf',
+            300: '#52e2c9',
+            400: '#24d3b4',
+            500: '#0db899',
+            600: '#0a9a80',
+            700: '#0b7c68',
+            800: '#0c6354',
+            900: '#0b5245',
+            950: '#032e26',
+          },
+          /* sky → lagon (liens, infos) */
+          sky: {
+            50:  '#ecfbfa',
+            100: '#cff5f3',
+            200: '#a4e9e7',
+            300: '#6dd7d6',
+            400: '#34bcc0',
+            500: '#14a1a8',
+            600: '#0d838c',
+            700: '#0f6a72',
+            800: '#12565e',
+            900: '#14484f',
+            950: '#042e33',
+          },
+        },
       }
     }
   }
@@ -29,13 +74,23 @@
 
   body { font-family: 'Plus Jakarta Sans', sans-serif; }
   tbody tr { cursor: pointer; transition: all 0.15s ease; }
-  tbody tr:hover { background: #f0f7ff !important; transform: translateY(-1px); }
+  tbody tr:hover { background: #e6f5f3 !important; transform: translateY(-1px); }
   .comp-pill { transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1); cursor: pointer; user-select: none; }
   .comp-pill:hover { transform: translateY(-2px) scale(1.05); box-shadow: 0 4px 12px rgba(0,0,0,0.1); }
-  .comp-pill.pending { box-shadow: 0 0 0 2px rgba(14, 116, 144, 0.6), 0 4px 12px rgba(0,0,0,0.08); }
+  .comp-pill.pending { box-shadow: 0 0 0 2px rgba(13, 184, 153, 0.65), 0 4px 12px rgba(0,0,0,0.08); }
   .filter-badge { cursor: pointer; transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1); }
   .filter-badge:hover { transform: translateY(-2px); filter: brightness(0.95); }
-  .filter-badge.active { box-shadow: 0 0 0 2px rgba(15, 23, 42, 0.8); transform: translateY(-1px); }
+  .filter-badge.active { box-shadow: 0 0 0 2px rgba(11, 124, 104, 0.85); transform: translateY(-1px); }
+
+  /* ─── Thème Concentrix : finitions ─── */
+  ::selection { background: #0db899; color: #ffffff; }
+  header.bg-slate-900 {
+    background-image: linear-gradient(120deg, #062126 0%, #0f2e33 45%, #0a4a44 80%, rgba(13,184,153,0.35) 100%);
+  }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: #e2eef0; }
+  ::-webkit-scrollbar-thumb { background: #619fa6; border-radius: 6px; border: 2px solid #e2eef0; }
+  ::-webkit-scrollbar-thumb:hover { background: #46848b; }
   @keyframes pulseDot {
     0%, 100% { opacity: 1; transform: scale(1); }
     50%      { opacity: 0.4; transform: scale(0.9); }
@@ -1179,19 +1234,58 @@ function closeModal() {
   currentAgent = null; currentAgentIdx = null; changes = {};
 }
 
+function applyOptimisticSkills(agentName, list) {
+  for (const a of STATE.agents) {
+    if (a.name !== agentName) continue;
+    const skills = new Set((a.skills || []).map(s => s.trim()));
+    for (const ch of list) {
+      const req = STATE.competency_skills[ch.competency] || [];
+      if (ch.action === 'add') req.forEach(s => skills.add(s));
+      else req.forEach(s => skills.delete(s));
+    }
+    a.skills = [...skills];
+  }
+  render();
+}
+
+async function pollCmdResult(id, maxS) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < maxS * 1000) {
+    await new Promise(r => setTimeout(r, 1500));
+    try {
+      const res = await fetch(API_BASE + "/action_batch/result?id=" + encodeURIComponent(id), { cache: "no-store" });
+      if (res.ok) { const d = await res.json(); if (d.status === "done") return d.result; }
+    } catch (e) { /* retry */ }
+  }
+  return null;
+}
+
 async function applyChanges() {
   if (!currentAgent) return;
+  const agentName = currentAgent.name;
   const list = Object.entries(changes).map(([c,a]) => ({ competency: c, action: a }));
   if (list.length === 0) return;
+  applyOptimisticSkills(agentName, list);   // 🔥 affichage immédiat, pas de retour arrière
+  closeModal();
+  toast("Mise à jour en cours…", "info", 3000);
   try {
     const res = await fetch(API_BASE + "/action_batch", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ agent: currentAgent.name, changes: list })
+      body: JSON.stringify({ agent: agentName, changes: list })
     });
-    const data = await res.json();
-    if (res.ok) { toast(`Mise à jour en cours…`, "info", 3000); closeModal(); }
-    else toast(`Erreur: ${data.error}`, "err");
+    const data = await res.json().catch(() => ({}));
+    if (data.status === "done" && data.result) {
+      const r = data.result;
+      if (r.ok) toast(`✅ Compétences mises à jour sur Vonage : ${r.applied_add?.length || 0} ajout(s), ${r.applied_remove?.length || 0} retrait(s)`, "ok", 5000);
+      else toast(`Erreur application : ${r.error}`, "err", 6000);
+      return;
+    }
+    if (!data.id) { toast(`Erreur: ${data.error || "commande refusée"}`, "err"); return; }
+    const r = await pollCmdResult(data.id, 30);
+    if (r && r.ok) toast(`✅ Compétences mises à jour sur Vonage : ${r.applied_add?.length || 0} ajout(s), ${r.applied_remove?.length || 0} retrait(s)`, "ok", 5000);
+    else if (r && r.error) toast(`Erreur application : ${r.error}`, "err", 6000);
+    else toast("Toujours en attente du collector (vérifiez qu'il tourne)", "warn", 5000);
   } catch (e) { toast(`Erreur réseau: ${e.message}`, "err"); }
 }
 
