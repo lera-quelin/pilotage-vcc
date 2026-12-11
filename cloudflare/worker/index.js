@@ -1,195 +1,189 @@
-// ═══ Worker Cloudflare — API Pilotage VCC ═══
-// Fichier à placer dans : cloudflare/worker/index.js
-//
-// Ce Worker :
-// 1. Reçoit les données du collector (GitHub Actions) via POST /push
-// 2. Sert les données au dashboard via GET /state, /agent_perf, etc.
-// 3. Stocke tout dans D1 (table "state" key-value)
+// Cloudflare Worker — Version KV (fusion : état + file de commandes dashboard)
+const STALE_MS = 120_000; // 2 push sans nouvelle (PUSH_INTERVAL collector = 90 s)
+const KV_KEY = "vcc_state";
+const CMDS_KEY = "vcc_cmds";      // file des commandes skills du dashboard
+const OPS_KEY = "vcc_flash_ops";  // file des ops Flash QS / réglages
+const RES_TTL = 60;               // durée de vie d'un résultat de commande (s)
 
-const VONAGE_API = 'https://emea.api.newvoicemedia.com';
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type, X-API-Key",
+};
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname;
-    const method = request.method;
-    const cors = {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET,POST,DELETE,OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type,Authorization,X-API-Key',
-    };
-    if (method === 'OPTIONS') return new Response(null, { headers: cors });
 
-    try {
-      // ═══ POST /push — reçoit les données du collector ═══
-      if (path === '/push' && method === 'POST') {
-        const apiKey = request.headers.get('X-API-Key');
-        if (apiKey !== env.PUSH_API_KEY) {
-          return json({ error: 'unauthorized' }, 401, cors);
-        }
+    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+
+    // ─── GET /health ───
+    if (path === "/health") return json({ ok: true, ts: Date.now() }, 200, CORS);
+
+    // ─── POST /push (Reçoit les données du collector) ───
+    if (path === "/push" && request.method === "POST") {
+      if (request.headers.get("X-API-Key") !== env.PUSH_API_KEY) {
+        return json({ error: "unauthorized" }, 401, CORS);
+      }
+      try {
         const body = await request.json();
-        const now = new Date().toISOString();
-        for (const [key, value] of Object.entries(body)) {
-          await env.DB.prepare(
-            'INSERT OR REPLACE INTO state (key, value, updated_at) VALUES (?, ?, ?)'
-          ).bind(key, JSON.stringify(value), now).run();
-        }
-        return json({ ok: true, pushed: Object.keys(body).length }, 200, cors);
+        await env.STATE_KV.put(KV_KEY, JSON.stringify(body));
+        return json({ ok: true, ts: Date.now() }, 200, CORS);
+      } catch (e) {
+        return json({ error: "kv_error", message: String(e) }, 500, CORS);
       }
-
-      // ═══ GET /state — retourne agents + queues + globals ═══
-      if (path === '/state' && method === 'GET') {
-        const keys = ['agents', 'queues', 'globals', 'connected', 'mode', 'last_agent_scrape', 'last_queue_scrape'];
-        const data = await getState(env, keys);
-        return json(data, 200, cors);
-      }
-
-      // ═══ GET /flash_qs — retourne Flash QS ═══
-      if (path === '/flash_qs' && method === 'GET') {
-        const data = await getState(env, ['flash_qs']);
-        return json(data.flash_qs || { agents: [] }, 200, cors);
-      }
-
-      // ═══ GET /agent_perf — retourne performance agents ═══
-      if (path === '/agent_perf' && method === 'GET') {
-        const data = await getState(env, ['agent_perf']);
-        return json(data.agent_perf || { agents: [] }, 200, cors);
-      }
-
-      // ═══ GET /agent_timelines — retourne timelines ═══
-      if (path === '/agent_timelines' && method === 'GET') {
-        const data = await getState(env, ['agent_timelines']);
-        return json(data.agent_timelines || { agents: [] }, 200, cors);
-      }
-
-      // ═══ GET /agent_detail/:id — détail d'un agent ═══
-      if (path.startsWith('/agent_detail/') && method === 'GET') {
-        const agentId = path.split('/')[2];
-        const all = await getState(env, ['agent_timelines']);
-        const agents = all.agent_timelines?.agents || [];
-        const found = agents.find(a => a.agentId === agentId);
-        return json(found || { error: 'not found' }, found ? 200 : 404, cors);
-      }
-
-      // ═══ GET /alerts — retourne alertes DMT ═══
-      if (path === '/alerts' && method === 'GET') {
-        const data = await getState(env, ['alerts']);
-        return json(data.alerts || { phone_alerts: [], mail_alerts: [], total: 0 }, 200, cors);
-      }
-
-      // ═══ GET /automation — config automation ═══
-      if (path === '/automation' && method === 'GET') {
-        const data = await getState(env, ['automation']);
-        return json(data.automation || { enabled: false }, 200, cors);
-      }
-
-      // ═══ POST /automation — update config ═══
-      if (path === '/automation' && method === 'POST') {
-        const apiKey = request.headers.get('X-API-Key');
-        if (apiKey !== env.PUSH_API_KEY) return json({ error: 'unauthorized' }, 401, cors);
-        const body = await request.json();
-        const now = new Date().toISOString();
-        await env.DB.prepare(
-          'INSERT OR REPLACE INTO state (key, value, updated_at) VALUES (?, ?, ?)'
-        ).bind('automation', JSON.stringify(body), now).run();
-        return json({ ok: true }, 200, cors);
-      }
-
-      // ═══ POST /flash_qs/manual — override manuel ═══
-      if (path === '/flash_qs/manual' && method === 'POST') {
-        const body = await request.json();
-        const now = new Date().toISOString();
-        const key = `manual_${body.comp}_${body.creneau_idx}_${body.field}`;
-        await env.DB.prepare(
-          'INSERT OR REPLACE INTO state (key, value, updated_at) VALUES (?, ?, ?)'
-        ).bind(key, JSON.stringify(body), now).run();
-        return json({ ok: true }, 200, cors);
-      }
-
-      // ═══ DELETE /flash_qs/manual — efface override ═══
-      if (path === '/flash_qs/manual' && method === 'DELETE') {
-        const body = await request.json();
-        const key = `manual_${body.comp}_${body.creneau_idx}_${body.field}`;
-        await env.DB.prepare('DELETE FROM state WHERE key = ?').bind(key).run();
-        return json({ ok: true }, 200, cors);
-      }
-
-      // ═══ POST /flash_qs/clear_all_manual ═══
-      if (path === '/flash_qs/clear_all_manual' && method === 'POST') {
-        await env.DB.prepare("DELETE FROM state WHERE key LIKE 'manual_%'").run();
-        return json({ ok: true }, 200, cors);
-      }
-
-      // ═══ POST /flash_qs/reload — recharge (no-op en cloud) ═══
-      if (path === '/flash_qs/reload' && method === 'POST') {
-        return json({ ok: true }, 200, cors);
-      }
-
-      // ═══ GET/POST /flash_qs/prev_capa — prévisions (stockées) ═══
-      if (path === '/flash_qs/prev_capa' && method === 'GET') {
-        const data = await getState(env, ['prev_capa']);
-        return json(data.prev_capa || {}, 200, cors);
-      }
-      if (path === '/flash_qs/prev_capa' && method === 'POST') {
-        const body = await request.json();
-        const now = new Date().toISOString();
-        await env.DB.prepare(
-          'INSERT OR REPLACE INTO state (key, value, updated_at) VALUES (?, ?, ?)'
-        ).bind('prev_capa', JSON.stringify(body), now).run();
-        return json({ ok: true }, 200, cors);
-      }
-
-      // ═══ POST /refresh — no-op en cloud (le collector tourne en continu) ═══
-      if (path === '/refresh' && method === 'POST') {
-        return json({ ok: true, message: 'Cloud mode — collector runs continuously' }, 200, cors);
-      }
-
-      // ═══ POST /action_batch — no-op en cloud ═══
-      if (path === '/action_batch' && method === 'POST') {
-        return json({ ok: true, message: 'Cloud mode' }, 200, cors);
-      }
-
-      // ═══ GET /events — SSE non supporté en cloud, retourne état ═══
-      if (path === '/events' && method === 'GET') {
-        const data = await getState(env, ['agents', 'queues', 'globals']);
-        return json({ type: 'state', state: data }, 200, cors);
-      }
-
-      // ═══ GET /health ═══
-      if (path === '/health') {
-        const r = await env.DB.prepare(
-          "SELECT key, updated_at FROM state WHERE key NOT LIKE 'manual_%' ORDER BY updated_at DESC LIMIT 1"
-        ).first();
-        return json({ ok: true, last_update: r?.updated_at || 'never' }, 200, cors);
-      }
-
-      // ═══ GET / — sert le dashboard si présent ═══
-      if (path === '/' || path === '/index.html') {
-        return json({ ok: true, message: 'Pilotage VCC API. Dashboard on Cloudflare Pages.' }, 200, cors);
-      }
-
-      return json({ error: 'not found', path }, 404, cors);
-    } catch (e) {
-      return json({ error: e.message }, 500, cors);
     }
-  }
+
+    // ─── GET /state (Lu par le dashboard) ───
+    if (path === "/state" && request.method === "GET") {
+      try {
+        const raw = await env.STATE_KV.get(KV_KEY, "text");
+        if (!raw) return json({ connected: false, stale: true, error: "no_state" }, 503, CORS);
+
+        const data = JSON.parse(raw);
+        const lastScrape = Number(data.last_agent_scrape || 0) * 1000;
+        const ageMs = Date.now() - lastScrape;
+        const stale = ageMs > STALE_MS;
+        const connected = !stale && data.connected !== false;
+
+        return json({ ...data, connected, stale, age_s: Math.round(ageMs / 1000) }, 200, CORS);
+      } catch (e) {
+        return json({ connected: false, stale: true, error: "kv_error" }, 500, CORS);
+      }
+    }
+
+    // ─── POST /action_batch (Dashboard : commande de modification de skills) ───
+    if (path === "/action_batch" && request.method === "POST") {
+      try {
+        const body = await request.json();
+        if (!body || !body.agent || !Array.isArray(body.changes)) {
+          return json({ error: "bad body" }, 400, CORS);
+        }
+        const id = crypto.randomUUID().slice(0, 8);
+        await kvAppend(env, CMDS_KEY, { id, agent: body.agent, changes: body.changes, ts: Date.now() });
+        return json({ id, queued: true }, 200, CORS);
+      } catch (e) {
+        return json({ error: "bad json" }, 400, CORS);
+      }
+    }
+
+    // ─── GET /action_batch/result?id=… (Dashboard : long-poll du résultat, ~25 s max) ───
+    if (path === "/action_batch/result" && request.method === "GET") {
+      const id = url.searchParams.get("id") || "";
+      if (!id) return json({ error: "missing id" }, 400, CORS);
+      for (let i = 0; i < 25; i++) {
+        const raw = await env.STATE_KV.get("res:" + id);
+        if (raw) {
+          await env.STATE_KV.delete("res:" + id);
+          let result = raw;
+          try { result = JSON.parse(raw); } catch (e) { /* texte brut */ }
+          return json({ status: "done", result }, 200, CORS);
+        }
+        await sleep(1000);
+      }
+      return json({ status: "timeout" }, 200, CORS);
+    }
+
+    // ─── Endpoints collector (protégés par X-API-Key) ───
+    if (request.headers.get("X-API-Key") === env.PUSH_API_KEY) {
+
+      // GET /pull : commandes + ops en attente (consommées par le collector)
+      if (path === "/pull" && request.method === "GET") {
+        const [cmds, flash_ops, automationRaw] = await Promise.all([
+          kvTakeAll(env, CMDS_KEY),
+          kvTakeAll(env, OPS_KEY),
+          env.STATE_KV.get("vcc_automation_cfg"),
+        ]);
+        let automation_cfg = null;
+        try { automation_cfg = JSON.parse(automationRaw || "null"); } catch (e) {}
+        return json({ cmds, flash_ops, automation_cfg }, 200, CORS);
+      }
+
+      // POST /cmdresult : résultat d'une commande exécutée
+      if (path === "/cmdresult" && request.method === "POST") {
+        const body = await request.json().catch(() => null);
+        if (!body || !body.id) return json({ error: "bad body" }, 400, CORS);
+        await env.STATE_KV.put("res:" + body.id, JSON.stringify(body.result || { ok: false }), { expirationTtl: RES_TTL });
+        return json({ ok: true }, 200, CORS);
+      }
+    }
+
+    // ─── Réglages du dashboard (publics, appliqués par le collector) ───
+
+    // POST /automation : configuration d'automatisation
+    if (path === "/automation" && request.method === "POST") {
+      const body = await request.json().catch(() => null);
+      if (!body || typeof body !== "object") return json({ error: "bad body" }, 400, CORS);
+      await env.STATE_KV.put("vcc_automation_cfg", JSON.stringify(body));
+      return json({ ok: true }, 200, CORS);
+    }
+
+    // POST /flash_qs/manual : override manuel {comp, creneau_idx, field, value}
+    if (path === "/flash_qs/manual" && request.method === "POST") {
+      const b = await request.json().catch(() => null);
+      if (!b || !b.comp || b.creneau_idx === undefined || !b.field) return json({ error: "bad body" }, 400, CORS);
+      await kvAppend(env, OPS_KEY, { op: "set", comp: b.comp, creneau_idx: b.creneau_idx, field: b.field, value: b.value });
+      return json({ ok: true }, 200, CORS);
+    }
+
+    // DELETE /flash_qs/manual : supprime un override {comp, creneau_idx, field?}
+    if (path === "/flash_qs/manual" && request.method === "DELETE") {
+      const b = await request.json().catch(() => ({}));
+      await kvAppend(env, OPS_KEY, { op: "clear", comp: b.comp, creneau_idx: b.creneau_idx, field: b.field || null });
+      return json({ ok: true }, 200, CORS);
+    }
+
+    // POST /flash_qs/clear_all_manual : efface toutes les saisies manuelles
+    if (path === "/flash_qs/clear_all_manual" && request.method === "POST") {
+      await kvAppend(env, OPS_KEY, { op: "clear_all" });
+      return json({ ok: true, cleared_count: 0 }, 200, CORS);
+    }
+
+    // POST /flash_qs/prev_capa : prévisions/capacitaire {previsions?, capacitaire?}
+    if (path === "/flash_qs/prev_capa" && request.method === "POST") {
+      const b = await request.json().catch(() => null);
+      if (!b) return json({ error: "bad body" }, 400, CORS);
+      await kvAppend(env, OPS_KEY, { op: "prev_capa", previsions: b.previsions || null, capacitaire: b.capacitaire || null });
+      return json({ ok: true }, 200, CORS);
+    }
+
+    // POST /flash_qs/reload : recharge les prévisions depuis le fichier
+    if (path === "/flash_qs/reload" && request.method === "POST") {
+      await kvAppend(env, OPS_KEY, { op: "reload" });
+      return json({ ok: true }, 200, CORS);
+    }
+
+    // Tout le reste : assets statiques (le HTML)
+    return env.ASSETS.fetch(request);
+  },
 };
 
-async function getState(env, keys) {
-  const placeholders = keys.map(() => '?').join(',');
-  const r = await env.DB.prepare(
-    `SELECT key, value FROM state WHERE key IN (${placeholders})`
-  ).bind(...keys).all();
-  const out = {};
-  for (const row of r.results || []) {
-    try { out[row.key] = JSON.parse(row.value); } catch { out[row.key] = row.value; }
-  }
-  return out;
+function json(obj, status, headers = {}) {
+  return new Response(JSON.stringify(obj), {
+    status,
+    headers: { "Content-Type": "application/json", ...headers },
+  });
 }
 
-function json(data, status, cors) {
-  return new Response(JSON.stringify(data), {
-    status: status || 200,
-    headers: { 'Content-Type': 'application/json', ...cors },
-  });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Ajout à une file KV (lecture → modification → écriture).
+// Pas d'écriture au-delà de la capacité : les plus anciennes sont retirées.
+async function kvAppend(env, key, item, cap = 50) {
+  let arr = [];
+  try { arr = JSON.parse((await env.STATE_KV.get(key)) || "[]"); } catch (e) { arr = []; }
+  if (!Array.isArray(arr)) arr = [];
+  arr.push(item);
+  if (arr.length > cap) arr = arr.slice(-cap);
+  await env.STATE_KV.put(key, JSON.stringify(arr));
+}
+
+// Consomme une file KV. Pas d'écriture si vide (préservation du quota KV gratuit).
+async function kvTakeAll(env, key) {
+  let arr = [];
+  try { arr = JSON.parse((await env.STATE_KV.get(key)) || "[]"); } catch (e) { arr = []; }
+  if (!Array.isArray(arr)) arr = [];
+  if (arr.length) await env.STATE_KV.put(key, "[]");
+  return arr;
 }
