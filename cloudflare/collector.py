@@ -93,9 +93,35 @@ class FlashQS:
         self._load_snapshots()
 
     def _load_prev(self) -> dict:
-        try: return json.loads(self.prev_path.read_text(encoding="utf-8"))
+        """Charge les prévisions depuis flash_qs_prev.json.
+        🔥 Diagnostic : si le fichier manque ou est vide, les prévisions seront à 0.
+        Sur GitHub Actions, vérifiez que flash_qs_prev.json est commité dans le repo."""
+        try:
+            if not self.prev_path.exists():
+                log.error("[FLASH-QS] ❌❌ FICHIER PRÉVISIONS MANQUANT : %s", self.prev_path)
+                log.error("[FLASH-QS] ❌❌ → Les prévisions seront TOUTES à 0 !")
+                log.error("[FLASH-QS] ❌❌ → Vérifiez que flash_qs_prev.json est commité dans le repo GitHub (dossier cloudflare/)")
+                log.error("[FLASH-QS] ❌❌ → Le fichier ne doit PAS être dans .gitignore")
+                return {"start_hour_paris": 8, "start_minute_paris": 0, "creneaux_count": 13, "creneau_minutes": 60, "competencies": ["HYPER","AFR","DRIVE","SAV"], "daily_previsions": {}, "weight_matrix": {"weekday": [], "sunday": []}, "capacitaire_slots": []}
+            d = json.loads(self.prev_path.read_text(encoding="utf-8"))
+            dp = d.get("daily_previsions", {})
+            wm = d.get("weight_matrix", {})
+            wd_slots = wm.get("weekday", [])
+            sun_slots = wm.get("sunday", [])
+            log.info("[FLASH-QS] ✅ prévisions chargées depuis %s : %d dates, %d slots weekday, %d slots sunday",
+                     self.prev_path.name, len(dp), len(wd_slots), len(sun_slots))
+            if not dp:
+                log.warning("[FLASH-QS] ⚠️ daily_previsions VIDE dans le fichier → toutes les prévisions seront à 0")
+            if not wd_slots:
+                log.warning("[FLASH-QS] ⚠️ weight_matrix.weekday VIDE → toutes les prévisions seront à 0")
+            # 🔥 Vérifier que la date du jour existe
+            today = self._today_paris() if hasattr(self, '_today_paris') else None
+            if today and today not in dp and dp:
+                closest = min(dp.keys(), key=lambda d: abs(datetime.strptime(d, '%Y-%m-%d') - datetime.now())) if dp else None
+                log.warning("[FLASH-QS] ⚠️ Date du jour %s absente — utilisation de la date la plus proche : %s", today, closest)
+            return d
         except Exception as e:
-            log.warning("[FLASH-QS] prévisions non chargées (%s)", e)
+            log.error("[FLASH-QS] ❌ Erreur chargement prévisions (%s) : %s", self.prev_path, e)
             return {"start_hour_paris": 8, "start_minute_paris": 0, "creneaux_count": 13, "creneau_minutes": 60, "competencies": ["HYPER","AFR","DRIVE","SAV"], "daily_previsions": {}, "weight_matrix": {"weekday": [], "sunday": []}, "capacitaire_slots": []}
 
     def _load_manual(self) -> dict:
@@ -451,6 +477,21 @@ class FlashQS:
 
 # 🔥 CHARGEMENT DEPUIS LE BON DOSSIER (Path(__file__).parent)
 HERE = Path(__file__).parent
+# 🔥 Diagnostic : liste les fichiers présents dans le dossier cloudflare/ au démarrage
+log.info("[STARTUP] Dossier collector : %s", HERE)
+try:
+    files = sorted([f.name for f in HERE.iterdir() if f.is_file()])
+    log.info("[STARTUP] Fichiers présents : %s", files)
+    prev_file = HERE / "flash_qs_prev.json"
+    if prev_file.exists():
+        log.info("[STARTUP] ✅ flash_qs_prev.json trouvé (%d bytes)", prev_file.stat().st_size)
+    else:
+        log.error("[STARTUP] ❌❌ flash_qs_prev.json MANQUANT dans %s", HERE)
+        log.error("[STARTUP] ❌❌ → Les prévisions seront TOUTES à 0 sur le dashboard !")
+        log.error("[STARTUP] ❌❌ → Solution : git add cloudflare/flash_qs_prev.json && git commit && git push")
+except Exception as e:
+    log.warning("[STARTUP] Erreur listing dossier : %s", e)
+
 FLASH_QS = FlashQS(HERE / "flash_qs_prev.json", HERE / "flash_qs_manual.json", HERE / "flash_qs_snapshots.json")
 
 STATE: dict[str, Any] = {"agents": [], "queues": [], "globals": {}, "last_agent_scrape": 0.0, "last_queue_scrape": 0.0, "connected": False, "mode": "starting", "errors": []}
@@ -1069,10 +1110,64 @@ async def _ensure_agent_uuid(agent_name: str, rid: str) -> str | None:
     log.error("[DO_BATCH %s] uuid introuvable pour %r", rid, agent_name)
     return None
 
-# ─── Gel du scraping pendant la synchro Vonage (anti-retour arrière des skills) ───
+# ─── Gel court pendant l'exécution de do_batch (anti-race immediate) ───
 SKILLS_FREEZE_UNTIL = 0.0
 SKILLS_FREEZE_SECONDS = 8.0
 SKILLS_FREEZE_AGENT = None
+
+# ─── 🔥 OVERRIDE persistant post-modification (survit entre les ticks) ───
+# Problème : le dashboard Vonage (AngularJS) met 30-90s à propager les changements
+# de skills dans le DOM. Avec seulement 8s de freeze, le prochain scrape ramène
+# les ANCIENS skills et écrase les confirmés par l'API.
+#
+# Solution : après do_batch, on stocke les skills confirmés dans SKILLS_OVERRIDE
+# avec un TTL de 5 min + un MIN_LOCK de 2 min (anti "fantôme").
+#
+# 🔥 MIN_LOCK : pendant les 2 premières minutes, l'override est TOUJOURS appliqué
+# et JAMAIS auto-effacé, même si le DOM Vonage montre brièvement les bons skills.
+# Cela évite le "fantôme" : Vonage peut montrer les bons skills pendant 1 scrape
+# puis revenir aux anciens (bug de propagation), ce qui ferait effacer l'override
+# trop tôt et laisserait les anciens skills revenir.
+SKILLS_OVERRIDE: dict[str, tuple[list[str], float, float]] = {}   # name → (skills, expiry, set_ts)
+SKILLS_OVERRIDE_TTL = 300.0   # 5 minutes max
+SKILLS_OVERRIDE_MIN_LOCK = 120.0   # 🔥 MIN 2 min avant auto-effacement
+
+def _set_skills_override(agent_name: str, skills: list[str]) -> None:
+    """Enregistre un override persistant de skills confirmés par l'API (TTL 5 min, min lock 2 min)."""
+    now = time.time()
+    SKILLS_OVERRIDE[agent_name] = (list(skills or []), now + SKILLS_OVERRIDE_TTL, now)
+    log.info("[OVERRIDE] %s → %d skills confirmés protégés (%.0f min max, lock %.0fs)",
+             agent_name, len(skills or []), SKILLS_OVERRIDE_TTL / 60, SKILLS_OVERRIDE_MIN_LOCK)
+
+def _apply_skills_override(new_agents: list) -> None:
+    """Réapplique les overrides persistants après chaque scrape.
+    🔥 MIN_LOCK : pendant les 2 premières minutes, toujours appliquer, jamais auto-effacer."""
+    if not SKILLS_OVERRIDE or not new_agents: return
+    now = time.time()
+    expired = [n for n, (_, exp, _) in SKILLS_OVERRIDE.items() if now >= exp]
+    for n in expired:
+        log.info("[OVERRIDE] %s expiré (TTL 5min) — Vonage aurait dû propager", n)
+        SKILLS_OVERRIDE.pop(n, None)
+    if not SKILLS_OVERRIDE: return
+    for a in new_agents:
+        nm = a.get("name")
+        if not nm: continue
+        ov = SKILLS_OVERRIDE.get(nm)
+        if not ov: continue
+        confirmed, exp, set_ts = ov
+        scraped = a.get("skills") or []
+        in_lock = (now - set_ts) < SKILLS_OVERRIDE_MIN_LOCK
+        if not in_lock and set(map(str, scraped)) == set(map(str, confirmed)):
+            log.info("[OVERRIDE] %s ✅ Vonage a propagé (après %.0fs) — override retiré", nm, now - set_ts)
+            SKILLS_OVERRIDE.pop(nm, None)
+        else:
+            a["skills"] = list(confirmed)
+            if in_lock:
+                log.info("[OVERRIDE] %s garde %d skills (LOCK %+.0fs) — scrape DOM=%d",
+                         nm, len(confirmed), SKILLS_OVERRIDE_MIN_LOCK - (now - set_ts), len(scraped))
+            else:
+                log.info("[OVERRIDE] %s garde %d skills (scrapé=%d) — reste %.0fs",
+                         nm, len(confirmed), len(scraped), exp - now)
 
 def _apply_optimistic_skills(agent_name: str, added: list[str], removed: list[str]):
     try:
@@ -1084,7 +1179,8 @@ def _apply_optimistic_skills(agent_name: str, added: list[str], removed: list[st
             for s in added:
                 if s not in skills: skills.append(s)
             a["skills"] = skills
-            log.info("[OPTIMISTIC] %s → %d skills", agent_name, len(skills))
+            # 🔥 Enregistrer aussi dans l'override persistant (TTL 5 min, min lock 2 min)
+            _set_skills_override(agent_name, skills)
             return
     except Exception as e:
         log.warning("[OPTIMISTIC] KO: %s", str(e)[:100])
@@ -1203,6 +1299,8 @@ async def do_batch(agent_name: str, changes: list[dict]) -> dict:
                             a["skills"] = confirmed
                             log.info("[DO_BATCH %s] 🔄 skills confirmés par API: %d", rid, len(confirmed))
                             break
+                    # 🔥 Enregistrer l'override persistant (TTL 5 min, min lock 2 min)
+                    _set_skills_override(agent_name, confirmed)
                 else:
                     _apply_optimistic_skills(agent_name, added_names, removed_names)
             else:
@@ -1658,7 +1756,8 @@ async def main():
 
                     # 🔥 On n'écrase JAMAIS avec du vide : on garde les dernières bonnes données
                     if agents:
-                        _merge_frozen_skills(agents)           # protège les skills tout juste modifiés
+                        _merge_frozen_skills(agents)           # gel court (8s)
+                        _apply_skills_override(agents)          # 🔥 override persistant 5 min (anti-retour DOM Vonage)
                         STATE["agents"] = agents
                         STATE["last_agent_scrape"] = time.time()
                     if rta.get("queues") or rta.get("globals"):
