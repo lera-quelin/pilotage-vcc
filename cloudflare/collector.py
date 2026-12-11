@@ -1241,6 +1241,34 @@ def _merge_frozen_skills(new_agents: list) -> None:
             log.info("[FREEZE] skills protégés pour %s (%d)", SKILLS_FREEZE_AGENT, len(old.get("skills") or []))
             break
 
+async def _reload_team_after_skill_change(rid: str):
+    """Recharge le Team Dashboard ~1s après une modif de skills.
+    🔥 Les skills sont de la CONFIGURATION pour Vonage (pas du temps réel) — le DOM
+    ne les met jamais à jour spontanément. Il faut RECHARGER la page pour forcer
+    Vonage à re-fetcher l'agent avec ses nouveaux skills."""
+    global TEAM_CONTAINER
+    try:
+        log.info("[RELOAD %s] ⏱️ Reload Team Dashboard dans 1s (force re-fetch skills)...", rid)
+        await asyncio.sleep(1)
+        if TEAM_PAGE is None:
+            log.warning("[RELOAD %s] TEAM_PAGE est None — skip", rid)
+            return
+        # Invalide le cache container pour forcer une re-acquisition après reload
+        TEAM_CONTAINER = None
+        CONTAINER_CACHE.clear()
+        # Reload de la page Team Dashboard
+        log.info("[RELOAD %s] 🔄 Reload TEAM_PAGE...", rid)
+        await TEAM_PAGE.goto(TEAM_URL, timeout=60000, wait_until="domcontentloaded")
+        await asyncio.sleep(5)  # laisse les iframes Vonage se charger
+        # Re-acquiert le container
+        c = await _get_team_container(max_wait=20)
+        if c:
+            log.info("[RELOAD %s] ✅ Team Dashboard rechargé — le DOM montre maintenant les nouveaux skills", rid)
+        else:
+            log.warning("[RELOAD %s] ⚠️ Container non retrouvé après reload", rid)
+    except Exception as e:
+        log.warning("[RELOAD %s] KO: %s", rid, str(e)[:120])
+
 async def do_batch(agent_name: str, changes: list[dict]) -> dict:
     """Portage identique de pilot.py do_batch : GET skills → PUT delta → confirmation GET."""
     rid = uuid.uuid4().hex[:8]
@@ -1344,8 +1372,12 @@ async def do_batch(agent_name: str, changes: list[dict]) -> dict:
                             a["skills"] = confirmed
                             log.info("[DO_BATCH %s] 🔄 skills confirmés par API: %d", rid, len(confirmed))
                             break
-                    # 🔥 Enregistrer l'override persistant (TTL 5 min, min lock 2 min)
+                    # 🔥 Enregistrer l'override PERMANENT (persisté + auto-clear après 3 matches DOM)
                     _set_skills_override(agent_name, confirmed)
+                    # 🔥 Programmer un reload du Team Dashboard 30s plus tard
+                    # → force Vonage à re-fetcher l'agent avec ses nouveaux skills
+                    # → le DOM montrera enfin les bons skills → l'override s'auto-effacera
+                    asyncio.create_task(_reload_team_after_skill_change(rid))
                 else:
                     _apply_optimistic_skills(agent_name, added_names, removed_names)
             else:
