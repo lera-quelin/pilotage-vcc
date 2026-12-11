@@ -85,6 +85,7 @@ class FlashQS:
         self.snapshots_path = snapshots_path or (prev_path.parent / "flash_qs_snapshots.json")
         self.prev = self._load_prev()
         self.manual = self._load_manual()
+        self._manual_date = self._today_paris()   # 🔥 les saisies manuelles sont valables 1 jour
         self.snapshots: dict[str, list] = {c: [None]*self.creneaux_count for c in self.competencies}
         self.last_snap_cre_idx = -1
         self.current_cumuls: dict[str, dict[str, int]] = {c: {"offered": 0, "answered": 0} for c in self.competencies}
@@ -246,6 +247,15 @@ class FlashQS:
 
     def update_from_queues(self, queues: list[dict]):
         if not queues: return
+        # 🔥 Rollover jour : les saisies manuelles d'hier ne doivent jamais fuir sur aujourd'hui
+        today = self._today_paris()
+        if getattr(self, "_manual_date", today) != today:
+            n = sum(len(v) for v in (self.manual or {}).values())
+            log.info("[FLASH-QS] 📅 Changement de jour (%s → %s) : purge de %d saisie(s) manuelle(s) d'hier",
+                     getattr(self, "_manual_date", "?"), today, n)
+            self.manual = {}
+            self._save_manual()
+            self._manual_date = today
         self.last_queues_seen_at = time.time()
         for comp in self.competencies:
             queue_names = [k for k, v in FLASH_QUEUE_COMP.items() if v == comp]
@@ -1621,9 +1631,16 @@ async def main():
                     (HERE / "flash_qs_snapshots.json").write_text(json.dumps(prev_state["flash_qs_internal"]), encoding="utf-8")
                     FLASH_QS._load_snapshots()
                     fqi = prev_state["flash_qs_internal"] or {}
-                    if isinstance(fqi.get("manual"), dict) and fqi["manual"]:
+                    # 🔥 Ne restaurer que les saisies manuelles du JOUR (jamais celles d'hier)
+                    if (fqi.get("date") == FLASH_QS._today_paris()
+                            and isinstance(fqi.get("manual"), dict) and fqi["manual"]):
                         FLASH_QS.manual = fqi["manual"]
                         FLASH_QS._save_manual()
+                        log.info("✅ %d saisie(s) manuelle(s) du jour restaurée(s) depuis le Worker.",
+                                 sum(len(v) for v in FLASH_QS.manual.values()))
+                    elif isinstance(fqi.get("manual"), dict) and fqi["manual"]:
+                        log.info("🧹 Saisies manuelles datées %s ignorées (on est le %s).",
+                                 fqi.get("date"), FLASH_QS._today_paris())
                     log.info("✅ État Flash QS restauré depuis le Worker.")
     except Exception as e:
         log.warning(f"⚠️ Impossible de restaurer l'état : {e}")
