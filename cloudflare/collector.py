@@ -93,35 +93,9 @@ class FlashQS:
         self._load_snapshots()
 
     def _load_prev(self) -> dict:
-        """Charge les prévisions depuis flash_qs_prev.json.
-        🔥 Diagnostic : si le fichier manque ou est vide, les prévisions seront à 0.
-        Sur GitHub Actions, vérifiez que flash_qs_prev.json est commité dans le repo."""
-        try:
-            if not self.prev_path.exists():
-                log.error("[FLASH-QS] ❌❌ FICHIER PRÉVISIONS MANQUANT : %s", self.prev_path)
-                log.error("[FLASH-QS] ❌❌ → Les prévisions seront TOUTES à 0 !")
-                log.error("[FLASH-QS] ❌❌ → Vérifiez que flash_qs_prev.json est commité dans le repo GitHub (dossier cloudflare/)")
-                log.error("[FLASH-QS] ❌❌ → Le fichier ne doit PAS être dans .gitignore")
-                return {"start_hour_paris": 8, "start_minute_paris": 0, "creneaux_count": 13, "creneau_minutes": 60, "competencies": ["HYPER","AFR","DRIVE","SAV"], "daily_previsions": {}, "weight_matrix": {"weekday": [], "sunday": []}, "capacitaire_slots": []}
-            d = json.loads(self.prev_path.read_text(encoding="utf-8"))
-            dp = d.get("daily_previsions", {})
-            wm = d.get("weight_matrix", {})
-            wd_slots = wm.get("weekday", [])
-            sun_slots = wm.get("sunday", [])
-            log.info("[FLASH-QS] ✅ prévisions chargées depuis %s : %d dates, %d slots weekday, %d slots sunday",
-                     self.prev_path.name, len(dp), len(wd_slots), len(sun_slots))
-            if not dp:
-                log.warning("[FLASH-QS] ⚠️ daily_previsions VIDE dans le fichier → toutes les prévisions seront à 0")
-            if not wd_slots:
-                log.warning("[FLASH-QS] ⚠️ weight_matrix.weekday VIDE → toutes les prévisions seront à 0")
-            # 🔥 Vérifier que la date du jour existe
-            today = self._today_paris() if hasattr(self, '_today_paris') else None
-            if today and today not in dp and dp:
-                closest = min(dp.keys(), key=lambda d: abs(datetime.strptime(d, '%Y-%m-%d') - datetime.now())) if dp else None
-                log.warning("[FLASH-QS] ⚠️ Date du jour %s absente — utilisation de la date la plus proche : %s", today, closest)
-            return d
+        try: return json.loads(self.prev_path.read_text(encoding="utf-8"))
         except Exception as e:
-            log.error("[FLASH-QS] ❌ Erreur chargement prévisions (%s) : %s", self.prev_path, e)
+            log.warning("[FLASH-QS] prévisions non chargées (%s)", e)
             return {"start_hour_paris": 8, "start_minute_paris": 0, "creneaux_count": 13, "creneau_minutes": 60, "competencies": ["HYPER","AFR","DRIVE","SAV"], "daily_previsions": {}, "weight_matrix": {"weekday": [], "sunday": []}, "capacitaire_slots": []}
 
     def _load_manual(self) -> dict:
@@ -192,20 +166,6 @@ class FlashQS:
         self.manual = {}
         self._save_manual()
         return count
-
-    def reset_all(self):
-        """RESET COMPLET — efface snapshots + cumuls live + saisies manuelles.
-        Utilisé quand les données d'hier persistent malgré le changement de jour.
-        Après reset, le collector recommence à zéro : les cumuls se reconstruiront
-        à partir des compteurs live de Vonage (RTA dashboard) aux prochains ticks."""
-        self.snapshots = {c: [None] * self.creneaux_count for c in self.competencies}
-        self.current_cumuls = {c: {"offered": 0, "answered": 0} for c in self.competencies}
-        self.manual = {}
-        self.last_snap_cre_idx = -1
-        self._manual_date = self._today_paris()
-        self._save_manual()
-        self._save_snapshots()
-        log.info("[FLASH-QS] 🧹 RESET TOTAL : snapshots + cumuls + manuel effacés — repart à zéro")
 
     def update_prev_capa(self, previsions=None, capacitaire=None) -> bool:
         changed = False
@@ -477,21 +437,6 @@ class FlashQS:
 
 # 🔥 CHARGEMENT DEPUIS LE BON DOSSIER (Path(__file__).parent)
 HERE = Path(__file__).parent
-# 🔥 Diagnostic : liste les fichiers présents dans le dossier cloudflare/ au démarrage
-log.info("[STARTUP] Dossier collector : %s", HERE)
-try:
-    files = sorted([f.name for f in HERE.iterdir() if f.is_file()])
-    log.info("[STARTUP] Fichiers présents : %s", files)
-    prev_file = HERE / "flash_qs_prev.json"
-    if prev_file.exists():
-        log.info("[STARTUP] ✅ flash_qs_prev.json trouvé (%d bytes)", prev_file.stat().st_size)
-    else:
-        log.error("[STARTUP] ❌❌ flash_qs_prev.json MANQUANT dans %s", HERE)
-        log.error("[STARTUP] ❌❌ → Les prévisions seront TOUTES à 0 sur le dashboard !")
-        log.error("[STARTUP] ❌❌ → Solution : git add cloudflare/flash_qs_prev.json && git commit && git push")
-except Exception as e:
-    log.warning("[STARTUP] Erreur listing dossier : %s", e)
-
 FLASH_QS = FlashQS(HERE / "flash_qs_prev.json", HERE / "flash_qs_manual.json", HERE / "flash_qs_snapshots.json")
 
 STATE: dict[str, Any] = {"agents": [], "queues": [], "globals": {}, "last_agent_scrape": 0.0, "last_queue_scrape": 0.0, "connected": False, "mode": "starting", "errors": []}
@@ -711,7 +656,11 @@ async def _score(frame, url: str, tid: str) -> int:
 async def find_container(page: Page, target_url: str, max_wait: int = 6):
     cache_key = f"{target_url}:{id(page)}"
     cached = CONTAINER_CACHE.get(cache_key)
-    if cached and time.time() - cached[1] < CONTAINER_CACHE_TTL: return cached[0]
+    if cached and time.time() - cached[1] < CONTAINER_CACHE_TTL:
+        try:
+            if not cached[0].is_detached(): return cached[0]
+        except Exception: pass
+        CONTAINER_CACHE.pop(cache_key, None)
     tid = _dash_id(target_url)
     for attempt in range(max_wait):
         cands = []
@@ -733,8 +682,10 @@ async def _get_team_container(max_wait: int = 5):
     global TEAM_CONTAINER
     if TEAM_CONTAINER is not None:
         try:
-            if await asyncio.wait_for(TEAM_CONTAINER.locator("table#agent-table").count(), timeout=0.5): return TEAM_CONTAINER
-        except Exception: TEAM_CONTAINER = None
+            if not TEAM_CONTAINER.is_detached() and await asyncio.wait_for(TEAM_CONTAINER.locator("table#agent-table").count(), timeout=0.5):
+                return TEAM_CONTAINER
+        except Exception: pass
+        TEAM_CONTAINER = None; _purge_container_cache(TEAM_URL)
     if TEAM_PAGE is None: return None
     c = await find_container(TEAM_PAGE, TEAM_URL, max_wait=max_wait)
     if c: TEAM_CONTAINER = c
@@ -744,12 +695,93 @@ async def _get_rta_container(max_wait: int = 5):
     global RTA_CONTAINER
     if RTA_CONTAINER is not None:
         try:
-            if await asyncio.wait_for(RTA_CONTAINER.locator(".widget[id]").count(), timeout=0.5): return RTA_CONTAINER
-        except Exception: RTA_CONTAINER = None
+            if not RTA_CONTAINER.is_detached() and await asyncio.wait_for(RTA_CONTAINER.locator(".widget[id]").count(), timeout=0.5):
+                return RTA_CONTAINER
+        except Exception: pass
+        RTA_CONTAINER = None; _purge_container_cache(RTA_URL)
     if not RTA_PAGE_REF: return None
     c = await find_container(RTA_PAGE_REF[0], RTA_URL, max_wait=max_wait)
     if c: RTA_CONTAINER = c
     return c
+
+
+# ═══════════════ RÉSILIENCE FRAME (anti "Frame was detached") ═══════════════
+class SessionDead(Exception):
+    """La frame Vonage est irrécupérable : il faut relancer navigateur + login."""
+
+MAX_FRAME_FAILS = 3          # au-delà : redémarrage complet depuis le login
+MAX_SESSION_RESTARTS = 5
+_FRAME_LOST_MARKERS = ("detached", "context was destroyed", "target closed", "has been closed", "navigating")
+_LAST_FRAME_LOG = {"t": 0.0}
+
+def _is_frame_lost(err) -> bool:
+    m = str(err).lower()
+    return any(k in m for k in _FRAME_LOST_MARKERS)
+
+def _purge_container_cache(url: str) -> None:
+    for k in [k for k in CONTAINER_CACHE if k.startswith(url)]:
+        CONTAINER_CACHE.pop(k, None)
+
+def _log_frame_lost(what: str, err) -> None:
+    # un seul log toutes les 10 s au lieu d'une ligne par tick
+    if time.time() - _LAST_FRAME_LOG["t"] > 10:
+        _LAST_FRAME_LOG["t"] = time.time()
+        log.warning("[FRAME] %s : frame perdue (%s) — container invalidé", what, str(err)[:80])
+
+async def _team_ready(timeout: float) -> bool:
+    """Attend que la frame Team soit rattachée ET que le tableau contienne des lignes."""
+    end = time.time() + timeout
+    while time.time() < end:
+        c = await _get_team_container(max_wait=1)
+        if c is not None:
+            try:
+                n = await asyncio.wait_for(c.locator("table#agent-table tbody tr[data-testid^='row-']").count(), timeout=1.5)
+                if n: return True
+            except Exception: pass
+        await asyncio.sleep(0.5)
+    return False
+
+async def refresh_team_dashboard(rid: str = "", hard: bool = False) -> bool:
+    """Rafraîchit le Team Dashboard.
+    soft : recharge seulement l'iframe du dashboard (pas le shell du portail) → plus rapide.
+    hard (ou si soft échoue) : goto(TEAM_URL) sur la page.
+    Dans les deux cas on invalide le container puis on ATTEND la nouvelle frame avant de rendre la main."""
+    global TEAM_CONTAINER
+    if TEAM_PAGE is None: return False
+    t0 = time.time()
+    old = TEAM_CONTAINER
+    TEAM_CONTAINER = None
+    _purge_container_cache(TEAM_URL)
+    if not hard and old is not None:
+        try:
+            if not old.is_detached():
+                el = await asyncio.wait_for(old.frame_element(), timeout=2)
+                await el.evaluate("e => { e.src = e.src; }")      # relance la navigation de l'iframe seule
+                if await _team_ready(20):
+                    log.info("[RELOAD %s] ✅ iframe rechargée en %.1fs", rid, time.time() - t0); return True
+                log.warning("[RELOAD %s] iframe pas prête après 20s → reload page", rid)
+        except Exception as e:
+            log.warning("[RELOAD %s] reload iframe KO (%s) → reload page", rid, str(e)[:80])
+        TEAM_CONTAINER = None; _purge_container_cache(TEAM_URL)
+    try:
+        await TEAM_PAGE.goto(TEAM_URL, timeout=60000, wait_until="domcontentloaded")
+    except Exception as e:
+        log.warning("[RELOAD %s] goto KO: %s", rid, str(e)[:80])
+    ok = await _team_ready(30)
+    log.info("[RELOAD %s] %s page rechargée en %.1fs", rid, "✅" if ok else "❌", time.time() - t0)
+    return ok
+
+async def _recover_team(n: int) -> None:
+    """Échelle de récupération : 1 = re-détection, 2 = reload iframe, 3 = reload page, >3 = SessionDead (login)."""
+    global TEAM_CONTAINER
+    if n > MAX_FRAME_FAILS:
+        raise SessionDead(f"frame Team irrécupérable après {MAX_FRAME_FAILS} tentatives")
+    log.warning("[RECOVER] frame Team perdue — tentative %d/%d", n, MAX_FRAME_FAILS)
+    if n == 1:
+        TEAM_CONTAINER = None; _purge_container_cache(TEAM_URL)
+        await asyncio.sleep(1.5)
+    else:
+        await refresh_team_dashboard(rid=f"recover{n}", hard=(n >= 3))
 
 _AGENTS_JS = r"""
 () => {
@@ -827,6 +859,8 @@ def _parse_kpis(text: str) -> dict:
     return k
 
 async def scrape_agents(container, fast: bool = True) -> list[dict]:
+    global TEAM_CONTAINER
+    if container is None: return []
     if not fast:
         for _ in range(3):
             try:
@@ -835,12 +869,24 @@ async def scrape_agents(container, fast: bool = True) -> list[dict]:
             await asyncio.sleep(0.2)
     try: return (await asyncio.wait_for(container.evaluate(_AGENTS_JS), timeout=5)) or []
     except Exception as e:
-        log.error("scrape_agents: %s", str(e)[:120]); return []
+        if _is_frame_lost(e):
+            TEAM_CONTAINER = None; _purge_container_cache(TEAM_URL)
+            _log_frame_lost("scrape_agents", e)
+        else:
+            log.error("scrape_agents: %s", str(e)[:120])
+        return []
 
 async def scrape_rta(container) -> dict:
+    global RTA_CONTAINER
+    if container is None: return {"queues": [], "globals": {}}
     try: widgets = await asyncio.wait_for(container.evaluate(_RTA_JS), timeout=5)
     except Exception as e:
-        log.error("scrape_rta: %s", str(e)[:120]); return {"queues": [], "globals": {}}
+        if _is_frame_lost(e):
+            RTA_CONTAINER = None; _purge_container_cache(RTA_URL)
+            _log_frame_lost("scrape_rta", e)
+        else:
+            log.error("scrape_rta: %s", str(e)[:120])
+        return {"queues": [], "globals": {}}
     queues, globals_ = [], {}
     for w in widgets or []:
         t, txt = w["titre"], w["texte"]
@@ -1110,109 +1156,10 @@ async def _ensure_agent_uuid(agent_name: str, rid: str) -> str | None:
     log.error("[DO_BATCH %s] uuid introuvable pour %r", rid, agent_name)
     return None
 
-# ─── Gel court pendant l'exécution de do_batch (anti-race immediate) ───
+# ─── Gel du scraping pendant la synchro Vonage (anti-retour arrière des skills) ───
 SKILLS_FREEZE_UNTIL = 0.0
 SKILLS_FREEZE_SECONDS = 8.0
 SKILLS_FREEZE_AGENT = None
-
-# ─── 🔥 OVERRIDE PERMANENT post-modification (survit aux redémarrages) ───
-# Problème constaté : le DOM du Team Dashboard Vonage NE PROPAGE JAMAIS les changements
-# de skills, même après 5+ minutes. L'API confirme bien les nouveaux skills, mais le
-# DOM scrape retourne toujours les anciens.
-#
-# Solution : l'override est PERMANENT (pas de TTL). Il est :
-# 1. Stocké en mémoire (SKILLS_OVERRIDE dict)
-# 2. Persisté dans skills_override.json (survit aux redémarrages du collector)
-# 3. Réappliqué à CHAQUE scrape
-# 4. Auto-effacé UNIQUEMENT quand le DOM correspond enfin (3 scrapes consécutifs identiques)
-#    → require 3 matches pour éviter le "brief match then revert" (Vonage peut montrer
-#      les bons skills pendant 1 scrape puis revenir aux anciens)
-SKILLS_OVERRIDE: dict[str, tuple[list[str], float]] = {}   # name → (skills, set_ts)
-SKILLS_OVERRIDE_MIN_LOCK = 120.0   # 🔥 MIN 2 min avant auto-effacement
-SKILLS_OVERRIDE_MATCH_REQUIRED = 3 # 🔥 Require 3 consecutive DOM matches before clearing
-SKILLS_OVERRIDE_MATCH_COUNT: dict[str, int] = {}  # name → consecutive match count
-
-def _save_skills_override():
-    """Persiste l'override dans skills_override.json (survit aux redémarrages)."""
-    try:
-        data = {}
-        for name, (skills, set_ts) in SKILLS_OVERRIDE.items():
-            data[name] = {"skills": skills, "set_ts": set_ts}
-        import json as _json
-        path = Path(__file__).parent / "skills_override.json"
-        path.write_text(_json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    except Exception as e:
-        log.warning("[OVERRIDE] sauvegarde fichier KO: %s", str(e)[:80])
-
-def _load_skills_override():
-    """Charge l'override depuis skills_override.json au démarrage."""
-    try:
-        import json as _json
-        path = Path(__file__).parent / "skills_override.json"
-        if not path.exists(): return
-        data = _json.loads(path.read_text(encoding="utf-8"))
-        loaded = 0
-        for name, info in data.items():
-            if isinstance(info, dict) and "skills" in info:
-                SKILLS_OVERRIDE[name] = (list(info["skills"]), float(info.get("set_ts", time.time())))
-                SKILLS_OVERRIDE_MATCH_COUNT[name] = 0
-                loaded += 1
-        if loaded:
-            log.info("[OVERRIDE] ✅ %d override(s) restauré(s) depuis skills_override.json", loaded)
-    except Exception as e:
-        log.warning("[OVERRIDE] chargement fichier KO: %s", str(e)[:80])
-
-def _set_skills_override(agent_name: str, skills: list[str]) -> None:
-    """Enregistre un override PERMANENT de skills confirmés par l'API.
-    Pas de TTL — l'override reste jusqu'à ce que le DOM corresponde (3 fois) ou
-    qu'une nouvelle modif remplace cet override."""
-    now = time.time()
-    SKILLS_OVERRIDE[agent_name] = (list(skills or []), now)
-    SKILLS_OVERRIDE_MATCH_COUNT[agent_name] = 0
-    _save_skills_override()
-    log.info("[OVERRIDE] %s → %d skills confirmés protégés (PERMANENT, lock %.0fs)",
-             agent_name, len(skills or []), SKILLS_OVERRIDE_MIN_LOCK)
-
-def _apply_skills_override(new_agents: list) -> None:
-    """Réapplique les overrides permanents après chaque scrape.
-    🔥 Auto-effacement require 3 scrapes consécutifs où le DOM correspond aux skills confirmés.
-    Pendant MIN_LOCK (2 min) : jamais auto-effacé."""
-    if not SKILLS_OVERRIDE or not new_agents: return
-    now = time.time()
-    for a in new_agents:
-        nm = a.get("name")
-        if not nm: continue
-        ov = SKILLS_OVERRIDE.get(nm)
-        if not ov: continue
-        confirmed, set_ts = ov
-        scraped = a.get("skills") or []
-        in_lock = (now - set_ts) < SKILLS_OVERRIDE_MIN_LOCK
-        scraped_set = set(map(str, scraped))
-        confirmed_set = set(map(str, confirmed))
-        if not in_lock and scraped_set == confirmed_set:
-            # DOM correspond — incrémenter le compteur de matches consécutifs
-            SKILLS_OVERRIDE_MATCH_COUNT[nm] = SKILLS_OVERRIDE_MATCH_COUNT.get(nm, 0) + 1
-            matches = SKILLS_OVERRIDE_MATCH_COUNT[nm]
-            if matches >= SKILLS_OVERRIDE_MATCH_REQUIRED:
-                log.info("[OVERRIDE] %s ✅ Vonage a propagé (%d scrapes consécutifs identiques, après %.0fs) — override retiré",
-                         nm, matches, now - set_ts)
-                SKILLS_OVERRIDE.pop(nm, None)
-                SKILLS_OVERRIDE_MATCH_COUNT.pop(nm, None)
-                _save_skills_override()
-            else:
-                a["skills"] = list(confirmed)
-                log.info("[OVERRIDE] %s garde %d skills (DOM OK %d/%d) — confirmation en cours",
-                         nm, len(confirmed), matches, SKILLS_OVERRIDE_MATCH_REQUIRED)
-        else:
-            # DOM ne correspond pas — reset le compteur
-            SKILLS_OVERRIDE_MATCH_COUNT[nm] = 0
-            a["skills"] = list(confirmed)
-            if in_lock:
-                log.info("[OVERRIDE] %s garde %d skills (LOCK %+.0fs) — scrape DOM=%d",
-                         nm, len(confirmed), SKILLS_OVERRIDE_MIN_LOCK - (now - set_ts), len(scraped))
-            else:
-                log.info("[OVERRIDE] %s garde %d skills (scrapé=%d) — PERMANENT jusqu'à propagation DOM",
-                         nm, len(confirmed), len(scraped))
 
 def _apply_optimistic_skills(agent_name: str, added: list[str], removed: list[str]):
     try:
@@ -1224,8 +1171,7 @@ def _apply_optimistic_skills(agent_name: str, added: list[str], removed: list[st
             for s in added:
                 if s not in skills: skills.append(s)
             a["skills"] = skills
-            # 🔥 Enregistrer aussi dans l'override persistant (TTL 5 min, min lock 2 min)
-            _set_skills_override(agent_name, skills)
+            log.info("[OPTIMISTIC] %s → %d skills", agent_name, len(skills))
             return
     except Exception as e:
         log.warning("[OPTIMISTIC] KO: %s", str(e)[:100])
@@ -1240,34 +1186,6 @@ def _merge_frozen_skills(new_agents: list) -> None:
             a["skills"] = old.get("skills")
             log.info("[FREEZE] skills protégés pour %s (%d)", SKILLS_FREEZE_AGENT, len(old.get("skills") or []))
             break
-
-async def _reload_team_after_skill_change(rid: str):
-    """Recharge le Team Dashboard ~1s après une modif de skills.
-    🔥 Les skills sont de la CONFIGURATION pour Vonage (pas du temps réel) — le DOM
-    ne les met jamais à jour spontanément. Il faut RECHARGER la page pour forcer
-    Vonage à re-fetcher l'agent avec ses nouveaux skills."""
-    global TEAM_CONTAINER
-    try:
-        log.info("[RELOAD %s] ⏱️ Reload Team Dashboard dans 1s (force re-fetch skills)...", rid)
-        await asyncio.sleep(1)
-        if TEAM_PAGE is None:
-            log.warning("[RELOAD %s] TEAM_PAGE est None — skip", rid)
-            return
-        # Invalide le cache container pour forcer une re-acquisition après reload
-        TEAM_CONTAINER = None
-        CONTAINER_CACHE.clear()
-        # Reload de la page Team Dashboard
-        log.info("[RELOAD %s] 🔄 Reload TEAM_PAGE...", rid)
-        await TEAM_PAGE.goto(TEAM_URL, timeout=60000, wait_until="domcontentloaded")
-        await asyncio.sleep(5)  # laisse les iframes Vonage se charger
-        # Re-acquiert le container
-        c = await _get_team_container(max_wait=20)
-        if c:
-            log.info("[RELOAD %s] ✅ Team Dashboard rechargé — le DOM montre maintenant les nouveaux skills", rid)
-        else:
-            log.warning("[RELOAD %s] ⚠️ Container non retrouvé après reload", rid)
-    except Exception as e:
-        log.warning("[RELOAD %s] KO: %s", rid, str(e)[:120])
 
 async def do_batch(agent_name: str, changes: list[dict]) -> dict:
     """Portage identique de pilot.py do_batch : GET skills → PUT delta → confirmation GET."""
@@ -1372,12 +1290,6 @@ async def do_batch(agent_name: str, changes: list[dict]) -> dict:
                             a["skills"] = confirmed
                             log.info("[DO_BATCH %s] 🔄 skills confirmés par API: %d", rid, len(confirmed))
                             break
-                    # 🔥 Enregistrer l'override PERMANENT (persisté + auto-clear après 3 matches DOM)
-                    _set_skills_override(agent_name, confirmed)
-                    # 🔥 Programmer un reload du Team Dashboard 30s plus tard
-                    # → force Vonage à re-fetcher l'agent avec ses nouveaux skills
-                    # → le DOM montrera enfin les bons skills → l'override s'auto-effacera
-                    asyncio.create_task(_reload_team_after_skill_change(rid))
                 else:
                     _apply_optimistic_skills(agent_name, added_names, removed_names)
             else:
@@ -1409,10 +1321,8 @@ async def post_cmdresult(cid: str, result: dict):
     except Exception as e:
         log.warning("cmdresult KO: %s", str(e)[:80])
 
-def _apply_pulled(data: dict) -> bool:
-    """Applique les réglages distants (automation, flash QS, prévisions).
-    Retourne True si au moins une opération Flash QS a été appliquée → push immédiat."""
-    applied = False
+def _apply_pulled(data: dict) -> None:
+    """Applique les réglages distants (automation, flash QS, prévisions)."""
     try:
         cfg = data.get("automation_cfg")
         if isinstance(cfg, dict) and cfg:
@@ -1425,30 +1335,31 @@ def _apply_pulled(data: dict) -> bool:
                 FLASH_QS.clear_manual(op.get("comp"), op.get("creneau_idx"), op.get("field"))
             elif kind == "clear_all":
                 FLASH_QS.clear_all_manual()
-            elif kind == "reset_all":
-                FLASH_QS.reset_all()
-                log.info("[FLASH-OPS] 🧹 reset_all : snapshots + cumuls + manuel effacés (reset complet)")
             elif kind == "prev_capa":
                 FLASH_QS.update_prev_capa(previsions=op.get("previsions"), capacitaire=op.get("capacitaire"))
             elif kind == "reload":
                 FLASH_QS.reload_prev()
-            applied = True
     except Exception as e:
         log.warning("apply pulled KO: %s", str(e)[:80])
-    return applied
 
-async def process_commands(data: dict) -> tuple[bool, bool]:
-    """Exécute commandes + ops. Retourne (commande_exécutée, ops_flash_appliquées)."""
+async def process_commands(data: dict) -> bool:
+    """Exécute les commandes en attente. Retourne True si au moins une commande exécutée."""
     cmds = data.get("cmds") or []
-    ops_applied = _apply_pulled(data)
+    _apply_pulled(data)
+    if not cmds: return False
+    changed = False
     for cmd in cmds:
         cid = str(cmd.get("id") or "")
         try:
             res = await do_batch(cmd.get("agent"), cmd.get("changes") or [])
         except Exception as e:
             res = {"ok": False, "error": str(e)[:200]}
+        if res.get("ok") and not res.get("noop"): changed = True
         if cid: await post_cmdresult(cid, res)
-    return (bool(cmds), ops_applied)
+    if changed:
+        # une seule actualisation pour tout le lot ; la frame est ré-attendue avant de rendre la main
+        await refresh_team_dashboard(rid="batch")
+    return True
 
 # ─── États de présence pour les timelines (identiques pilot.py) ───
 PAUSE_CATEGORIES = {"Away"}           # category Away = pause (Pause cafe, Connexion, Assistance…)
@@ -1761,54 +1672,43 @@ async def login(context):
     finally:
         await page.close()
 
-async def main():
-    start_time = time.time(); last_push_time = 0.0; tick_count = 0; rta_fail = 0; last_pull_time = 0.0; had_cmd = False; had_flash = False
-
-    # 🔥 Restaurer les overrides de skills depuis le fichier (survit aux redémarrages)
-    _load_skills_override()
-
+async def run_session(start_time: float, restore: bool = True):
+    last_push_time = 0.0; tick_count = 0; rta_fail = 0; last_pull_time = 0.0; had_cmd = False; team_fails = 0
+    
     # 🔥 Chargement initial de l'état (snapshots) depuis le Worker
-    try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            r = await client.get(f"{WORKER_URL}/state")
-            if r.status_code == 200:
-                prev_state = r.json()
-                if "flash_qs_internal" in prev_state:
-                    (HERE / "flash_qs_snapshots.json").write_text(json.dumps(prev_state["flash_qs_internal"]), encoding="utf-8")
-                    FLASH_QS._load_snapshots()
-                    fqi = prev_state["flash_qs_internal"] or {}
-                    if isinstance(fqi.get("manual"), dict) and fqi["manual"]:
-                        FLASH_QS.manual = fqi["manual"]
-                        FLASH_QS._save_manual()
-                    log.info("✅ État Flash QS restauré depuis le Worker.")
-                # 🔥 Restaurer les overrides de skills depuis le Worker KV
-                so = prev_state.get("skills_override")
-                if isinstance(so, dict) and so:
-                    loaded = 0
-                    for name, info in so.items():
-                        if isinstance(info, dict) and "skills" in info:
-                            SKILLS_OVERRIDE[name] = (list(info["skills"]), float(info.get("set_ts", time.time())))
-                            SKILLS_OVERRIDE_MATCH_COUNT[name] = 0
-                            loaded += 1
-                    if loaded:
-                        log.info("[OVERRIDE] ✅ %d override(s) restauré(s) depuis le Worker KV: %s",
-                                 loaded, list(SKILLS_OVERRIDE.keys()))
-    except Exception as e:
-        log.warning(f"⚠️ Impossible de restaurer l'état : {e}")
+    if restore:
+        try:
+            async with httpx.AsyncClient(timeout=10) as client:
+                r = await client.get(f"{WORKER_URL}/state")
+                if r.status_code == 200:
+                    prev_state = r.json()
+                    if "flash_qs_internal" in prev_state:
+                        (HERE / "flash_qs_snapshots.json").write_text(json.dumps(prev_state["flash_qs_internal"]), encoding="utf-8")
+                        FLASH_QS._load_snapshots()
+                        fqi = prev_state["flash_qs_internal"] or {}
+                        if isinstance(fqi.get("manual"), dict) and fqi["manual"]:
+                            FLASH_QS.manual = fqi["manual"]
+                            FLASH_QS._save_manual()
+                        log.info("✅ État Flash QS restauré depuis le Worker.")
+        except Exception as e:
+            log.warning(f"⚠️ Impossible de restaurer l'état : {e}")
 
     try:
         async with async_playwright() as p:
             browser = await p.chromium.launch(headless=True)
             context = await browser.new_context(viewport={"width": 1920, "height": 1080}, user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
             
-            if not await login(context):
-                log.error("❌ Auth échouée après 2 tentatives")
-                await browser.close()
-                return
+            for _attempt in range(3):
+                if await login(context): break
+                log.warning("⚠️ Login échoué (tentative %d/3)", _attempt + 1)
+                await asyncio.sleep(3)
+            else:
+                raise SessionDead("login impossible après 3 tentatives")
                 
             log.info("✅ Authentifié")
             
-            global TEAM_PAGE, RTA_PAGE_REF, RTA_CONTAINER
+            global TEAM_PAGE, RTA_PAGE_REF, RTA_CONTAINER, TEAM_CONTAINER
+            TEAM_CONTAINER = None; RTA_CONTAINER = None; CONTAINER_CACHE.clear()   # session neuve
             TEAM_PAGE = await context.new_page()
             install_auth_capture(TEAM_PAGE)   # 🔥 capture le Bearer token dès les premières requêtes
             await TEAM_PAGE.goto(TEAM_URL, timeout=60000, wait_until="domcontentloaded")
@@ -1823,7 +1723,7 @@ async def main():
             c_rta = await _get_rta_container(max_wait=20)
             
             if not c_team or not c_rta:
-                log.error("❌ Containers introuvables"); return
+                raise SessionDead("containers introuvables au démarrage")
                 
             last_auth_check = time.time()
 
@@ -1834,22 +1734,30 @@ async def main():
                     if time.time() - last_auth_check > 1800:
                         if await login(context): last_auth_check = time.time()
                     
-                    agents = await scrape_agents(c_team)
-                    rta = await scrape_rta(c_rta)
+                    # 🔥 Containers ré-résolus à CHAQUE tick (une frame rechargée/détachée change d'objet)
+                    c_team = await _get_team_container(max_wait=3)
+                    agents = await scrape_agents(c_team) if c_team else []
+                    if c_team is None or TEAM_CONTAINER is None:
+                        team_fails += 1
+                        await _recover_team(team_fails)       # lève SessionDead au-delà de 3 échecs
+                        continue
+                    team_fails = 0
+                    c_rta = await _get_rta_container(max_wait=3)
+                    rta = await scrape_rta(c_rta) if c_rta else {"queues": [], "globals": {}}
 
                     # 🔥 Commandes du dashboard en ligne (skills, réglages) + réglages distants
-                    had_cmd = False; had_flash = False
+                    had_cmd = False
                     if time.time() - last_pull_time >= PULL_INTERVAL:
                         last_pull_time = time.time()
                         pulled = await pull_from_worker()
-                        had_cmd, had_flash = await process_commands(pulled or {})
+                        had_cmd = await process_commands(pulled or {})
                     if had_cmd:
+                        c_team = await _get_team_container(max_wait=5) or c_team
                         agents = await scrape_agents(c_team)   # re-scrape post-commande (skills confirmés)
 
                     # 🔥 On n'écrase JAMAIS avec du vide : on garde les dernières bonnes données
                     if agents:
-                        _merge_frozen_skills(agents)           # gel court (8s)
-                        _apply_skills_override(agents)          # 🔥 override persistant 5 min (anti-retour DOM Vonage)
+                        _merge_frozen_skills(agents)           # protège les skills tout juste modifiés
                         STATE["agents"] = agents
                         STATE["last_agent_scrape"] = time.time()
                     if rta.get("queues") or rta.get("globals"):
@@ -1884,24 +1792,17 @@ async def main():
                     if tick_count % 2 == 1:
                         await _automation_tick(c_team)
                         
-                    if (time.time() - last_push_time >= PUSH_INTERVAL) or had_cmd or had_flash:
-                        # 🔥 Après une action (skills ou ops Flash QS) : push RAPIDE, caches réutilisés
-                        if had_cmd or had_flash:
-                            perf = _PERF_CACHE.get("data") or None
-                            tls = _TL_CACHE.get("data") or None
-                            try: al = await fetch_alerts(STATE["agents"])
-                            except Exception as e:
-                                log.error(f"❌ alerts: {str(e)[:80]}"); al = None
-                        else:
-                            try: perf = await fetch_agent_perf(c_team)
-                            except Exception as e:
-                                log.error(f"❌ agent_perf: {str(e)[:80]}"); perf = _PERF_CACHE.get("data") or None
-                            try: tls = await fetch_timelines(c_team)
-                            except Exception as e:
-                                log.error(f"❌ agent_timelines: {str(e)[:80]}"); tls = _TL_CACHE.get("data") or None
-                            try: al = await fetch_alerts(STATE["agents"])
-                            except Exception as e:
-                                log.error(f"❌ alerts: {str(e)[:80]}"); al = None
+                    if (time.time() - last_push_time >= PUSH_INTERVAL) or had_cmd:
+                        # 🔥 Onglets Détail Perf / Timelines / Alertes / Prévision : calcul au moment du push
+                        try: perf = await fetch_agent_perf(c_team)
+                        except Exception as e:
+                            log.error(f"❌ agent_perf: {str(e)[:80]}"); perf = _PERF_CACHE.get("data") or None
+                        try: tls = await fetch_timelines(c_team)
+                        except Exception as e:
+                            log.error(f"❌ agent_timelines: {str(e)[:80]}"); tls = _TL_CACHE.get("data") or None
+                        try: al = await fetch_alerts(STATE["agents"])
+                        except Exception as e:
+                            log.error(f"❌ alerts: {str(e)[:80]}"); al = None
                         prev_capa = {
                             "previsions": FLASH_QS.previsions,
                             "capacitaire": FLASH_QS.capacitaire,
@@ -1937,14 +1838,13 @@ async def main():
                                 "current_cumuls": FLASH_QS.current_cumuls,
                                 "snapshots": FLASH_QS.snapshots,
                                 "manual": FLASH_QS.manual
-                            },
-                            # 🔥 Override skills persisté dans Worker KV (survit aux redémarrages GitHub Actions)
-                            "skills_override": {name: {"skills": sk, "set_ts": ts}
-                                               for name, (sk, ts) in SKILLS_OVERRIDE.items()}
+                            }
                         }
                         if await push_to_worker(push_data):
                             last_push_time = time.time()
                             log.info(f"✅ Push KV réussi (Tick #{tick_count})") 
+                except SessionDead:
+                    raise
                 except Exception as e:
                     log.error(f"❌ Tick #{tick_count} erreur: {str(e)[:100]}")
                 
@@ -1953,6 +1853,20 @@ async def main():
     finally:
         try: await push_to_worker({"connected": False, "last_agent_scrape": time.time()})
         except: pass
+
+async def main():
+    """Boucle externe : si la frame est irrécupérable, on ferme tout et on repart du login."""
+    start_time = time.time(); restarts = 0
+    while time.time() - start_time < MAX_RUNTIME_S:
+        try:
+            await run_session(start_time, restore=(restarts == 0))
+            return                                    # fin normale (MAX_RUNTIME_S atteint)
+        except SessionDead as e:
+            restarts += 1
+            log.error("♻️ Session morte (%s) — redémarrage complet depuis le login (%d/%d)", e, restarts, MAX_SESSION_RESTARTS)
+            if restarts > MAX_SESSION_RESTARTS:
+                log.error("❌ Trop de redémarrages, abandon"); sys.exit(1)
+            await asyncio.sleep(5)
 
 if __name__ == "__main__":
     asyncio.run(main())
