@@ -1055,22 +1055,44 @@ async def _ensure_agent_uuid(agent_name: str, rid: str) -> str | None:
     log.error("[DO_BATCH %s] uuid introuvable pour %r", rid, agent_name)
     return None
 
-# ─── Gel court pendant l'exécution de do_batch (anti-race immediate) ───
+# ─── Gel du scraping pendant la synchro Vonage (anti-retour arrière des skills) ───
 SKILLS_FREEZE_UNTIL = 0.0
 SKILLS_FREEZE_SECONDS = 8.0
 SKILLS_FREEZE_AGENT = None
 
-# ─── 🔥 Override persistant post-modification (survit entre les ticks) ───
-# Problème : le dashboard Vonage (AngularJS) met 30-90s à propager les changements
-# de skills dans le DOM du Team Dashboard. Avec seulement 8s de freeze, le prochain
-# scrape ramène les ANCIENS skills et écrase les skills confirmés par l'API.
-#
-# Solution : après do_batch, on stocke les skills confirmés dans SKILLS_OVERRIDE
-# avec un TTL de 5 min. À chaque scrape, on réapplique l'override. L'override
-# s'auto-efface dès que le scrape retourné par Vonage correspond à l'override
-# (= Vonage a fini de propager), ou quand le TTL expire.
-SKILLS_OVERRIDE: dict[str, tuple[list[str], float]] = {}   # name → (skills, expiry_ts)
-SKILLS_OVERRIDE_TTL = 300.0   # 5 minutes max
+# ─── 🔥 OVERRIDE durable : les skills confirmés par l'API Vonage sont ré-appliqués
+# à CHAQUE scrape jusqu'à ce que le DOM les reflète (ou TTL 15 min). Sans ça, le DOM
+# Vonage (lent à se synchroniser) ré-écrase les nouveaux skills dès la fin du gel de 8 s
+# et le dashboard réaffiche l'ancienne compétence.
+SKILLS_OVERRIDE_UNTIL = 0.0
+SKILLS_OVERRIDE_AGENT = None
+SKILLS_OVERRIDE_SKILLS = None
+SKILLS_OVERRIDE_TTL = 900.0   # 15 min
+
+def _set_skills_override(agent_name: str, skills: list):
+    global SKILLS_OVERRIDE_UNTIL, SKILLS_OVERRIDE_AGENT, SKILLS_OVERRIDE_SKILLS
+    SKILLS_OVERRIDE_UNTIL = time.time() + SKILLS_OVERRIDE_TTL
+    SKILLS_OVERRIDE_AGENT = agent_name
+    SKILLS_OVERRIDE_SKILLS = list(skills or [])
+    log.info("[OVERRIDE] %s → %d skills confirmés protégés (%.0f min max)",
+             agent_name, len(SKILLS_OVERRIDE_SKILLS), SKILLS_OVERRIDE_TTL / 60)
+
+def _apply_skills_override(new_agents: list) -> None:
+    global SKILLS_OVERRIDE_UNTIL, SKILLS_OVERRIDE_AGENT, SKILLS_OVERRIDE_SKILLS
+    if not SKILLS_OVERRIDE_AGENT or time.time() >= SKILLS_OVERRIDE_UNTIL:
+        if SKILLS_OVERRIDE_AGENT:
+            log.warning("[OVERRIDE] TTL expiré pour %s sans synchro DOM", SKILLS_OVERRIDE_AGENT)
+        SKILLS_OVERRIDE_AGENT = None; SKILLS_OVERRIDE_SKILLS = None; SKILLS_OVERRIDE_UNTIL = 0.0
+        return
+    for a in new_agents or []:
+        if a.get("name") != SKILLS_OVERRIDE_AGENT: continue
+        if sorted(map(str, a.get("skills") or [])) == sorted(map(str, SKILLS_OVERRIDE_SKILLS or [])):
+            log.info("[OVERRIDE] ✅ DOM synchronisé pour %s — override retiré", SKILLS_OVERRIDE_AGENT)
+            SKILLS_OVERRIDE_AGENT = None; SKILLS_OVERRIDE_SKILLS = None; SKILLS_OVERRIDE_UNTIL = 0.0
+        else:
+            a["skills"] = list(SKILLS_OVERRIDE_SKILLS)
+            log.info("[OVERRIDE] skills confirmés ré-appliqués pour %s", SKILLS_OVERRIDE_AGENT)
+        break
 
 def _apply_optimistic_skills(agent_name: str, added: list[str], removed: list[str]):
     try:
@@ -1082,48 +1104,13 @@ def _apply_optimistic_skills(agent_name: str, added: list[str], removed: list[st
             for s in added:
                 if s not in skills: skills.append(s)
             a["skills"] = skills
-            # 🔥 Enregistrer aussi dans l'override persistant (TTL 5 min)
-            SKILLS_OVERRIDE[agent_name] = (list(skills), time.time() + SKILLS_OVERRIDE_TTL)
-            log.info("[OPTIMISTIC] %s → %d skills (override 5min)", agent_name, len(skills))
+            log.info("[OPTIMISTIC] %s → %d skills", agent_name, len(skills))
             return
     except Exception as e:
         log.warning("[OPTIMISTIC] KO: %s", str(e)[:100])
 
-def _set_skills_override(agent_name: str, skills: list[str]) -> None:
-    """Enregistre un override persistant de skills confirmés par l'API."""
-    SKILLS_OVERRIDE[agent_name] = (list(skills), time.time() + SKILLS_OVERRIDE_TTL)
-    log.info("[OVERRIDE] %s → %d skills confirmés (TTL 5min)", agent_name, len(skills))
-
-def _apply_skills_override(new_agents: list) -> None:
-    """Réapplique les overrides persistants après chaque scrape.
-    Auto-efface l'override quand le scrape Vonage correspond (= propagation finie)
-    ou quand le TTL expire."""
-    if not SKILLS_OVERRIDE or not new_agents: return
-    now = time.time()
-    expired = [n for n, (_, exp) in SKILLS_OVERRIDE.items() if now >= exp]
-    for n in expired:
-        log.info("[OVERRIDE] %s expiré (TTL 5min atteint) —Vonage aurait dû propager", n)
-        SKILLS_OVERRIDE.pop(n, None)
-    if not SKILLS_OVERRIDE: return
-    for a in new_agents:
-        nm = a.get("name")
-        if not nm: continue
-        ov = SKILLS_OVERRIDE.get(nm)
-        if not ov: continue
-        confirmed, exp = ov
-        scraped = a.get("skills") or []
-        # Comparaison ensembliste : si Vonage a propagé (mêmes skills), on efface l'override
-        if set(map(str, scraped)) == set(map(str, confirmed)):
-            log.info("[OVERRIDE] %s ✅ Vonage a propagé — override retiré", nm)
-            SKILLS_OVERRIDE.pop(nm, None)
-        else:
-            a["skills"] = list(confirmed)
-            log.info("[OVERRIDE] %s garde %d skills (scrapé=%d) — reste %.0fs",
-                     nm, len(confirmed), len(scraped), exp - now)
-
 def _merge_frozen_skills(new_agents: list) -> None:
-    """Pendant le gel court post-do_batch (8s), garde les skills confirmés.
-    Complémentaire de _apply_skills_override qui couvre les 5 min suivantes."""
+    """Pendant le gel post-modification, garde les skills confirmés de l'agent modifié."""
     if time.time() >= SKILLS_FREEZE_UNTIL or not SKILLS_FREEZE_AGENT: return
     old = next((a for a in STATE.get("agents", []) if a.get("name") == SKILLS_FREEZE_AGENT), None)
     if not old: return
@@ -1236,16 +1223,17 @@ async def do_batch(agent_name: str, changes: list[dict]) -> dict:
                             a["skills"] = confirmed
                             log.info("[DO_BATCH %s] 🔄 skills confirmés par API: %d", rid, len(confirmed))
                             break
-                    # 🔥 Enregistrer l'override persistant (TTL 5 min) — survit aux prochains scrapes
-                    # tant que Vonage n'a pas propagé le changement dans le DOM du Team Dashboard.
                     _set_skills_override(agent_name, confirmed)
                 else:
                     _apply_optimistic_skills(agent_name, added_names, removed_names)
+                    _set_skills_override(agent_name, next((a.get("skills") for a in STATE.get("agents", []) if a.get("name") == agent_name), []))
             else:
                 _apply_optimistic_skills(agent_name, added_names, removed_names)
+                _set_skills_override(agent_name, next((a.get("skills") for a in STATE.get("agents", []) if a.get("name") == agent_name), []))
         except Exception as conf_e:
             log.warning("[DO_BATCH %s] confirmation exception: %s", rid, str(conf_e)[:100])
             _apply_optimistic_skills(agent_name, added_names, removed_names)
+            _set_skills_override(agent_name, next((a.get("skills") for a in STATE.get("agents", []) if a.get("name") == agent_name), []))
     except Exception as e:
         log.error("[DO_BATCH %s] EXCEPTION: %s", rid, str(e)[:200])
         res["error"] = str(e)
@@ -1270,8 +1258,10 @@ async def post_cmdresult(cid: str, result: dict):
     except Exception as e:
         log.warning("cmdresult KO: %s", str(e)[:80])
 
-def _apply_pulled(data: dict) -> None:
-    """Applique les réglages distants (automation, flash QS, prévisions)."""
+def _apply_pulled(data: dict) -> bool:
+    """Applique les réglages distants (automation, flash QS, prévisions).
+    Retourne True si au moins une opération Flash QS a été appliquée → push immédiat."""
+    applied = False
     try:
         cfg = data.get("automation_cfg")
         if isinstance(cfg, dict) and cfg:
@@ -1283,19 +1273,21 @@ def _apply_pulled(data: dict) -> None:
             elif kind == "clear":
                 FLASH_QS.clear_manual(op.get("comp"), op.get("creneau_idx"), op.get("field"))
             elif kind == "clear_all":
-                FLASH_QS.clear_all_manual()
+                n = FLASH_QS.clear_all_manual()
+                log.info("[FLASH-OPS] 🧹 clear_all_manual : %d saisies effacées", n)
             elif kind == "prev_capa":
                 FLASH_QS.update_prev_capa(previsions=op.get("previsions"), capacitaire=op.get("capacitaire"))
             elif kind == "reload":
                 FLASH_QS.reload_prev()
+            applied = True
     except Exception as e:
         log.warning("apply pulled KO: %s", str(e)[:80])
+    return applied
 
-async def process_commands(data: dict) -> bool:
-    """Exécute les commandes en attente. Retourne True si au moins une commande exécutée."""
+async def process_commands(data: dict) -> tuple[bool, bool]:
+    """Exécute commandes + ops. Retourne (commande_exécutée, ops_flash_appliquées)."""
     cmds = data.get("cmds") or []
-    _apply_pulled(data)
-    if not cmds: return False
+    ops_applied = _apply_pulled(data)
     for cmd in cmds:
         cid = str(cmd.get("id") or "")
         try:
@@ -1303,7 +1295,7 @@ async def process_commands(data: dict) -> bool:
         except Exception as e:
             res = {"ok": False, "error": str(e)[:200]}
         if cid: await post_cmdresult(cid, res)
-    return True
+    return (bool(cmds), ops_applied)
 
 # ─── États de présence pour les timelines (identiques pilot.py) ───
 PAUSE_CATEGORIES = {"Away"}           # category Away = pause (Pause cafe, Connexion, Assistance…)
@@ -1678,18 +1670,18 @@ async def main():
                     rta = await scrape_rta(c_rta)
 
                     # 🔥 Commandes du dashboard en ligne (skills, réglages) + réglages distants
-                    had_cmd = False
+                    had_cmd = False; had_flash = False
                     if time.time() - last_pull_time >= PULL_INTERVAL:
                         last_pull_time = time.time()
                         pulled = await pull_from_worker()
-                        had_cmd = await process_commands(pulled or {})
+                        had_cmd, had_flash = await process_commands(pulled or {})
                     if had_cmd:
                         agents = await scrape_agents(c_team)   # re-scrape post-commande (skills confirmés)
 
                     # 🔥 On n'écrase JAMAIS avec du vide : on garde les dernières bonnes données
                     if agents:
-                        _merge_frozen_skills(agents)           # protège les skills tout juste modifiés (gel 8s)
-                        _apply_skills_override(agents)          # 🔥 override persistant 5 min (anti-retour DOM Vonage)
+                        _merge_frozen_skills(agents)           # gel court (8 s)
+                        _apply_skills_override(agents)         # 🔥 override durable (15 min max)
                         STATE["agents"] = agents
                         STATE["last_agent_scrape"] = time.time()
                     if rta.get("queues") or rta.get("globals"):
@@ -1699,15 +1691,19 @@ async def main():
                         rta_fail = 0
                     else:
                         rta_fail += 1
+                        RTA_CONTAINER = None   # container douteux : réacquisition au prochain accès
                         if rta_fail >= 3:
                             log.warning("♻️ RTA vide %d ticks de suite — reload de la page RTA", rta_fail)
                             rta_fail = 0
                             try:
-                                RTA_CONTAINER = None
                                 if RTA_PAGE_REF:
                                     await RTA_PAGE_REF[0].reload(timeout=60000, wait_until="domcontentloaded")
                             except Exception as re_err:
                                 log.warning("reload RTA KO: %s", str(re_err)[:80])
+                        try:
+                            c_rta = await _get_rta_container(max_wait=8)  # 🔥 réacquisition fraîche
+                        except Exception as acq_err:
+                            log.warning("réacquisition container RTA KO: %r", acq_err)
                     
                     FLASH_QS.update_from_queues(STATE["queues"])
                     await FLASH_QS.refresh_dmt_from_api(c_team)
@@ -1724,17 +1720,25 @@ async def main():
                     if tick_count % 2 == 1:
                         await _automation_tick(c_team)
                         
-                    if (time.time() - last_push_time >= PUSH_INTERVAL) or had_cmd:
+                    if (time.time() - last_push_time >= PUSH_INTERVAL) or had_cmd or had_flash:
                         # 🔥 Onglets Détail Perf / Timelines / Alertes / Prévision : calcul au moment du push
-                        try: perf = await fetch_agent_perf(c_team)
-                        except Exception as e:
-                            log.error(f"❌ agent_perf: {str(e)[:80]}"); perf = _PERF_CACHE.get("data") or None
-                        try: tls = await fetch_timelines(c_team)
-                        except Exception as e:
-                            log.error(f"❌ agent_timelines: {str(e)[:80]}"); tls = _TL_CACHE.get("data") or None
-                        try: al = await fetch_alerts(STATE["agents"])
-                        except Exception as e:
-                            log.error(f"❌ alerts: {str(e)[:80]}"); al = None
+                        # Après une action (skills ou ops Flash QS) : push RAPIDE, caches réutilisés (~13 s gagnés)
+                        if had_cmd or had_flash:
+                            perf = _PERF_CACHE.get("data") or None
+                            tls = _TL_CACHE.get("data") or None
+                            try: al = await fetch_alerts(STATE["agents"])
+                            except Exception as e:
+                                log.error(f"❌ alerts: {str(e)[:80]}"); al = None
+                        else:
+                            try: perf = await fetch_agent_perf(c_team)
+                            except Exception as e:
+                                log.error(f"❌ agent_perf: {str(e)[:80]}"); perf = _PERF_CACHE.get("data") or None
+                            try: tls = await fetch_timelines(c_team)
+                            except Exception as e:
+                                log.error(f"❌ agent_timelines: {str(e)[:80]}"); tls = _TL_CACHE.get("data") or None
+                            try: al = await fetch_alerts(STATE["agents"])
+                            except Exception as e:
+                                log.error(f"❌ alerts: {str(e)[:80]}"); al = None
                         prev_capa = {
                             "previsions": FLASH_QS.previsions,
                             "capacitaire": FLASH_QS.capacitaire,
