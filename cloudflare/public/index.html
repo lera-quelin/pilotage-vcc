@@ -19,51 +19,6 @@
         fontFamily: {
           sans: ['"Plus Jakarta Sans"', 'sans-serif'],
         },
-        /* ─── Thème Concentrix : palettes réassignées, aucune classe changée ─── */
-        colors: {
-          /* slate → pétrole sombre (fonds, en-têtes, texte) */
-          slate: {
-            50:  '#f2f7f7',
-            100: '#e2eef0',
-            200: '#c2dde0',
-            300: '#94c2c7',
-            400: '#619fa6',
-            500: '#46848b',
-            600: '#376a71',
-            700: '#2d565c',
-            800: '#1c3d43',
-            900: '#0f2e33',
-            950: '#062126',
-          },
-          /* emerald → turquoise Concentrix (accents, succès, actifs) */
-          emerald: {
-            50:  '#e6fbf5',
-            100: '#c3f5e6',
-            200: '#8aeacf',
-            300: '#52e2c9',
-            400: '#24d3b4',
-            500: '#0db899',
-            600: '#0a9a80',
-            700: '#0b7c68',
-            800: '#0c6354',
-            900: '#0b5245',
-            950: '#032e26',
-          },
-          /* sky → lagon (liens, infos) */
-          sky: {
-            50:  '#ecfbfa',
-            100: '#cff5f3',
-            200: '#a4e9e7',
-            300: '#6dd7d6',
-            400: '#34bcc0',
-            500: '#14a1a8',
-            600: '#0d838c',
-            700: '#0f6a72',
-            800: '#12565e',
-            900: '#14484f',
-            950: '#042e33',
-          },
-        },
       }
     }
   }
@@ -74,23 +29,13 @@
 
   body { font-family: 'Plus Jakarta Sans', sans-serif; }
   tbody tr { cursor: pointer; transition: all 0.15s ease; }
-  tbody tr:hover { background: #e6f5f3 !important; transform: translateY(-1px); }
+  tbody tr:hover { background: #f0f7ff !important; transform: translateY(-1px); }
   .comp-pill { transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1); cursor: pointer; user-select: none; }
   .comp-pill:hover { transform: translateY(-2px) scale(1.05); box-shadow: 0 4px 12px rgba(0,0,0,0.1); }
-  .comp-pill.pending { box-shadow: 0 0 0 2px rgba(13, 184, 153, 0.65), 0 4px 12px rgba(0,0,0,0.08); }
+  .comp-pill.pending { box-shadow: 0 0 0 2px rgba(14, 116, 144, 0.6), 0 4px 12px rgba(0,0,0,0.08); }
   .filter-badge { cursor: pointer; transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1); }
   .filter-badge:hover { transform: translateY(-2px); filter: brightness(0.95); }
-  .filter-badge.active { box-shadow: 0 0 0 2px rgba(11, 124, 104, 0.85); transform: translateY(-1px); }
-
-  /* ─── Thème Concentrix : finitions ─── */
-  ::selection { background: #0db899; color: #ffffff; }
-  header.bg-slate-900 {
-    background-image: linear-gradient(120deg, #062126 0%, #0f2e33 45%, #0a4a44 80%, rgba(13,184,153,0.35) 100%);
-  }
-  ::-webkit-scrollbar { width: 10px; height: 10px; }
-  ::-webkit-scrollbar-track { background: #e2eef0; }
-  ::-webkit-scrollbar-thumb { background: #619fa6; border-radius: 6px; border: 2px solid #e2eef0; }
-  ::-webkit-scrollbar-thumb:hover { background: #46848b; }
+  .filter-badge.active { box-shadow: 0 0 0 2px rgba(15, 23, 42, 0.8); transform: translateY(-1px); }
   @keyframes pulseDot {
     0%, 100% { opacity: 1; transform: scale(1); }
     50%      { opacity: 0.4; transform: scale(0.9); }
@@ -296,6 +241,7 @@
         <span id="flash-weight-type" class="text-[10px] font-bold px-3 py-1 rounded-xl bg-violet-50 text-violet-700 border border-violet-200"></span>
         <button id="flash-reload" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200" title="Recharger les prévisions depuis flash_qs_prev.json">↻ Prévisions</button>
         <button id="flash-clear-manual" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-300" title="Effacer toutes les saisies manuelles">🗑 Effacer saisies manuelles</button>
+        <button id="flash-reset-all" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-red-600 text-white hover:bg-red-700 border border-red-700" title="RESET COMPLET : efface snapshots + cumuls + cache Worker KV (repart à zéro)">♻️ Reset cumuls</button>
         <button id="flash-undo-clear" class="hidden text-[10px] font-bold px-3 py-1 rounded-lg bg-amber-500 text-white hover:bg-amber-600 border border-amber-600" title="Restaurer les saisies manuelles effacées">↩ Annuler (Undo)</button>
       </div>
       <!-- Légende couleurs Excel -->
@@ -1234,58 +1180,19 @@ function closeModal() {
   currentAgent = null; currentAgentIdx = null; changes = {};
 }
 
-function applyOptimisticSkills(agentName, list) {
-  for (const a of STATE.agents) {
-    if (a.name !== agentName) continue;
-    const skills = new Set((a.skills || []).map(s => s.trim()));
-    for (const ch of list) {
-      const req = STATE.competency_skills[ch.competency] || [];
-      if (ch.action === 'add') req.forEach(s => skills.add(s));
-      else req.forEach(s => skills.delete(s));
-    }
-    a.skills = [...skills];
-  }
-  render();
-}
-
-async function pollCmdResult(id, maxS) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < maxS * 1000) {
-    await new Promise(r => setTimeout(r, 1500));
-    try {
-      const res = await fetch(API_BASE + "/action_batch/result?id=" + encodeURIComponent(id), { cache: "no-store" });
-      if (res.ok) { const d = await res.json(); if (d.status === "done") return d.result; }
-    } catch (e) { /* retry */ }
-  }
-  return null;
-}
-
 async function applyChanges() {
   if (!currentAgent) return;
-  const agentName = currentAgent.name;
   const list = Object.entries(changes).map(([c,a]) => ({ competency: c, action: a }));
   if (list.length === 0) return;
-  applyOptimisticSkills(agentName, list);   // 🔥 affichage immédiat, pas de retour arrière
-  closeModal();
-  toast("Mise à jour en cours…", "info", 3000);
   try {
     const res = await fetch(API_BASE + "/action_batch", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ agent: agentName, changes: list })
+      body: JSON.stringify({ agent: currentAgent.name, changes: list })
     });
-    const data = await res.json().catch(() => ({}));
-    if (data.status === "done" && data.result) {
-      const r = data.result;
-      if (r.ok) toast(`✅ Compétences mises à jour sur Vonage : ${r.applied_add?.length || 0} ajout(s), ${r.applied_remove?.length || 0} retrait(s)`, "ok", 5000);
-      else toast(`Erreur application : ${r.error}`, "err", 6000);
-      return;
-    }
-    if (!data.id) { toast(`Erreur: ${data.error || "commande refusée"}`, "err"); return; }
-    const r = await pollCmdResult(data.id, 30);
-    if (r && r.ok) toast(`✅ Compétences mises à jour sur Vonage : ${r.applied_add?.length || 0} ajout(s), ${r.applied_remove?.length || 0} retrait(s)`, "ok", 5000);
-    else if (r && r.error) toast(`Erreur application : ${r.error}`, "err", 6000);
-    else toast("Toujours en attente du collector (vérifiez qu'il tourne)", "warn", 5000);
+    const data = await res.json();
+    if (res.ok) { toast(`Mise à jour en cours…`, "info", 3000); closeModal(); }
+    else toast(`Erreur: ${data.error}`, "err");
   } catch (e) { toast(`Erreur réseau: ${e.message}`, "err"); }
 }
 
@@ -2298,22 +2205,7 @@ function bindClearManualButton() {
         for (const comp of (state.competencies||[])) { for (const c of (state.creneaux||[])) { const d = (c.data||{})[comp]||{}; if (d.has_manual) { _lastManualBackup[`${comp}.${c.idx}`] = {comp, creneau_idx: c.idx, offered: d.cum_off, answered: d.cum_ans, answered_lt60: d.cum_lt60}; } } }
         const backupCount = Object.keys(_lastManualBackup).length;
         const res = await fetch(API_BASE + '/flash_qs/clear_all_manual', {method:'POST'});
-        if (res.ok) {
-          toast('Effacement transmis, application par le collector en cours…', 'info', 4000);
-          // 🔥 Attendre la confirmation réelle : le collector applique puis pousse (quelques secondes)
-          let cleared = false;
-          for (let i = 0; i < 10 && !cleared; i++) {
-            await new Promise(r => setTimeout(r, 3000));
-            try { await fetchData(); } catch(e) {}
-            await flashQsLoad();
-            const st = FLASH || STATE.flash_qs;
-            const remaining = (st && st.creneaux || []).reduce((n, c) => n + Object.values(c.data || {}).filter(d => d.has_manual).length, 0);
-            if (remaining === 0) cleared = true;
-          }
-          if (cleared) toast('✅ Toutes les saisies manuelles ont été effacées', 'ok', 5000);
-          else toast('Effacement toujours en cours, rechargez la page dans un instant', 'warn', 6000);
-          if (backupCount > 0) { undoBtn.classList.remove('hidden'); undoBtn.textContent = `↩ Annuler (Undo) - ${backupCount} saisies`; }
-        }
+        if (res.ok) { await flashQsLoad(); if (backupCount > 0) { undoBtn.classList.remove('hidden'); undoBtn.textContent = `↩ Annuler (Undo) - ${backupCount} saisies`; } }
         else toast('Endpoint Worker /flash_qs/clear_all_manual indisponible', 'warn', 4000);
       } catch(e) { console.warn(e); }
     };
@@ -2396,10 +2288,69 @@ function bindPrevButtons() {
 
 // ─── Polling ───
 async function flashQsTick() { const t=document.getElementById('tab-flash'); if(t&&t.classList.contains('hidden')&&FLASH) return; await flashQsLoad(); }
+
+// ─── Bouton "Reset cumuls" (RESET COMPLET : snapshots + cumuls + cache Worker) ───
+function bindResetAllButton() {
+  const resetBtn = document.getElementById('flash-reset-all');
+  if (!resetBtn) return;
+  resetBtn.onclick = async () => {
+    // Modale de confirmation double (action destructive)
+    const modal = document.createElement('div');
+    modal.className = 'fixed inset-0 bg-slate-900/60 flex items-center justify-center z-50';
+    modal.innerHTML = `<div class="bg-white rounded-2xl shadow-2xl p-5 w-96 border-t-4 border-red-600">
+      <div class="text-sm font-extrabold text-red-700 mb-2">♻️ RESET COMPLET — Confirmation</div>
+      <div class="text-[11px] text-slate-700 mb-3 space-y-1">
+        <div>Cette action efface <b>définitivement</b> :</div>
+        <div>• <b>Snapshots</b> (cumuls par créneau sauvegardés)</div>
+        <div>• <b>Cumuls live</b> (compteurs offerts/répondus en cours)</div>
+        <div>• <b>Saisies manuelles</b> (overrides)</div>
+        <div>• <b>Cache Worker KV</b> (état persisté)</div>
+        <div class="mt-2 text-amber-700 font-bold">⚠ Non réversible (pas d'Undo)</div>
+        <div class="mt-1 text-slate-500">Après reset, les cumuls se reconstruiront à partir des compteurs live de Vonage aux prochains ticks (~1-2 min).</div>
+      </div>
+      <div class="flex gap-2 justify-end">
+        <button id="reset-no" class="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-600 font-bold text-[11px]">Annuler</button>
+        <button id="reset-yes" class="px-3 py-1.5 rounded-lg bg-red-600 text-white font-bold text-[11px]">Oui, RESET</button>
+      </div>
+    </div>`;
+    document.body.appendChild(modal);
+    const close = () => modal.remove();
+    modal.querySelector('#reset-no').onclick = close;
+    modal.onclick = (e) => { if (e.target === modal) close(); };
+    modal.querySelector('#reset-yes').onclick = async () => {
+      close();
+      resetBtn.disabled = true; resetBtn.textContent = '♻️ Reset…';
+      toast('Reset transmis au collector, application en cours…', 'info', 4000);
+      try {
+        const res = await fetch(API_BASE + '/flash_qs/reset_all', { method: 'POST' });
+        if (!res.ok) { toast('Endpoint Worker /flash_qs/reset_all indisponible', 'warn', 4000); return; }
+        // 🔥 Attendre que le collector traite l'op et push le nouvel état (reseté)
+        // Le collector pull toutes les 10s, traite, puis push immédiat (had_flash=True)
+        let resetDone = false;
+        for (let i = 0; i < 12 && !resetDone; i++) {  // 12 × 3s = 36s max
+          await new Promise(r => setTimeout(r, 3000));
+          try { await fetchData(); } catch(e) {}
+          await flashQsLoad();
+          const st = FLASH || STATE.flash_qs;
+          if (st) {
+            // Vérifier que les cumuls sont à 0 (totaux reçus = 0 pour tous les comps)
+            const totals = st.totals || {};
+            const allZero = Object.values(totals).every(t => (t.recus || 0) === 0 && (t.traites || 0) === 0);
+            if (allZero) resetDone = true;
+          }
+        }
+        if (resetDone) toast('✅ Reset complet effectué — les cumuls vont se reconstruire', 'ok', 5000);
+        else toast('Reset en cours — rechargez la page dans 1 min', 'warn', 6000);
+      } catch(e) { console.warn(e); toast('Erreur reset: ' + e.message, 'err', 5000); }
+      resetBtn.disabled = false; resetBtn.textContent = '♻️ Reset cumuls';
+    };
+  };
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   const btn=document.getElementById('flash-reload');
   if(btn) btn.onclick=async()=>{btn.disabled=true;btn.textContent='…';try{await fetch(API_BASE + '/flash_qs/reload',{method:'POST'});}catch(e){console.warn(e);}await flashQsLoad();await prevLoad();btn.disabled=false;btn.textContent='↻ Prévisions';};
-  bindPrevButtons(); bindClearManualButton();
+  bindPrevButtons(); bindClearManualButton(); bindResetAllButton();
 });
 flashQsLoad(); prevLoad(); setInterval(flashQsTick, 5000);
 document.addEventListener('DOMContentLoaded', () => { const pb=document.querySelector('[data-tab="prev"]'); if(pb) pb.addEventListener('click',()=>{if(!PREV_DATA)prevLoad();}); });
