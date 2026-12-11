@@ -1,3 +1,1587 @@
+<!DOCTYPE html>
+<html lang="fr" class="h-full">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta http-equiv="Expires" content="0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pilotage VCC - Auchan FR</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<script>
+  tailwind.config = {
+    theme: {
+      extend: {
+        fontFamily: {
+          sans: ['"Plus Jakarta Sans"', 'sans-serif'],
+        },
+      }
+    }
+  }
+</script>
+<style>
+  /* ─── Réduction globale -1pt ─── */
+  html { font-size: 15px; }
+
+  body { font-family: 'Plus Jakarta Sans', sans-serif; }
+  tbody tr { cursor: pointer; transition: all 0.15s ease; }
+  tbody tr:hover { background: #f0f7ff !important; transform: translateY(-1px); }
+  .comp-pill { transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1); cursor: pointer; user-select: none; }
+  .comp-pill:hover { transform: translateY(-2px) scale(1.05); box-shadow: 0 4px 12px rgba(0,0,0,0.1); }
+  .comp-pill.pending { box-shadow: 0 0 0 2px rgba(14, 116, 144, 0.6), 0 4px 12px rgba(0,0,0,0.08); }
+  .filter-badge { cursor: pointer; transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1); }
+  .filter-badge:hover { transform: translateY(-2px); filter: brightness(0.95); }
+  .filter-badge.active { box-shadow: 0 0 0 2px rgba(15, 23, 42, 0.8); transform: translateY(-1px); }
+  @keyframes pulseDot {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50%      { opacity: 0.4; transform: scale(0.9); }
+  }
+  .pulse-dot { animation: pulseDot 1.8s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+  .kpi-value { transition: color 0.3s ease; }
+  .queue-bar { transition: width 0.6s cubic-bezier(0.4, 0, 0.2, 1); }
+  
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: #f1f5f9; border-radius: 4px; }
+  ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+  ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+  #agents-table thead th { font-size: 8px !important; padding-top: 6px; padding-bottom: 6px; }
+  #agents-table tbody td { font-size: 10px !important; padding: 6px 10px; }
+  #agents-table tbody td .agent-name { font-size: 10px !important; }
+  #agents-table tbody td .badge-sm  { font-size: 8px !important; padding: 2px 6px !important; }
+  #agents-table tbody td .interaction-text { font-size: 8px !important; }
+  #agents-table tbody td .skill-pill { font-size: 8px !important; padding: 1px 6px !important; }
+  #agents-table tbody td .duration-text { font-size: 8px !important; }
+
+  @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+  .spin { animation: spin 1s linear infinite; display: inline-block; }
+
+  /* Highlight "En attente" dans Global Appel/Mail */
+  .highlight-wait { transition: all 0.3s ease; }
+
+  /* Onglets de navigation : barre claire sous le bandeau */
+  .tab-btn { position:relative; display:flex; align-items:center; gap:.6rem; padding:.7rem 1.1rem .75rem;
+             font-size:13px; font-weight:700; color:#475569; cursor:pointer; background:transparent;
+             border:none; border-radius:.6rem .6rem 0 0; transition:background .15s, color .15s; }
+  .tab-btn .tab-ico { width:28px; height:28px; border-radius:.55rem; display:flex; align-items:center;
+                      justify-content:center; background:#e2e8f0; color:#475569; transition:all .15s; }
+  .tab-btn .tab-ico svg { width:17px; height:17px; }
+  .tab-btn:hover { background:#f1f5f9; color:#0f172a; }
+  .tab-btn:hover .tab-ico { background:#cbd5e1; color:#0f172a; }
+  .tab-btn.active { color:#0f172a; cursor:default; box-shadow: inset 0 -3px 0 #0f172a; }
+  .tab-btn.active .tab-ico { background:#0f172a; color:#fff; }
+</style>
+</head>
+<body class="bg-slate-900/5 text-slate-800 min-h-screen flex flex-col antialiased selection:bg-red-500 selection:text-white">
+
+<div class="sticky top-0 z-30 shadow-md">
+<header class="bg-slate-900 text-white border-b border-slate-800">
+  <div class="w-full px-4 py-3 flex items-center justify-between gap-4">
+    <div class="flex items-center gap-3">
+      <div class="w-8 h-8 rounded-xl bg-gradient-to-tr from-red-600 to-red-500 flex items-center justify-center shadow-lg shadow-red-600/30 text-white font-black text-base tracking-wider">A</div>
+      <div>
+        <div class="flex items-center gap-2">
+          <h1 class="text-sm font-extrabold tracking-tight text-white">Pilotage VCC</h1>
+          <span class="text-[9px] uppercase font-bold tracking-widest bg-red-500/20 text-red-400 px-2 py-0.5 rounded-full border border-red-500/30">Auchan FR</span>
+        </div>
+        <p class="text-[10px] text-slate-400 font-medium">Supervision WFM & Flux en Temps Réel</p>
+      </div>
+    </div>
+    <div class="flex items-center gap-3">
+      <span id="status" class="text-[11px] font-semibold px-3 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/30 flex items-center gap-1.5">
+        <span class="w-2 h-2 rounded-full bg-amber-400 pulse-dot"></span>Connexion…
+      </span>
+      <span id="mode" class="text-[11px] font-medium px-3 py-1 rounded-full bg-slate-800 text-slate-300 border border-slate-700">-</span>
+      <button id="auto-btn" onclick="autoOpen()" class="h-8 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 flex items-center gap-2 text-[11px] font-bold transition shadow-sm" title="Automatisation des statuts (Wrap / Not Accepted → Prêt)">
+        <span id="auto-dot" class="w-2 h-2 rounded-full bg-slate-500"></span>Auto-Prêt
+      </button>
+      <button id="refresh" class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 flex items-center justify-center transition shadow-sm active:scale-95 disabled:opacity-50 disabled:cursor-wait" title="Actualiser">↻</button>
+    </div>
+  </div>
+</header>
+<nav class="bg-white border-b border-slate-200 w-full px-4 flex items-end gap-1" role="tablist" aria-label="Navigation">
+  <button data-tab="agents" role="tab" class="tab-btn active"><span class="tab-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>Agents</button>
+  <button data-tab="queues" role="tab" class="tab-btn"><span class="tab-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg></span>Files &amp; Flux</button>
+  <button data-tab="comps" role="tab" class="tab-btn"><span class="tab-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span>Comp&eacute;tences</button>
+  <button data-tab="flash" role="tab" class="tab-btn"><span class="tab-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg></span>Flash QS</button>
+  <button data-tab="alerts" role="tab" class="tab-btn"><span class="tab-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></span>Alerte</button>
+  <button data-tab="perf" role="tab" class="tab-btn"><span class="tab-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M18.7 8l-5.1 5.2-2.8-2.7L5 16"/></svg></span>Détail Perf</button>
+  <button data-tab="timelines" role="tab" class="tab-btn"><span class="tab-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg></span>Timelines</button>
+  <button data-tab="prev" role="tab" class="tab-btn"><span class="tab-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/><rect x="3" y="3" width="18" height="18" rx="2"/></svg></span>Prévision</button>
+</nav>
+</div>
+
+
+
+<main class="w-full px-4 pt-4 pb-12 flex-1">
+  <div id="tab-agents" class="tab-panel space-y-4">
+  <div class="grid grid-cols-1 min-[1800px]:grid-cols-12 gap-3 items-stretch">
+    <div class="min-[1800px]:col-span-5 min-w-0 flex flex-col">
+  <div class="grid grid-cols-1 lg:grid-cols-6 gap-3 items-stretch flex-1">
+    <div id="kpis-general" class="lg:col-span-1 grid grid-cols-2 lg:grid-cols-1 gap-1.5"></div>
+    <div id="kpi-global-appel" class="lg:col-span-2"></div>
+    <div id="kpi-global-mail" class="lg:col-span-3"></div>
+  </div>
+
+    </div>
+    <div class="min-[1800px]:col-span-7 min-w-0 flex flex-col gap-3">
+  <div class="space-y-1.5 pt-1">
+    <div class="flex items-center gap-3">
+      <span class="text-[11px] uppercase font-extrabold text-slate-600 tracking-wider flex items-center gap-1.5">📞 Appels en attente par compétence</span>
+      <div class="flex-1 border-t border-slate-200"></div>
+    </div>
+    <div id="kpis-comp" class="grid grid-cols-2 md:grid-cols-5 gap-2.5"></div>
+  </div>
+
+  <div class="space-y-1.5 pt-1 min-[1800px]:flex-1 min-[1800px]:flex min-[1800px]:flex-col">
+    <div class="flex items-center gap-3">
+      <span class="text-[11px] uppercase font-extrabold text-slate-600 tracking-wider flex items-center gap-1.5">
+        <!-- 🌟 NOUVEL ICONE SVG ICI -->
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4 text-slate-600">
+          <path d="M2 18a10 10 0 0 1 20 0" />
+          <path d="M5 18a7 7 0 0 1 14 0" />
+          <path d="M12 8v2" />
+          <path d="M6.5 12l1.5 1.5" />
+          <path d="M17.5 12l-1.5 1.5" />
+          <path d="M12 15l6-6" />
+          <circle cx="12" cy="15" r="2" />
+          <path d="M9 18v-1a3 3 0 0 1 6 0v1" />
+          <path d="M8 19h8v2H8z" />
+          <path d="M2 21h3" />
+          <path d="M19 21h3" />
+        </svg>
+        Performance des Files <span class="text-[9px] font-normal text-slate-400 normal-case">(Answer, Svc Level, Offerts, Répondus, Attente)</span>
+      </span>
+      <div class="flex-1 border-t border-slate-200"></div>
+    </div>
+    <div id="kpis-perf" class="flex flex-row gap-2.5 overflow-x-auto pb-2 items-stretch min-[1800px]:flex-1"></div>
+  </div>
+
+    </div>
+  </div>
+
+  <div class="space-y-1.5 pt-1">
+    <div class="flex items-center gap-3">
+      <span class="text-[11px] uppercase font-extrabold text-slate-600 tracking-wider flex items-center gap-1.5">📧 Stock Mails par compétence</span>
+      <div class="flex-1 border-t border-slate-200"></div>
+    </div>
+    <div id="kpis-stock" class="flex flex-row gap-2.5 overflow-x-auto pb-3 items-stretch"></div>
+  </div>
+
+    <div id="reserve-recap"></div>
+
+    <div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-3 flex items-center gap-3 flex-wrap">
+      <span class="text-[11px] uppercase font-bold text-slate-500 tracking-wide">Filtrer par statut :</span>
+      <div id="filters" class="flex gap-1.5 flex-wrap"></div>
+      <div class="flex-1"></div>
+      <label class="flex items-center gap-2 text-[11px] font-medium text-slate-600 cursor-pointer bg-slate-50 hover:bg-slate-100 px-2.5 py-1.5 rounded-lg border border-slate-200 transition">
+        <input type="checkbox" id="hide-offline" checked class="h-3.5 w-3.5 rounded text-red-600 accent-red-600 focus:ring-red-500">Masquer les déconnectés
+      </label>
+    </div>
+
+    <div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 overflow-hidden">
+      <div class="px-4 py-2 text-[11px] text-slate-500 bg-slate-50/80 border-b border-slate-100 flex items-center gap-2 font-medium">
+        <span class="text-red-500">💡</span> <b>Cliquez sur une ligne</b> d'agent pour modifier ses compétences en temps réel
+      </div>
+      <div class="overflow-x-auto">
+        <table id="agents-table" class="w-full text-left">
+          <thead class="bg-slate-100/75 uppercase font-bold text-slate-500 tracking-wider border-b border-slate-200">
+            <tr>
+              <th class="px-3 py-1.5">Agent</th>
+              <th class="px-3 py-1.5">État (Agent)</th>
+              <th class="px-3 py-1.5">Présence</th>
+              <th class="px-3 py-1.5">Interaction</th>
+              <th class="px-3 py-1.5">Compétences</th>
+            </tr>
+          </thead>
+          <tbody id="agents-body" class="divide-y divide-slate-100"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div id="tab-comps" class="tab-panel hidden space-y-4">
+    <!-- 1. CONSTAT EN TRAITEMENT (toujours visible) -->
+    <div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-4">
+      <div class="flex items-center gap-3 mb-3">
+        <h2 class="text-sm font-extrabold text-slate-900">Constat en traitement</h2>
+        <span class="text-[10px] font-medium text-slate-400">Agents en interaction par comp&eacute;tence &mdash; 📞 phone vs ✉️ mail</span>
+        <div class="flex-1"></div>
+        <span id="comps-total-agents" class="text-[10px] font-bold px-3 py-1 rounded-xl bg-slate-100 text-slate-700 border border-slate-200"></span>
+      </div>
+      <div id="comps-treatment" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2"></div>
+      <div id="comps-treatment-total" class="mt-3 pt-2 border-t border-slate-100 flex items-center gap-4 text-[11px] font-bold"></div>
+    </div>
+
+    <!-- 2. COUVERTURE DÉTAILLÉE (toujours visible) -->
+    <div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-4">
+      <div class="flex items-center gap-3 mb-3">
+        <h2 class="text-sm font-extrabold text-slate-900">Couverture des comp&eacute;tences</h2>
+        <span class="text-[10px] font-medium text-slate-400">Tous les agents par comp&eacute;tence &mdash; signalement si skill manquant</span>
+      </div>
+      <div id="comps-grid" class="grid grid-cols-1 lg:grid-cols-2 gap-3"></div>
+    </div>
+  </div>
+
+  <!-- ═══ Onglet FLASH QS (layout Excel Batonnage) ═══ -->
+  <div id="tab-flash" class="tab-panel hidden space-y-4">
+    <!-- En-tête : résumé global + heure Paris -->
+    <div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-4">
+      <div class="flex items-center gap-3 mb-3 flex-wrap">
+        <h2 class="text-sm font-extrabold text-slate-900">Flash QS - Batonnage production par créneau</h2>
+        <span class="text-[10px] font-medium text-slate-400">Prévisions DYNAMIQUES par date · Layout Excel Batonnage · créneaux 1h · Paris Time</span>
+        <div class="flex-1"></div>
+        <span id="flash-date" class="text-[10px] font-bold px-3 py-1 rounded-xl bg-slate-100 text-slate-700 border border-slate-200"></span>
+        <span id="flash-now" class="text-[10px] font-bold px-3 py-1 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200"></span>
+        <span id="flash-cur-cre" class="text-[10px] font-bold px-3 py-1 rounded-xl bg-amber-50 text-amber-700 border border-amber-200"></span>
+        <span id="flash-weight-type" class="text-[10px] font-bold px-3 py-1 rounded-xl bg-violet-50 text-violet-700 border border-violet-200"></span>
+        <button id="flash-reload" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200" title="Recharger les prévisions depuis flash_qs_prev.json">↻ Prévisions</button>
+        <button id="flash-clear-manual" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-300" title="Effacer toutes les saisies manuelles">🗑 Effacer saisies manuelles</button>
+        <button id="flash-undo-clear" class="hidden text-[10px] font-bold px-3 py-1 rounded-lg bg-amber-500 text-white hover:bg-amber-600 border border-amber-600" title="Restaurer les saisies manuelles effacées">↩ Annuler (Undo)</button>
+      </div>
+      <!-- Légende couleurs Excel -->
+      <div class="flex items-center gap-3 flex-wrap text-[10px] font-semibold mb-2">
+        <span class="text-slate-500 uppercase tracking-wide">Légende QS / SLA :</span>
+        <span class="inline-flex items-center gap-1"><span class="w-3 h-3 rounded bg-emerald-500"></span><span class="text-emerald-700">Vert ≥ 92%</span></span>
+        <span class="inline-flex items-center gap-1"><span class="w-3 h-3 rounded bg-amber-400"></span><span class="text-amber-700">Jaune 80-92%</span></span>
+        <span class="inline-flex items-center gap-1"><span class="w-3 h-3 rounded bg-rose-500"></span><span class="text-rose-700">Rouge &lt; 80%</span></span>
+        <span class="text-slate-400">|</span>
+        <span class="inline-flex items-center gap-1"><span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 border border-rose-300 text-[9px] font-bold">🚨 ALERTE QP</span><span class="text-slate-600">|Reçus−Prévu| &gt; 50</span></span>
+        <span class="text-slate-400">|</span>
+        <span class="inline-flex items-center gap-1"><span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 border border-emerald-300 text-[9px] font-bold">Realisées</span></span>
+        <span class="inline-flex items-center gap-1"><span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 border border-amber-300 text-[9px] font-bold">En cours</span></span>
+        <span class="inline-flex items-center gap-1"><span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 border border-slate-300 text-[9px] font-bold">À venir</span></span>
+        <span class="text-slate-400">|</span>
+        <span class="inline-flex items-center gap-1"><span class="text-[10px] font-black" style="color:#1e3a8a">123</span><span class="text-slate-600">= Manuel (clic pour éditer le cumul)</span></span>
+        <span class="text-slate-400">|</span>
+        <span class="text-slate-600">SLA = appels répondus &lt; 60s (Service Level Vonage)</span>
+      </div>
+      <!-- KPIs cumulés par compétence -->
+      <div id="flash-kpis" class="grid grid-cols-2 md:grid-cols-4 gap-2"></div>
+    </div>
+
+    <!-- ═══ Tableau 1 + DMT côte à côte: VOLUMES/RÉALISÉES | RÉALISÉ DMT (en secondes) ═══ -->
+    <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-4">
+        <div class="flex items-center gap-2 mb-2"><h3 class="text-sm font-extrabold text-slate-900">Global flux voix - VOLUMES / RÉALISÉES</h3><div class="flex-1"></div><span class="text-[9px] font-bold px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-600 hover:bg-indigo-100 border border-indigo-200 cursor-pointer" onclick="captureElement(document.getElementById('flash-volumes'),'volumes')">📸</span><span class="text-[9px] font-bold px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-600 hover:bg-emerald-100 border border-emerald-200 cursor-pointer" onclick="copyTableToClipboard(document.querySelector('#flash-volumes table'))">📋</span></div>
+        <div id="flash-volumes" class="overflow-x-auto"></div>
+      </div>
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-4">
+        <div class="flex items-center gap-2 mb-2"><h3 class="text-sm font-extrabold text-slate-900">RÉALISÉ DMT (en secondes)</h3><div class="flex-1"></div><span class="text-[9px] font-bold px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-600 hover:bg-indigo-100 border border-indigo-200 cursor-pointer" onclick="captureElement(document.getElementById('flash-dmt'),'dmt')">📸</span><span class="text-[9px] font-bold px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-600 hover:bg-emerald-100 border border-emerald-200 cursor-pointer" onclick="copyTableToClipboard(document.querySelector('#flash-dmt table'))">📋</span></div>
+        <div id="flash-dmt"></div>
+      </div>
+    </div>
+
+    <!-- ═══ Tableaux 2+3 côte à côte: SUR CRENEAU (deltas) | SAISIE (cumuls) ═══ -->
+    <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+      <!-- SUR CRENEAU (DELTAS) -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-4 overflow-x-auto">
+        <div class="flex items-center gap-2 mb-2"><h3 class="text-sm font-extrabold text-slate-900">SUR CRÉNEAU - Deltas</h3><div class="flex-1"></div><span class="text-[9px] font-bold px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-600 hover:bg-indigo-100 border border-indigo-200 cursor-pointer" onclick="captureElement(document.getElementById('flash-deltas'),'deltas')">📸</span><span class="text-[9px] font-bold px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-600 hover:bg-emerald-100 border border-emerald-200 cursor-pointer" onclick="copyTableToClipboard(document.querySelector('#flash-deltas table'))">📋</span></div>
+        <div id="flash-deltas" class="overflow-x-auto"></div>
+      </div>
+      <!-- SAISIE DES DONNÉES (CUMULS) -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-4 overflow-x-auto">
+        <div class="flex items-center gap-2 mb-2"><h3 class="text-sm font-extrabold text-slate-900">SAISIE - Cumuls (éditables)</h3><div class="flex-1"></div><span class="text-[9px] font-bold px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-600 hover:bg-indigo-100 border border-indigo-200 cursor-pointer" onclick="captureElement(document.getElementById('flash-saisie'),'saisie')">📸</span><span class="text-[9px] font-bold px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-600 hover:bg-emerald-100 border border-emerald-200 cursor-pointer" onclick="copyTableToClipboard(document.querySelector('#flash-saisie table'))">📋</span></div>
+        <div id="flash-saisie" class="overflow-x-auto"></div>
+      </div>
+    </div>
+
+    <!-- ═══ Tableau 4: KPIs Réalisées (QP / QS / QS<60s par créneau × comp) ═══ -->
+    <div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-4 overflow-x-auto">
+      <div class="flex items-center gap-2 mb-2"><h3 class="text-sm font-extrabold text-slate-900">RÉALISÉES - QP / QS / QS&lt;60s par créneau</h3><div class="flex-1"></div><span class="text-[9px] font-bold px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-600 hover:bg-indigo-100 border border-indigo-200 cursor-pointer" onclick="captureElement(document.getElementById('flash-kpis-creneaux'),'kpis')">📸</span><span class="text-[9px] font-bold px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-600 hover:bg-emerald-100 border border-emerald-200 cursor-pointer" onclick="copyTableToClipboard(document.querySelector('#flash-kpis-creneaux table'))">📋</span></div>
+      <div id="flash-kpis-creneaux" class="overflow-x-auto"></div>
+    </div>
+
+    <!-- ═══ Tableaux 5+6 côte à côte: TOTAL APPELS | RÉALISÉ DMT par créneau ═══ -->
+    <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-4">
+        <div class="flex items-center gap-2 mb-2"><h3 class="text-sm font-extrabold text-slate-900">TOTAL APPELS PAR CRÉNEAU</h3><div class="flex-1"></div><span class="text-[9px] font-bold px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-600 hover:bg-indigo-100 border border-indigo-200 cursor-pointer" onclick="captureElement(document.getElementById('flash-total-creneaux'),'total')">📸</span><span class="text-[9px] font-bold px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-600 hover:bg-emerald-100 border border-emerald-200 cursor-pointer" onclick="copyTableToClipboard(document.querySelector('#flash-total-creneaux table'))">📋</span></div>
+        <div id="flash-total-creneaux" class="overflow-x-auto"></div>
+      </div>
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-4 overflow-x-auto">
+        <div class="flex items-center gap-2 mb-1"><h3 class="text-sm font-extrabold text-slate-900">RÉALISÉ DMT par créneau (s)</h3><div class="flex-1"></div><span class="text-[9px] font-bold px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-600 hover:bg-indigo-100 border border-indigo-200 cursor-pointer" onclick="captureElement(document.getElementById('flash-dmt-creneaux'),'dmt_creneau')">📸</span><span class="text-[9px] font-bold px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-600 hover:bg-emerald-100 border border-emerald-200 cursor-pointer" onclick="copyTableToClipboard(document.querySelector('#flash-dmt-creneaux table'))">📋</span></div>
+        <span class="text-[9px] font-medium text-slate-400 block mb-2">DMT_creneau = (DMT_fin×Vol_fin − DMT_début×Vol_début) / (Vol_fin−Vol_début) · Vol = appels traités cumulés · DMT = avgHandleTime Vonage</span>
+        <div id="flash-dmt-creneaux" class="overflow-x-auto"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ Onglet ALERTE ═══ -->
+  <div id="tab-alerts" class="tab-panel hidden space-y-4">
+    <div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-4">
+      <div class="flex items-center gap-3 mb-3 flex-wrap">
+        <h2 class="text-sm font-extrabold text-slate-900">Alertes - DMT dpass</h2>
+        <span class="text-[10px] font-medium text-slate-400">Interactions dpassant la cible: HYPER 300s | AFR 350s | DRIVE 343s | SAV 382s | MAIL 514s</span>
+        <div class="flex-1"></div>
+        <span id="alerts-total" class="text-[10px] font-bold px-3 py-1 rounded-xl bg-rose-50 text-rose-700 border border-rose-200"></span>
+        <span id="alerts-updated" class="text-[10px] font-bold px-3 py-1 rounded-xl bg-slate-100 text-slate-600 border border-slate-200"></span>
+        <button onclick="captureElement(document.querySelector('#tab-alerts > div'), 'alertes_dmt')" class="text-[10px] font-bold px-2 py-1 rounded-lg bg-indigo-50 text-indigo-600 hover:bg-indigo-100 border border-indigo-200">📸 Capturer</button>
+      </div>
+      <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+        <!-- Colonne Appels -->
+        <div class="rounded-xl border border-rose-200 overflow-hidden">
+          <div class="px-3 py-2 flex items-center justify-between" style="background:#f43f5e">
+            <span class="text-white font-extrabold text-[11px]">APPELS LONGS</span>
+            <span id="alerts-phone-count" class="text-white font-black text-sm">0</span>
+          </div>
+          <div id="alerts-phone" class="p-2 max-h-[600px] overflow-y-auto"></div>
+        </div>
+        <!-- Colonne Mails -->
+        <div class="rounded-xl border border-amber-200 overflow-hidden">
+          <div class="px-3 py-2 flex items-center justify-between" style="background:#f59e0b">
+            <span class="text-white font-extrabold text-[11px]">MAILS LONGS</span>
+            <span id="alerts-mail-count" class="text-white font-black text-sm">0</span>
+          </div>
+          <div id="alerts-mail" class="p-2 max-h-[600px] overflow-y-auto"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ Onglet DÉTAIL PERFORMANCE ═══ -->
+  <div id="tab-perf" class="tab-panel hidden space-y-4">
+    <div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-4">
+      <div class="flex items-center gap-3 mb-3 flex-wrap">
+        <h2 class="text-sm font-extrabold text-slate-900">Performance par agent</h2>
+        <span class="text-[10px] font-medium text-slate-400">Appels (VCC) / Mails (Salesforce) / Outbound · depuis début de journée Paris</span>
+        <div class="flex-1"></div>
+        <button id="perf-refresh" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200">↻ Actualiser</button>
+        <span id="perf-updated" class="text-[10px] font-bold px-2 py-1 rounded bg-slate-100 text-slate-500 border border-slate-200"></span>
+      </div>
+      <!-- Sous-onglets -->
+      <div class="flex gap-1 mb-3 border-b border-slate-200">
+        <button id="perf-sub-tab" class="px-3 py-1.5 text-[10px] font-bold text-blue-600 border-b-2 border-blue-600">📊 Tableau général</button>
+        <button id="perf-sub-ranking" class="px-3 py-1.5 text-[10px] font-bold text-slate-500 border-b-2 border-transparent hover:text-slate-700">🏆 Ranking</button>
+      </div>
+      <div id="perf-table" class="overflow-x-auto"></div>
+      <div id="perf-ranking" class="hidden space-y-4"></div>
+    </div>
+  </div>
+
+  <!-- ═══ Onglet TIMELINES ═══ -->
+  <div id="tab-timelines" class="tab-panel hidden space-y-4">
+    <div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-4">
+      <div class="flex items-center gap-3 mb-3 flex-wrap">
+        <h2 class="text-sm font-extrabold text-slate-900">Timelines agents</h2>
+        <span class="text-[10px] font-medium text-slate-400">Chronologie de tous les agents · pauses en jaune · LoggedOut filtré sauf entre périodes de travail</span>
+        <div class="flex-1"></div>
+        <button id="tl-refresh" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200">↻ Actualiser</button>
+        <span id="tl-updated" class="text-[10px] font-bold px-2 py-1 rounded bg-slate-100 text-slate-500 border border-slate-200"></span>
+      </div>
+      <div id="tl-container" class="space-y-2"></div>
+    </div>
+  </div>
+
+  <!-- ═══ Onglet PREVISION ═══ -->
+  <div id="tab-prev" class="tab-panel hidden space-y-4">
+    <div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-4">
+      <div class="flex items-center gap-3 mb-3 flex-wrap">
+        <h2 class="text-sm font-extrabold text-slate-900">Prévisions &amp; Capacitaire par créneau</h2>
+        <span class="text-[10px] font-medium text-slate-400">Source: flash_qs_prev.json (extrait du fichier Excel FLASH QS File.xlsx) · 13 créneaux 1h · Paris Time</span>
+        <div class="flex-1"></div>
+        <button id="prev-edit-toggle" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200">✏️ Éditer</button>
+        <button id="prev-save" class="hidden text-[10px] font-bold px-3 py-1 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 border border-emerald-700">💾 Sauvegarder</button>
+        <button id="prev-cancel" class="hidden text-[10px] font-bold px-3 py-1 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200">Annuler</button>
+      </div>
+      <div id="prev-table" class="overflow-x-auto"></div>
+    </div>
+    <div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-4">
+      <h3 class="text-sm font-extrabold text-slate-900 mb-2">Totaux journaliers (prévisions)</h3>
+      <div id="prev-totals" class="grid grid-cols-2 md:grid-cols-4 gap-2"></div>
+    </div>
+  </div>
+
+  <div id="tab-queues" class="tab-panel hidden space-y-4">
+    <div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 px-4 py-2.5 flex items-center gap-3 flex-wrap">
+      <span class="text-[11px] uppercase font-bold text-slate-500 tracking-wide">Légende :</span>
+      <span class="inline-flex items-center gap-1.5 text-[11px] font-semibold">
+        <span class="w-2 h-2 rounded-full bg-emerald-500 shadow-sm shadow-emerald-500/50"></span><span class="text-emerald-700">OK (1-2)</span>
+      </span>
+      <span class="inline-flex items-center gap-1.5 text-[11px] font-semibold">
+        <span class="w-2 h-2 rounded-full bg-amber-500 shadow-sm shadow-amber-500/50"></span><span class="text-amber-700">ATTENTION (3-4)</span>
+      </span>
+      <span class="inline-flex items-center gap-1.5 text-[11px] font-semibold">
+        <span class="w-2 h-2 rounded-full bg-rose-500 shadow-sm shadow-rose-500/50"></span><span class="text-rose-700">CRITIQUE (≥ 5)</span>
+      </span>
+      <div class="flex-1"></div>
+      <span id="queues-total" class="text-[11px] font-bold px-3 py-1 rounded-xl bg-slate-100 text-slate-700 border border-slate-200"></span>
+    </div>
+
+    <div class="space-y-2">
+      <div class="flex items-center gap-3">
+        <span class="text-[11px] uppercase font-extrabold text-slate-700 tracking-wider flex items-center gap-1.5">📞 Files Voix</span>
+        <span class="text-[10px] font-bold text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full" id="voice-count">0</span>
+        <div class="flex-1 border-t border-slate-200"></div>
+      </div>
+      <div id="queues-voice-grid" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2.5"></div>
+    </div>
+
+    <div class="space-y-2">
+      <div class="flex items-center gap-3">
+        <span class="text-[11px] uppercase font-extrabold text-slate-700 tracking-wider flex items-center gap-1.5">📧 Files Mail / Stock</span>
+        <span class="text-[10px] font-bold text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full" id="mail-count">0</span>
+        <div class="flex-1 border-t border-slate-200"></div>
+      </div>
+      <div id="queues-mail-grid" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5"></div>
+    </div>
+  </div>
+</main>
+
+<div id="modal" class="hidden fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 transition-all">
+  <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-slate-100 overflow-hidden transform scale-100 animate-in fade-in zoom-in-95 duration-200">
+    <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
+      <div>
+        <h2 id="modal-agent" class="font-extrabold text-slate-900 text-sm"></h2>
+        <p id="modal-sub" class="text-[11px] text-slate-500 font-medium mt-0.5"></p>
+      </div>
+      <button onclick="closeModal()" class="w-8 h-8 rounded-full bg-slate-200/60 hover:bg-slate-200 text-slate-500 hover:text-slate-800 flex items-center justify-center text-lg leading-none transition">&times;</button>
+    </div>
+    <div class="p-6">
+      <p class="text-[11px] text-slate-500 mb-4 text-center font-medium">
+        Cliquez sur une compétence pour la <b class="text-slate-800">basculer</b> (ajout/suppression).
+      </p>
+      <div id="modal-pills" class="flex flex-wrap gap-2 justify-center"></div>
+    </div>
+    <div class="px-6 py-3.5 border-t border-slate-100 bg-slate-50/80 flex items-center gap-3">
+      <span id="modal-summary" class="text-[11px] text-slate-500 font-medium flex-1 truncate"></span>
+      <button onclick="closeModal()" class="px-4 py-2 text-[11px] font-semibold rounded-xl bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 transition shadow-sm">Annuler</button>
+      <button id="modal-apply" onclick="applyChanges()"
+              class="px-5 py-2 text-[11px] font-bold rounded-xl bg-slate-900 text-white hover:bg-slate-800 shadow-md shadow-slate-900/10 transition disabled:opacity-40 disabled:cursor-not-allowed"
+              disabled>✓ Appliquer</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="fixed bottom-6 right-6 z-50 space-y-2 pointer-events-none"></div>
+
+<script>
+// ═══════════════════════════════════════════════════════════════════
+// 🔥 CONFIGURATION WORKER CLOUDFLARE (version en ligne)
+// ═══════════════════════════════════════════════════════════════════
+const API_BASE = "https://pilotage-vcc.cnx-tmm.workers.dev";
+
+let STATE = { agents: [], queues: [], globals: {}, competency_skills: {} };
+let currentAgent = null;
+let currentAgentIdx = null;
+let changes = {};
+let activeFilters = new Set();
+
+const COMP_COLORS = { HYPER:"#10b981", AFR:"#f97316", DRIVE:"#ef4444", SAV:"#8b5cf6", BCN:"#06b6d4", MAIL:"#0ea5e9" };
+
+const QUEUE_COMPETENCY = {
+  "Hyper": "HYPER", "AFR": "AFR", "Drive": "DRIVE", "SAV": "SAV", "BCN FR":"BCN", "BCN EN":"BCN"
+};
+
+const COMP_KPI = {
+  HYPER: { bg:"#ecfdf5", accent:"#10b981", text:"#047857" },
+  AFR:   { bg:"#fff7ed", accent:"#f97316", text:"#c2410c" },
+  DRIVE: { bg:"#fef2f2", accent:"#ef4444", text:"#b91c1c" },
+  SAV:   { bg:"#f5f3ff", accent:"#8b5cf6", text:"#6d28d9" },
+  BCN:   { bg:"#ecfeff", accent:"#06b6d4", text:"#0e7490" },
+};
+
+const STATE_STYLES = {
+  "Idle": { bg: "bg-emerald-50 text-emerald-700 border-emerald-200", dot: "bg-emerald-500 shadow-sm shadow-emerald-500/50" },
+  "Available": { bg: "bg-emerald-50 text-emerald-700 border-emerald-200", dot: "bg-emerald-500 shadow-sm shadow-emerald-500/50" },
+  "Busy": { bg: "bg-rose-50 text-rose-700 border-rose-200", dot: "bg-rose-500 shadow-sm shadow-rose-500/50" },
+  "Connected - Inbound": { bg: "bg-rose-50 text-rose-700 border-rose-200", dot: "bg-rose-500 shadow-sm shadow-rose-500/50" },
+  "Connected - Outbound": { bg: "bg-rose-50 text-rose-700 border-rose-200", dot: "bg-rose-500 shadow-sm shadow-rose-500/50" },
+  "Wrap": { bg: "bg-violet-50 text-violet-700 border-violet-200", dot: "bg-violet-500 shadow-sm shadow-violet-500/50" },
+  "Ringing": { bg: "bg-orange-50 text-orange-700 border-orange-200", dot: "bg-orange-500 shadow-sm shadow-orange-500/50" },
+  "Chat": { bg: "bg-sky-50 text-sky-700 border-sky-200", dot: "bg-sky-500 shadow-sm shadow-sky-500/50" },
+  "Case-SF": { bg: "bg-sky-50 text-sky-700 border-sky-200", dot: "bg-sky-500 shadow-sm shadow-sky-500/50" },
+  "Panier": { bg: "bg-amber-50 text-amber-700 border-amber-200", dot: "bg-amber-500 shadow-sm shadow-amber-500/50" },
+  "Pause cafe": { bg: "bg-yellow-50 text-yellow-800 border-yellow-200", dot: "bg-yellow-400 shadow-sm shadow-yellow-400/50" },
+  "Dejeuner": { bg: "bg-amber-50 text-amber-800 border-amber-200", dot: "bg-amber-500 shadow-sm shadow-amber-500/50" },
+  "Connexion": { bg: "bg-cyan-50 text-cyan-700 border-cyan-200", dot: "bg-cyan-500 shadow-sm shadow-cyan-500/50" },
+  "Déconnexion": { bg: "bg-slate-100 text-slate-600 border-slate-200", dot: "bg-slate-400" },
+  "Logout": { bg: "bg-slate-100 text-slate-600 border-slate-200", dot: "bg-slate-400" },
+  "Logged Out": { bg: "bg-slate-100 text-slate-600 border-slate-200", dot: "bg-slate-400" },
+  "Offline": { bg: "bg-slate-100 text-slate-600 border-slate-200", dot: "bg-slate-400" },
+};
+
+const STATE_PRIORITY = {
+  "Idle": 1, "Available": 1, 
+  "Busy": 2, "Connected - Inbound": 2, "Connected - Outbound": 2,
+  "Wrap": 3, "Ringing": 3, "Panier": 3,
+  "Chat": 4, "Case-SF": 4, 
+  "Pause cafe": 5, "Dejeuner": 5, 
+  "Connexion": 6, 
+  "Déconnexion": 99, "Logout": 99, "Logged Out": 99, "Offline": 99,
+};
+
+function statusPriority(s) { return STATE_PRIORITY[s] ?? 50; }
+function isOffline(s) { const t = (s || "").toLowerCase(); return t.includes("éconnexion") || t.includes("deconnexion") || t.includes("logged out") || t.includes("logout") || t === "offline"; }
+function getStateStyle(s) { return STATE_STYLES[s] || { bg: "bg-slate-100 text-slate-700 border-slate-200", dot: "bg-slate-400" }; }
+
+/* ═══════════════════════════════════════════════════════════
+   MISE EN FORME CONDITIONNELLE DES APPELS EN ATTENTE
+   [0]      → grisé (inactif)
+   [1 - 2]  → vert   (OK)
+   [3 - 4]  → orange (ATTENTION)
+   [5 et +] → rouge  (CRITIQUE)
+   ═══════════════════════════════════════════════════════════ */
+function severityOf(waiting) {
+  if (waiting >= 5) return "high";
+  if (waiting >= 3) return "med";
+  return "low";
+}
+
+/* Style de la cellule "En attente" (highlight) pour Global Appel / Global Mail */
+function getWaitingHighlight(waiting) {
+  const v = Number(waiting) || 0;
+  if (v === 0) return {
+    bg: "bg-slate-50", border: "border-slate-200",
+    text: "text-slate-500", label: "-",
+    badgeBg: "bg-slate-300 text-slate-700", pulse: ""
+  };
+  const s = severityOf(v);
+  if (s === "high") return {
+    bg: "bg-rose-50", border: "border-rose-300",
+    text: "text-rose-600", label: "CRITIQUE",
+    badgeBg: "bg-rose-500 text-white", pulse: "pulse-dot"
+  };
+  if (s === "med") return {
+    bg: "bg-amber-50", border: "border-amber-300",
+    text: "text-amber-600", label: "ATTENTION",
+    badgeBg: "bg-amber-500 text-white", pulse: ""
+  };
+  return {
+    bg: "bg-emerald-50", border: "border-emerald-300",
+    text: "text-emerald-600", label: "OK",
+    badgeBg: "bg-emerald-500 text-white", pulse: ""
+  };
+}
+
+function parsePercent(str) {
+  if (!str) return null;
+  const m = String(str).match(/(\d+(?:\.\d+)?)\s*%/);
+  if (m) return parseFloat(m[1]);
+  const n = parseFloat(str);
+  return isNaN(n) ? null : n;
+}
+
+function getPerfColor(val) {
+  if (val === null) return "text-slate-400";
+  if (val >= 92) return "text-emerald-600 font-bold";
+  if (val >= 86) return "text-amber-600 font-bold";
+  return "text-rose-600 font-bold";
+}
+
+function waitingByCompetency() {
+  const acc = { HYPER: 0, AFR: 0, DRIVE: 0, SAV: 0, BCN: 0 };
+  for (const q of STATE.queues) {
+    const comp = QUEUE_COMPETENCY[q.name];
+    if (comp) acc[comp] = (acc[comp] || 0) + (q.currentlyWaiting || 0);
+  }
+  return acc;
+}
+
+function toast(msg, tone="info", dur=4000) {
+  const colors = { info:"bg-slate-900", ok:"bg-emerald-600", err:"bg-rose-600", warn:"bg-amber-600" };
+  const el = document.createElement("div");
+  el.className = `${colors[tone]} text-white px-4 py-2.5 rounded-xl shadow-2xl text-[11px] font-semibold max-w-md pointer-events-auto border border-white/10 animate-in fade-in slide-in-from-bottom-2`;
+  el.textContent = msg;
+  document.getElementById("toast").appendChild(el);
+  setTimeout(() => el.remove(), dur);
+}
+
+function agentHasCompetency(agent, comp) {
+  const required = STATE.competency_skills[comp] || [];
+  if (!required.length) return false;
+  const ss = new Set((agent.skills || []).map(s => s.trim()));
+  let present = 0; for (const s of required) if (ss.has(s)) present++;
+  const n = required.length;
+  if (ss.has(comp)) return true;
+  if (n === 1) return present >= 1;
+  if (comp === "MAIL") return present >= 1;
+  if (n <= 2) return present === n;
+  if (n <= 4) return present >= n - 1;
+  return present >= Math.floor(n / 2);
+}
+
+function statusCounts() {
+  const counts = {};
+  for (const a of STATE.agents) {
+    const s = a.agentState || "Unknown";
+    counts[s] = (counts[s] || 0) + 1;
+  }
+  return counts;
+}
+
+function filteredAgents() {
+  const hideOffline = document.getElementById("hide-offline")?.checked;
+  return STATE.agents.filter(a => {
+    const s = a.agentState || "Unknown";
+    if (isOffline(s) && hideOffline && activeFilters.size === 0) return false;
+    if (activeFilters.size === 0) return true;
+    return activeFilters.has(s);
+  }).sort((a, b) => {
+    const pa = statusPriority(a.agentState);
+    const pb = statusPriority(b.agentState);
+    if (pa !== pb) return pa - pb;
+    return (a.name || "").localeCompare(b.name || "");
+  });
+}
+
+
+/* ═══════════════════════════════════════════════════════════
+   RÉSERVE MOBILISABLE : agents par compétence pouvant être remis
+   en dispo = TOUS les statuts SAUF ceux listés ci-dessous.
+   (modifier cette liste suffit pour ajuster la règle)
+   ═══════════════════════════════════════════════════════════ */
+const RESERVE_EXCLUDED = ["Chat", "Dejeuner", "Pause cafe", "Busy", "Assistance"];
+
+function normStatus(s) {
+  return (s || "").toString().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim();
+}
+const RESERVE_EXCLUDED_NORM = new Set(RESERVE_EXCLUDED.map(normStatus));
+
+function isReservable(state) {
+  if (isOffline(state)) return false;                       // déconnectés : pas remettables
+  return !RESERVE_EXCLUDED_NORM.has(normStatus(state));
+}
+
+function reserveByCompetency() {
+  const comps = Object.keys(STATE.competency_skills);
+  const res = {};
+  comps.forEach(c => { res[c] = { total: 0, by: {} }; });
+  const unique = new Set();
+  for (const a of STATE.agents) {
+    if (!isReservable(a.agentState)) continue;
+    const st = a.agentState || "Unknown";
+    unique.add(a.name);
+    for (const c of comps) {
+      if (agentHasCompetency(a, c)) {
+        res[c].by[st] = (res[c].by[st] || 0) + 1;
+        res[c].total++;
+      }
+    }
+  }
+  return { res, comps, uniqueTotal: unique.size };
+}
+
+function renderReserve() {
+  const el = document.getElementById("reserve-recap");
+  if (!el) return;
+  const { res, comps, uniqueTotal } = reserveByCompetency();
+
+  const cards = comps.map(c => {
+    const r = res[c];
+    const color = (COMP_KPI[c] && COMP_KPI[c].accent) || COMP_COLORS[c] || "#64748b";
+    const zero = r.total === 0;
+    const pills = Object.keys(r.by).sort((a, b) => statusPriority(a) - statusPriority(b)).map(st => {
+      const style = getStateStyle(st);
+      return `<span class="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md border font-semibold ${style.bg}">
+         <span class="w-1.5 h-1.5 rounded-full ${style.dot}"></span>${st}
+         <span class="font-black">${r.by[st]}</span>
+       </span>`;
+    }).join("");
+    return `<div class="rounded-xl border border-slate-200/80 bg-white shadow-sm overflow-hidden transition hover:shadow-md" style="opacity:${zero ? 0.55 : 1}">
+      <div class="flex items-center justify-between px-3 py-1.5" style="background:${color}">
+        <span class="font-extrabold text-white text-[10px] tracking-wide">${c}</span>
+        <span class="text-white font-black text-base leading-none">${r.total}</span>
+      </div>
+      <div class="p-2 flex flex-wrap gap-1 min-h-[34px] items-center">
+        ${pills || `<span class="text-[10px] text-slate-400 font-medium">Aucun agent mobilisable</span>`}
+      </div>
+    </div>`;
+  }).join("");
+
+  el.innerHTML = `<div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-3">
+    <div class="flex items-center gap-3 flex-wrap mb-2.5">
+      <span class="text-[11px] uppercase font-bold text-slate-500 tracking-wide">🔄 Réserve mobilisable par compétence</span>
+      <span class="text-[10px] font-medium text-slate-400">hors : ${RESERVE_EXCLUDED.join(", ")} et déconnectés</span>
+      <div class="flex-1"></div>
+      <span class="text-[10px] font-semibold text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1"
+            title="Un agent multi-compétences est compté dans chacune de ses compétences">
+        Agents uniques : <b class="text-slate-900">${uniqueTotal}</b>
+      </span>
+    </div>
+    <div class="grid gap-2" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">${cards}</div>
+  </div>`;
+}
+
+function renderFilters() {
+  const counts = statusCounts();
+  const statuses = Object.keys(counts).sort((a, b) => statusPriority(a) - statusPriority(b));
+  
+  document.getElementById("filters").innerHTML = statuses.map(s => {
+    const style = getStateStyle(s);
+    const active = activeFilters.has(s);
+    return `<span class="filter-badge ${active?'active':''} inline-flex items-center gap-1.5 text-[10px] px-2.5 py-1 rounded-lg border font-semibold ${style.bg} ${active?'border-slate-900 shadow-md ring-2 ring-slate-900/10':'border-slate-200/80 shadow-sm'}"
+                   onclick="toggleFilter('${s.replace(/'/g,"\\'")}')">
+      <span class="w-1.5 h-1.5 rounded-full ${style.dot}"></span>
+      ${s} <span class="opacity-75 font-bold">(${counts[s]})</span>
+    </span>`;
+  }).join("") + (activeFilters.size > 0
+    ? `<span class="text-[10px] px-2.5 py-1 rounded-lg bg-slate-900 text-white font-bold cursor-pointer shadow-md hover:bg-slate-800 transition"
+             onclick="clearFilters()">✕ Effacer</span>`
+    : "");
+}
+
+function toggleFilter(s) {
+  if (activeFilters.has(s)) activeFilters.delete(s);
+  else activeFilters.add(s);
+  render();
+}
+
+function clearFilters() {
+  activeFilters.clear();
+  render();
+}
+
+function renderQueueCard(q, isMail) {
+  const waiting = q.currentlyWaiting ?? 0;
+  const isZero = waiting === 0;
+  const comp = QUEUE_COMPETENCY[q.name] || (isMail ? "MAIL" : "AUTRE");
+  const c = COMP_KPI[comp] || { bg:"#f1f5f9", accent:isMail ? "#0ea5e9" : "#64748b", text:"#334155" };
+  const s = severityOf(waiting);
+  const sev = isZero
+    ? { ring:"#cbd5e1", label:"-", badge:"bg-slate-400 text-white" }
+    : {
+        low:  { ring:"#10b981", label:"OK",        badge:"bg-emerald-500 text-white" },
+        med:  { ring:"#f59e0b", label:"ATTENTION", badge:"bg-amber-500 text-white" },
+        high: { ring:"#ef4444", label:"CRITIQUE",  badge:"bg-rose-500 text-white" }
+      }[s];
+  const pct = Math.min(100, (waiting / Math.max(1, waiting)) * 100);
+
+  const metricsHTML = isMail ? `
+    <div class="bg-slate-50/80 rounded p-1 border border-slate-100"><span class="text-slate-400 text-[8px] font-bold uppercase block leading-none mb-0.5">Répond.</span><span class="font-black text-[10px] text-slate-800">${q.answered ?? "-"}</span></div>
+    <div class="bg-slate-50/80 rounded p-1 border border-slate-100"><span class="text-slate-400 text-[8px] font-bold uppercase block leading-none mb-0.5">Svc Lvl</span><span class="font-black text-[10px] ${getPerfColor(parsePercent(q.serviceLevel))}">${q.serviceLevel || "-"}</span></div>
+    <div class="bg-slate-50/80 rounded p-1 border border-slate-100"><span class="text-slate-400 text-[8px] font-bold uppercase block leading-none mb-0.5">Att. moy.</span><span class="font-black text-[10px] text-slate-800">${q.avgTimeToAnswer || q.avgWaitTime || "-"}</span></div>
+    <div class="bg-slate-50/80 rounded p-1 border border-slate-100"><span class="text-slate-400 text-[8px] font-bold uppercase block leading-none mb-0.5">Plus lg.</span><span class="font-black text-[10px] text-slate-800 truncate">${q.longestWaitTime || "-"}</span></div>
+  ` : `
+    <div class="bg-slate-50/80 rounded p-1 border border-slate-100"><span class="text-slate-400 text-[8px] font-bold uppercase block leading-none mb-0.5">Answer</span><span class="font-black text-[10px] ${getPerfColor(parsePercent(q.answerRate))}">${q.answerRate || "-"}</span></div>
+    <div class="bg-slate-50/80 rounded p-1 border border-slate-100"><span class="text-slate-400 text-[8px] font-bold uppercase block leading-none mb-0.5">Svc Lvl</span><span class="font-black text-[10px] ${getPerfColor(parsePercent(q.serviceLevel))}">${q.serviceLevel || "-"}</span></div>
+    <div class="bg-slate-50/80 rounded p-1 border border-slate-100"><span class="text-slate-400 text-[8px] font-bold uppercase block leading-none mb-0.5">Offerts</span><span class="font-black text-[10px] text-slate-800">${q.offered ?? "-"}</span></div>
+    <div class="bg-slate-50/80 rounded p-1 border border-slate-100"><span class="text-slate-400 text-[8px] font-bold uppercase block leading-none mb-0.5">Répond.</span><span class="font-black text-[10px] text-slate-800">${q.answered ?? "-"}</span></div>
+    <div class="bg-slate-50/80 rounded p-1 border border-slate-100"><span class="text-slate-400 text-[8px] font-bold uppercase block leading-none mb-0.5">Att. moy.</span><span class="font-black text-[10px] text-slate-800">${q.avgWaitTime || "-"}</span></div>
+    <div class="bg-slate-50/80 rounded p-1 border border-slate-100"><span class="text-slate-400 text-[8px] font-bold uppercase block leading-none mb-0.5">Plus lg.</span><span class="font-black text-[10px] text-slate-800 truncate">${q.longestWaitTime || "-"}</span></div>
+  `;
+
+  return `<div class="rounded-xl border-2 overflow-hidden shadow-sm hover:shadow-md transition bg-white" style="border-color:${sev.ring}; opacity:${isZero ? '0.65' : '1'}">
+    <div class="flex items-center justify-between px-2.5 py-1.5" style="background:${c.accent}">
+      <span class="font-extrabold text-white text-[10px] tracking-wide truncate">${q.name}</span>
+      <span class="text-[8px] font-extrabold px-1.5 py-0.5 rounded-full shadow-sm ${sev.badge}">${sev.label}</span>
+    </div>
+    <div class="p-2">
+      <div class="flex items-end justify-between mb-1.5">
+        <div>
+          <div class="text-[8px] uppercase font-extrabold text-slate-400 tracking-wider">Attente</div>
+          <div class="text-xl font-black leading-none" style="color:${sev.ring}">${waiting}</div>
+        </div>
+      </div>
+      <div class="h-1 rounded-full bg-slate-100 overflow-hidden mb-2">
+        <div class="h-full rounded-full" style="width:${pct}%; background:${sev.ring}"></div>
+      </div>
+      <div class="grid grid-cols-2 gap-1">${metricsHTML}</div>
+    </div>
+  </div>`;
+}
+
+/* ═══ Type d'interaction en cours : phone / mail / chat ═══ */
+const KIND_META = {
+  phone: { icon: "📞", label: "Phone", cls: "bg-blue-50 text-blue-700 border-blue-200" },
+  mail:  { icon: "✉️", label: "Mail",  cls: "bg-amber-50 text-amber-700 border-amber-200" },
+  chat:  { icon: "💬", label: "Chat",  cls: "bg-teal-50 text-teal-700 border-teal-200" },
+  internal: { icon: "☎️", label: "Interne", cls: "bg-slate-100 text-slate-600 border-slate-200" },
+  other: { icon: "•",  label: "Autre", cls: "bg-slate-100 text-slate-600 border-slate-200" },
+};
+function interactionBadges(a) {
+  if (!Array.isArray(a.interactions) || !a.interactions.length) return "";
+  const byKind = {};
+  a.interactions.forEach(i => { (byKind[i.kind] = byKind[i.kind] || []).push(i); });
+  return Object.keys(byKind).map(k => {
+    const m = KIND_META[k] || KIND_META.other;
+    const n = byKind[k].length;
+    const tip = byKind[k].map(i => [i.queue || i.service || i.media, i.direction, i.phase].filter(Boolean).join(" · ")).join("\n");
+    return `<span title="${tip.replace(/"/g, "&quot;")}" class="inline-flex items-center gap-1 text-[8px] font-bold px-1.5 py-0.5 rounded-md border ${m.cls}">${m.icon} ${m.label}${n > 1 ? " ×" + n : ""}</span>`;
+  }).join(" ");
+}
+function treatmentCounts() {
+  const known = STATE.agents.some(a => Array.isArray(a.interactions));
+  const c = { phone: 0, mail: 0, chat: 0 };
+  STATE.agents.forEach(a => (a.interactionKinds || []).forEach(k => { if (k in c) c[k]++; }));
+  return { known, ...c };
+}
+
+function render() {
+  /* ─── 1. Vue Globale ─── */
+  const avail = STATE.agents.filter(a => a.agentState === "Idle" || a.agentState === "Available").length;
+  const busy = STATE.agents.filter(a => a.agentState === "Busy").length;
+  // Backlog mail = même valeur que « En attente » de Global Mail (repli : somme des files)
+  const gm = STATE.globals && STATE.globals["Global Mail"];
+  const wait = (gm && gm.currentlyWaiting != null)
+    ? (Number(gm.currentlyWaiting) || 0)
+    : STATE.queues.reduce((s,q) => s + (q.currentlyWaiting||0), 0);
+  const kpisGeneral = [
+    { label:"Agents", value: STATE.agents.filter(a => !isOffline(a.agentState)).length, tone:"slate" },
+    { label:"Idle",   value: avail, tone:"emerald" },
+    { label:"Busy",   value: busy, tone:"rose" },
+    { label:"Backlog mail", value: wait, tone:"violet" },
+  ];
+  const genTones = {
+    slate:"bg-white border-slate-200 text-slate-700 shadow-sm",
+    emerald:"bg-emerald-50/80 border-emerald-200 text-emerald-800 shadow-sm",
+    rose:"bg-rose-50/80 border-rose-200 text-rose-800 shadow-sm",
+    violet:"bg-violet-50/80 border-violet-200 text-violet-800 shadow-sm",
+  };
+  const tc = treatmentCounts();
+  const treatCard = `<div class="rounded-2xl border px-3 py-2 bg-sky-50/80 border-sky-200 text-sky-900 shadow-sm transition hover:shadow"
+        title="Agents ayant au moins une interaction en cours de ce type (un agent avec un appel et un mail est compté dans les deux)">
+       <div class="text-[10px] uppercase font-extrabold tracking-wider opacity-70 mb-1">En traitement</div>
+       ${tc.known ? `<div class="flex items-center gap-3 text-sm font-black">
+          <span class="flex items-center gap-1">📞 ${tc.phone}</span>
+          <span class="flex items-center gap-1">✉️ ${tc.mail}</span>
+          ${tc.chat ? `<span class="flex items-center gap-1">💬 ${tc.chat}</span>` : ""}
+        </div>` : `<div class="text-[10px] font-medium opacity-60">données indisponibles</div>`}
+     </div>`;
+  document.getElementById("kpis-general").innerHTML = kpisGeneral.map(k =>
+    `<div class="rounded-2xl border px-3 py-2 flex items-center justify-between ${genTones[k.tone]} transition hover:shadow">
+       <div class="text-[10px] uppercase font-extrabold tracking-wider opacity-70">${k.label}</div>
+       <div class="text-sm font-black">${k.value}</div>
+     </div>`).join("") + treatCard;
+
+  /* ═══════════════════════════════════════════════════════
+     Global Appel - avec "En attente" EN ÉVIDENCE (highlight)
+     ═══════════════════════════════════════════════════════ */
+  const gAppel = STATE.globals["Global Appel"] || {};
+  const gAppelAns = parsePercent(gAppel.answerRate);
+  const gAppelSl = parsePercent(gAppel.serviceLevel);
+  const gAppelWait = Number(gAppel.currentlyWaiting) || 0;
+  const gAppelHl = getWaitingHighlight(gAppelWait);
+
+  document.getElementById("kpi-global-appel").innerHTML = `
+    <div class="bg-gradient-to-br from-blue-50/90 to-sky-50/50 border border-blue-200/80 rounded-2xl p-3 flex flex-col h-full shadow-sm">
+      <div class="text-[11px] uppercase font-extrabold text-blue-900 border-b border-blue-200/60 pb-1.5 mb-2 flex justify-between items-center shrink-0">
+        <span class="flex items-center gap-1.5">📞 Global Appel</span>
+        <span class="text-[9px] font-bold bg-blue-200/80 text-blue-800 px-2 py-0.5 rounded-full">Live</span>
+      </div>
+
+      <!-- HIGHLIGHT : En attente -->
+      <div class="highlight-wait rounded-xl border-2 ${gAppelHl.border} ${gAppelHl.bg} px-3 py-2 mb-2 flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <div class="w-1 h-7 rounded-full ${gAppelHl.pulse}" style="background:${gAppelWait >= 5 ? '#dc2626' : gAppelWait >= 3 ? '#ea580c' : gAppelWait > 0 ? '#059669' : '#cbd5e1'}"></div>
+          <div>
+            <div class="text-[9px] uppercase font-extrabold text-slate-500 tracking-wider leading-none mb-0.5">En attente</div>
+            <div class="text-2xl font-black leading-none ${gAppelHl.text}">${gAppelWait}</div>
+          </div>
+        </div>
+        <span class="text-[9px] font-extrabold px-2 py-1 rounded-full ${gAppelHl.badgeBg} shadow-sm">${gAppelHl.label}</span>
+      </div>
+
+      <!-- Autres KPI -->
+      <div class="grid grid-cols-2 gap-1.5 flex-1">
+        <div class="bg-white/80 rounded-lg p-2 border border-blue-100 shadow-sm flex flex-col justify-center">
+          <div class="text-[9px] uppercase font-bold text-blue-600 mb-0.5">Answer Rate</div>
+          <div class="text-sm font-black ${getPerfColor(gAppelAns)}">${gAppel.answerRate || "-"}</div>
+        </div>
+        <div class="bg-white/80 rounded-lg p-2 border border-blue-100 shadow-sm flex flex-col justify-center">
+          <div class="text-[9px] uppercase font-bold text-blue-600 mb-0.5">Service Level</div>
+          <div class="text-sm font-black ${getPerfColor(gAppelSl)}">${gAppel.serviceLevel || "-"}</div>
+        </div>
+        <div class="bg-white/80 rounded-lg p-2 border border-blue-100 shadow-sm flex flex-col justify-center">
+          <div class="text-[9px] uppercase font-bold text-blue-600 mb-0.5">Agents dispo</div>
+          <div class="text-sm font-black text-blue-950">${gAppel.agentsAvailability || "-"}</div>
+        </div>
+        <div class="bg-white/80 rounded-lg p-2 border border-blue-100 shadow-sm flex flex-col justify-center">
+          <div class="text-[9px] uppercase font-bold text-blue-600 mb-0.5">Attente moyenne</div>
+          <div class="text-sm font-black text-blue-950">${gAppel.avgWaitTime || "-"}</div>
+        </div>
+      </div>
+    </div>`;
+
+  /* ═══════════════════════════════════════════════════════
+     Global Mail - avec "En attente" EN ÉVIDENCE (highlight)
+     ═══════════════════════════════════════════════════════ */
+  const gMail = STATE.globals["Global Mail"] || {};
+  const gMailSl = parsePercent(gMail.serviceLevel);
+  const gMailWait = Number(gMail.currentlyWaiting) || 0;
+  const gMailHl = getWaitingHighlight(gMailWait);
+
+  document.getElementById("kpi-global-mail").innerHTML = `
+    <div class="bg-gradient-to-br from-amber-50/90 to-orange-50/50 border border-amber-200/80 rounded-2xl p-3 flex flex-col h-full shadow-sm">
+      <div class="text-[11px] uppercase font-extrabold text-amber-900 border-b border-amber-200/60 pb-1.5 mb-2 flex justify-between items-center shrink-0">
+        <span class="flex items-center gap-1.5">📧 Global Mail</span>
+        <span class="text-[9px] font-bold bg-amber-200/80 text-amber-800 px-2 py-0.5 rounded-full">Live</span>
+      </div>
+
+      <!-- HIGHLIGHT : En attente -->
+      <div class="highlight-wait rounded-xl border-2 ${gMailHl.border} ${gMailHl.bg} px-3 py-2 mb-2 flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <div class="w-1 h-7 rounded-full ${gMailHl.pulse}" style="background:${gMailWait >= 5 ? '#dc2626' : gMailWait >= 3 ? '#ea580c' : gMailWait > 0 ? '#059669' : '#cbd5e1'}"></div>
+          <div>
+            <div class="text-[9px] uppercase font-extrabold text-slate-500 tracking-wider leading-none mb-0.5">En attente</div>
+            <div class="text-2xl font-black leading-none ${gMailHl.text}">${gMailWait}</div>
+          </div>
+        </div>
+        <span class="text-[9px] font-extrabold px-2 py-1 rounded-full ${gMailHl.badgeBg} shadow-sm">${gMailHl.label}</span>
+      </div>
+
+      <!-- Autres KPI -->
+      <div class="grid grid-cols-2 gap-1.5 flex-1">
+        <div class="bg-white/80 rounded-lg p-2 border border-amber-100 shadow-sm flex flex-col justify-center">
+          <div class="text-[9px] uppercase font-bold text-amber-700 mb-0.5">Service Level</div>
+          <div class="text-sm font-black ${getPerfColor(gMailSl)}">${gMail.serviceLevel || "-"}</div>
+        </div>
+        <div class="bg-white/80 rounded-lg p-2 border border-amber-100 shadow-sm flex flex-col justify-center">
+          <div class="text-[9px] uppercase font-bold text-amber-700 mb-0.5">Répondus</div>
+          <div class="text-sm font-black text-amber-950">${gMail.answered ?? "-"}</div>
+        </div>
+        <div class="bg-white/80 rounded-lg p-2 border border-amber-100 shadow-sm flex flex-col justify-center">
+          <div class="text-[9px] uppercase font-bold text-amber-700 mb-0.5">Attente moyenne</div>
+          <div class="text-sm font-black text-amber-950">${gMail.avgTimeToAnswer || "-"}</div>
+        </div>
+        <div class="bg-white/80 rounded-lg p-2 border border-amber-100 shadow-sm flex flex-col justify-center">
+          <div class="text-[9px] uppercase font-bold text-amber-700 mb-0.5">Plus longue attente</div>
+          <div class="text-sm font-black text-amber-950 truncate">${gMail.longestWaitTime || "-"}</div>
+        </div>
+      </div>
+    </div>`;
+
+  /* ─── 2. Appels en attente par compétence ─── */
+  const waitByComp = waitingByCompetency();
+  const compOrder = ["HYPER", "AFR", "DRIVE", "SAV", "BCN"];
+  document.getElementById("kpis-comp").innerHTML = compOrder.map(comp => {
+    const v = waitByComp[comp] || 0;
+    const isZero = v === 0;
+    const c = isZero ? { bg: "#ffffff", accent: "#e2e8f0", text: "#94a3b8" } : COMP_KPI[comp];
+    const s = severityOf(v);
+    const dotColor = isZero
+      ? "#cbd5e1"
+      : s === "high" ? "#ef4444"
+      : s === "med"  ? "#f59e0b"
+      :                "#10b981";
+    const pulse = (!isZero && s === "high") ? "pulse-dot" : "";
+    const badge = isZero ? "" : (s === "high" ? "🔥" : s === "med" ? "⚠️" : "✓");
+    const numColor = isZero
+      ? "#94a3b8"
+      : s === "high" ? "#dc2626"
+      : s === "med"  ? "#ea580c"
+      :                "#059669";
+
+    return `<div class="rounded-2xl border-l-4 p-3 flex items-center gap-2.5 bg-white shadow-sm relative overflow-hidden transition-all duration-300 hover:shadow-md border border-slate-200/80"
+                style="border-left-color:${isZero ? '#e2e8f0' : dotColor}; opacity:${isZero ? '0.55' : '1'}">
+      <div class="w-2 h-8 rounded-full ${pulse}" style="background:${dotColor}"></div>
+      <div class="flex-1 min-w-0">
+        <div class="text-[10px] uppercase font-extrabold tracking-wide flex items-center justify-between" style="color:${c.text}">
+          <span>${comp}</span>
+          ${badge ? `<span class="text-[11px]">${badge}</span>` : ''}
+        </div>
+        <div class="text-xl font-black leading-tight kpi-value" style="color:${numColor}">${v}</div>
+      </div>
+    </div>`;
+  }).join("");
+
+  /* ─── 3. Performance des Files ─── */
+  const excludedQueues = ["BCN EN", "SAM", "C2E"];
+  const queueOrder = ["Hyper", "AFR", "Drive", "SAV", "BCN FR"];
+  
+  const perfQueues = STATE.queues
+    .filter(q => !excludedQueues.includes(q.name) && !q.name.startsWith("Stock "))
+    .sort((a, b) => {
+      let idxA = queueOrder.indexOf(a.name);
+      let idxB = queueOrder.indexOf(b.name);
+      if (idxA === -1) idxA = 999;
+      if (idxB === -1) idxB = 999;
+      return idxA - idxB;
+    });
+
+  document.getElementById("kpis-perf").innerHTML = perfQueues.map(q => {
+    const arVal = parsePercent(q.answerRate);
+    const slVal = parsePercent(q.serviceLevel);
+    const comp = QUEUE_COMPETENCY[q.name] || "AUTRE";
+    const c = COMP_KPI[comp] || { bg:"#f8fafc", accent:"#cbd5e1", text:"#475569" };
+    
+    return `<div class="rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden bg-white flex flex-col hover:shadow-md transition min-w-[160px] flex-1">
+      <div class="px-2.5 py-1.5 border-b flex justify-between items-center" style="background:${c.bg}; border-color:${c.accent}30">
+        <span class="font-extrabold text-[11px] truncate" style="color:${c.text}">${q.name}</span>
+      </div>
+      <div class="p-2 grid grid-cols-2 gap-1.5 text-center">
+        <div class="bg-slate-50/80 rounded-lg p-1 border border-slate-100">
+          <div class="text-slate-400 text-[9px] uppercase font-bold">Answer</div>
+          <div class="text-[11px] font-black ${getPerfColor(arVal)}">${q.answerRate || "-"}</div>
+        </div>
+        <div class="bg-slate-50/80 rounded-lg p-1 border border-slate-100">
+          <div class="text-slate-400 text-[9px] uppercase font-bold">Svc Level</div>
+          <div class="text-[11px] font-black ${getPerfColor(slVal)}">${q.serviceLevel || "-"}</div>
+        </div>
+        <div class="bg-slate-50/80 rounded-lg p-1 border border-slate-100">
+          <div class="text-slate-400 text-[9px] uppercase font-bold">Offerts</div>
+          <div class="text-[11px] font-black text-slate-800">${q.offered ?? "-"}</div>
+        </div>
+        <div class="bg-slate-50/80 rounded-lg p-1 border border-slate-100">
+          <div class="text-slate-400 text-[9px] uppercase font-bold">Répondus</div>
+          <div class="text-[11px] font-black text-slate-800">${q.answered ?? "-"}</div>
+        </div>
+      </div>
+      <div class="bg-slate-100/70 px-2.5 py-1 flex justify-between items-center text-[10px] border-t border-slate-200/60 mt-auto">
+        <span class="text-slate-500 font-bold">Attente moy.</span>
+        <span class="font-black text-slate-900">${q.avgWaitTime || "-"}</span>
+      </div>
+    </div>`;
+  }).join("") || `<div class="w-full text-center text-slate-400 py-4 text-[11px] font-medium">Aucune donnée</div>`;
+
+  /* ─── 4. Stock Mails ─── */
+  const stockQueues = STATE.queues.filter(q => q.name.startsWith("Stock "));
+  document.getElementById("kpis-stock").innerHTML = stockQueues.map(q => {
+    const waiting = q.currentlyWaiting ?? 0;
+    const slVal = parsePercent(q.serviceLevel);
+    const name = q.name.replace("Stock ", "");
+    
+    return `<div class="rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden bg-white flex flex-col min-w-[140px] flex-1 hover:shadow-md transition">
+      <div class="px-2.5 py-1.5 bg-slate-900 text-white text-[10px] font-extrabold truncate flex items-center justify-between">
+        <span>${name}</span>
+        <span class="w-1.5 h-1.5 rounded-full bg-cyan-400"></span>
+      </div>
+      <div class="p-2 grid grid-cols-2 gap-x-1.5 gap-y-1 text-[10px]">
+        <div class="flex flex-col"><span class="text-slate-400 text-[8px] uppercase font-bold">Attente</span><span class="font-black text-xs ${waiting > 0 ? 'text-rose-600' : 'text-slate-800'}">${waiting}</span></div>
+        <div class="flex flex-col"><span class="text-slate-400 text-[8px] uppercase font-bold">Svc Lvl</span><span class="font-black text-xs ${getPerfColor(slVal)}">${q.serviceLevel || "-"}</span></div>
+        <div class="flex flex-col"><span class="text-slate-400 text-[8px] uppercase font-bold">Répond.</span><span class="font-black text-[10px] text-slate-800">${q.answered ?? "-"}</span></div>
+        <div class="flex flex-col"><span class="text-slate-400 text-[8px] uppercase font-bold">Plus lg.</span><span class="font-black text-[10px] text-slate-800 truncate">${q.longestWaitTime || "-"}</span></div>
+      </div>
+    </div>`;
+  }).join("") || `<div class="w-full text-center text-slate-400 py-4 text-[11px] font-medium">Aucun stock mail détecté</div>`;
+
+  renderReserve();
+  renderFilters();
+
+  /* ─── 5. Tableau des agents ─── */
+  const agents = filteredAgents();
+  document.getElementById("agents-body").innerHTML = agents.map(a => {
+    const idx = STATE.agents.indexOf(a);
+    const comps = Object.keys(STATE.competency_skills).map(comp => {
+      const active = agentHasCompetency(a, comp);
+      const color = COMP_COLORS[comp] || "#64748b";
+      const style = active
+        ? `background:${color};color:#fff;border-color:${color}`
+        : `background:#f8fafc;color:#94a3b8;border-color:#e2e8f0`;
+      return `<span class="skill-pill inline-block rounded text-[8px] px-1.5 py-0 border font-extrabold mr-0.5 mb-0.5" style="${style}">${comp}</span>`;
+    }).join("");
+
+    const stateStyle = getStateStyle(a.agentState);
+    const presenceStyle = getStateStyle(a.presenceState);
+    const rowClass = isOffline(a.agentState) ? "opacity-40" : "";
+    
+    return `<tr class="border-b border-slate-100 hover:bg-sky-50/50 transition ${rowClass}" onclick="openModal(${idx})">
+      <td class="px-3 py-1.5 font-extrabold text-slate-900">
+        <div class="flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full ${stateStyle.dot}"></span>
+          <span class="agent-name hover:text-blue-600 transition">${a.name}</span>
+        </div>
+      </td>
+      <td class="px-3 py-1.5">
+        <span class="badge-sm text-[8px] font-bold px-1.5 py-0.5 rounded-md ${stateStyle.bg} border inline-flex items-center gap-1 shadow-sm">
+          <span class="w-1 h-1 rounded-full ${stateStyle.dot}"></span>${a.agentState}
+        </span>
+        <span class="duration-text text-[8px] text-slate-400 ml-1 font-medium">${a.agentStateDuration || ""}</span>
+      </td>
+      <td class="px-3 py-1.5">
+        <span class="badge-sm text-[8px] font-bold px-1.5 py-0.5 rounded-md ${presenceStyle.bg} border inline-flex items-center gap-1 shadow-sm">
+          <span class="w-1 h-1 rounded-full ${presenceStyle.dot}"></span>${a.presenceState}
+        </span>
+      </td>
+      <td class="px-3 py-1.5 interaction-text text-[8px] font-medium text-slate-600">${a.interactionState || "-"}${interactionBadges(a) ? `<div class="mt-0.5 flex flex-wrap gap-1">${interactionBadges(a)}</div>` : ""}</td>
+      <td class="px-3 py-1.5">${comps}</td>
+    </tr>`;
+  }).join("") || `<tr><td colspan="5" class="text-center text-slate-400 py-10 text-[10px] font-medium">Aucun agent trouvé</td></tr>`;
+
+  /* ─── 6. Files & Flux ─── */
+  const voiceQueues = STATE.queues
+    .filter(q => !q.name.startsWith("Stock ") && !["BCN EN", "SAM", "C2E"].includes(q.name))
+    .sort((a, b) => {
+      const order = ["Hyper", "AFR", "Drive", "SAV", "BCN FR"];
+      let ia = order.indexOf(a.name); let ib = order.indexOf(b.name);
+      if (ia === -1) ia = 999; if (ib === -1) ib = 999;
+      return ia - ib;
+    });
+
+  const mailQueues = STATE.queues
+    .filter(q => q.name.startsWith("Stock "))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  document.getElementById("queues-voice-grid").innerHTML =
+    voiceQueues.map(q => renderQueueCard(q, false)).join("")
+    || `<div class="col-span-5 text-center text-slate-400 py-6 text-[11px] font-medium">Aucune file voix détectée</div>`;
+
+  document.getElementById("queues-mail-grid").innerHTML =
+    mailQueues.map(q => renderQueueCard(q, true)).join("")
+    || `<div class="col-span-4 text-center text-slate-400 py-6 text-[11px] font-medium">Aucune file mail détectée</div>`;
+
+  const vc = document.getElementById("voice-count");
+  const mc = document.getElementById("mail-count");
+  if (vc) vc.textContent = voiceQueues.length;
+  if (mc) mc.textContent = mailQueues.length;
+
+  const totalWaitAll = STATE.queues.reduce((s,q) => s + (q.currentlyWaiting||0), 0);
+  const totalEl = document.getElementById("queues-total");
+  if (totalEl) totalEl.innerHTML = `<span class="text-violet-700 font-extrabold">Σ Total en attente : ${totalWaitAll} appel(s)</span>`;
+
+  /* ─── 7. Onglet Compétences ─── */
+  renderCompetencies();
+
+  /* ─── 8. Onglet Flash QS (rendu léger - les données sont chargées via /flash_qs) ─── */
+  /* Le rendu réel est déclenché par flashQsLoad() ci-dessous, indépendamment de render(). */
+}
+
+function openModal(agentIdx) {
+  currentAgent = STATE.agents[agentIdx];
+  currentAgentIdx = agentIdx;
+  if (!currentAgent) return;
+  document.getElementById("modal-agent").textContent = currentAgent.name;
+  document.getElementById("modal-sub").textContent = `${currentAgent.agentState} · ${currentAgent.skills.length} skills actives`;
+  changes = {};
+  renderModalPills();
+  document.getElementById("modal").classList.remove("hidden");
+}
+
+function renderModalPills() {
+  const comps = Object.keys(STATE.competency_skills);
+  document.getElementById("modal-pills").innerHTML = comps.map(comp => {
+    const currentActive = agentHasCompetency(currentAgent, comp);
+    const pending = changes[comp];
+    const targetActive = pending === 'add' ? true : pending === 'remove' ? false : currentActive;
+    const color = COMP_COLORS[comp];
+    const style = targetActive ? `background:${color};color:#fff;border-color:${color}` : `background:#f8fafc;color:#94a3b8;border-color:#e2e8f0`;
+    const pendingClass = pending ? 'pending' : '';
+    return `<button class="comp-pill ${pendingClass} px-3 py-1 rounded-lg border-2 font-extrabold text-[10px] shadow-sm" style="${style}" onclick="toggleComp('${comp}')">
+      ${comp}${pending ? ' ✓' : ''}
+    </button>`;
+  }).join("");
+  updateSummary();
+}
+
+function toggleComp(comp) {
+  const currentActive = agentHasCompetency(currentAgent, comp);
+  if (changes[comp] === undefined) changes[comp] = currentActive ? 'remove' : 'add';
+  else delete changes[comp];
+  renderModalPills();
+}
+
+function updateSummary() {
+  const adds = Object.entries(changes).filter(([c,a]) => a === 'add').map(([c])=>c);
+  const rems = Object.entries(changes).filter(([c,a]) => a === 'remove').map(([c])=>c);
+  let txt = "";
+  if (adds.length) txt += `+${adds.join(', ')}`;
+  if (rems.length) txt += (txt?" · ":"") + `−${rems.join(', ')}`;
+  document.getElementById("modal-summary").textContent = txt || "Aucun changement en attente";
+  document.getElementById("modal-apply").disabled = (adds.length + rems.length) === 0;
+}
+
+function closeModal() {
+  document.getElementById("modal").classList.add("hidden");
+  currentAgent = null; currentAgentIdx = null; changes = {};
+}
+
+async function applyChanges() {
+  if (!currentAgent) return;
+  const list = Object.entries(changes).map(([c,a]) => ({ competency: c, action: a }));
+  if (list.length === 0) return;
+  try {
+    const res = await fetch(API_BASE + "/action_batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agent: currentAgent.name, changes: list })
+    });
+    const data = await res.json();
+    if (res.ok) { toast(`Mise à jour en cours…`, "info", 3000); closeModal(); }
+    else toast(`Erreur: ${data.error}`, "err");
+  } catch (e) { toast(`Erreur réseau: ${e.message}`, "err"); }
+}
+
+document.getElementById("refresh").onclick = async () => {
+  const btn = document.getElementById("refresh");
+  const originalText = btn.textContent;
+  btn.textContent = "⟳";
+  btn.classList.add("spin");
+  btn.disabled = true;
+  await fetchData(true);
+  btn.textContent = originalText;
+  btn.classList.remove("spin");
+  btn.disabled = false;
+};
+
+document.getElementById("hide-offline").onchange = () => render();
+
+/* ═══ CAPTURE D'ÉCRAN + COPIE TABLEAU ═══ */
+async function captureElement(el, filename) {
+  if (!el || typeof html2canvas === 'undefined') {
+    alert('html2canvas non disponible'); return;
+  }
+  try {
+    const canvas = await html2canvas(el, {scale: 2, backgroundColor: '#ffffff', logging: false});
+    canvas.toBlob(blob => {
+      const item = new ClipboardItem({'image/png': blob});
+      navigator.clipboard.write([item]).then(() => {
+        showToast('Capture copiée — collez dans Teams avec Ctrl+V');
+      }).catch(() => {
+        // Fallback : téléchargement
+        const a = document.createElement('a');
+        a.href = canvas.toDataURL('image/png');
+        a.download = (filename || 'capture') + '.png';
+        a.click();
+        showToast('Capture téléchargée');
+      });
+    }, 'image/png');
+  } catch(e) { alert('Erreur capture: ' + e.message); }
+}
+
+function copyTableToClipboard(tableEl) {
+  if (!tableEl) return;
+  const rows = tableEl.querySelectorAll('tr');
+  const lines = [];
+  rows.forEach(tr => {
+    const cells = tr.querySelectorAll('th,td');
+    const line = Array.from(cells).map(c => (c.innerText || '').trim().replace(/\t/g, ' ')).join('\t');
+    if (line.trim()) lines.push(line);
+  });
+  const tsv = lines.join('\n');
+  navigator.clipboard.writeText(tsv).then(() => {
+    showToast('Tableau copié — collez dans Excel avec Ctrl+V');
+  }).catch(() => {
+    const ta = document.createElement('textarea');
+    ta.value = tsv; document.body.appendChild(ta); ta.select();
+    document.execCommand('copy'); ta.remove();
+    showToast('Tableau copié');
+  });
+}
+
+function showToast(msg) {
+  const t = document.createElement('div');
+  t.className = 'fixed bottom-4 right-4 bg-slate-800 text-white text-[11px] font-bold px-4 py-2 rounded-xl shadow-lg z-50 transition-opacity';
+  t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => { t.style.opacity = '0'; setTimeout(() => t.remove(), 300); }, 2500);
+}
+
+function captureBtn(targetId, label) {
+  return `<button onclick="captureElement(document.getElementById('${targetId}'), '${label}')" class="text-[9px] font-bold px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-600 hover:bg-indigo-100 border border-indigo-200">📸 Image</button>`;
+}
+function copyBtn(tableId) {
+  return `<button onclick="copyTableToClipboard(document.querySelector('#${tableId} table'))" class="text-[9px] font-bold px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-600 hover:bg-emerald-100 border border-emerald-200">📋 Excel</button>`;
+}
+
+/* ═══ ONGLET DÉTAIL PERFORMANCE + TIMELINES ═══ */
+let PERF_DATA = null;
+let PERF_TIMER = null;
+let TL_DATA = null;
+let TL_TIMER = null;
+
+function fmtMs(ms) {
+  if (!ms || ms <= 0) return '0s';
+  const s = Math.floor(ms / 1000);
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+  if (h > 0) return `${h}h ${m}m`;
+  if (m > 0) return `${m}m ${r}s`;
+  return `${r}s`;
+}
+function fmtTime(iso) {
+  if (!iso) return '-';
+  try { return new Date(iso).toLocaleTimeString('fr-FR', {hour:'2-digit',minute:'2-digit'}); }
+  catch(e) { return iso; }
+}
+function qsColor(v) { return v==null?'text-slate-400':v>=80?'text-emerald-600':v>=60?'text-amber-600':'text-rose-600'; }
+function zero(v) { return v===0?'<span class="text-slate-300">0</span>':v; }
+
+/* ─── Performance ─── */
+async function loadAgentPerf() {
+  const el = document.getElementById('perf-table');
+  if (!el) return;
+  // 🔥 Ne pas effacer si on a déjà des données (évite la disparition au refresh)
+  if (!PERF_DATA) el.innerHTML = '<div class="text-[11px] text-slate-400 py-4 text-center">Chargement…</div>';
+  try {
+    if (!STATE.agent_perf) return;
+    const data = STATE.agent_perf;   // poussé par collector.py via le Worker (/state)
+    if (data.error) { el.innerHTML = `<div class="text-[11px] text-rose-500 py-4">${data.error}</div>`; return; }
+    PERF_DATA = data;
+    renderAgentPerf(data);
+    const upd = document.getElementById('perf-updated');
+    if (upd) upd.textContent = new Date().toLocaleTimeString('fr-FR');
+  } catch(e) {
+    if (!PERF_DATA) el.innerHTML = `<div class="text-[11px] text-rose-500 py-4">Erreur: ${e.message}</div>`;
+  }
+}
+
+function perfRow(a) {
+  return `<tr class="border-b border-slate-100 hover:bg-blue-50/40">
+    <td class="px-2 py-1.5 text-[11px] font-bold text-slate-800 whitespace-nowrap">${a.name}</td>
+    <td class="px-2 py-1.5 text-center text-[11px] font-bold text-blue-700">${zero(a.call_offered)}</td>
+    <td class="px-2 py-1.5 text-center text-[11px] font-bold text-blue-700">${zero(a.call_answered)}</td>
+    <td class="px-2 py-1.5 text-center text-[11px] font-bold text-slate-600">${a.call_dmt==null?'-':a.call_dmt+'s'}</td>
+    <td class="px-2 py-1.5 text-center text-[11px] font-black ${qsColor(a.call_qs)}">${a.call_qs==null?'-':a.call_qs+'%'}</td>
+    <td class="px-2 py-1.5 text-center text-[11px] font-bold text-violet-700">${zero(a.mail_offered)}</td>
+    <td class="px-2 py-1.5 text-center text-[11px] font-bold text-violet-700">${zero(a.mail_answered)}</td>
+    <td class="px-2 py-1.5 text-center text-[11px] font-bold text-slate-600">${a.mail_dmt==null?'-':a.mail_dmt+'s'}</td>
+    <td class="px-2 py-1.5 text-center text-[11px] font-black ${qsColor(a.mail_qs)}">${a.mail_qs==null?'-':a.mail_qs+'%'}</td>
+    <td class="px-2 py-1.5 text-center text-[11px] font-bold text-orange-600">${zero(a.outbound_calls)}</td>
+    <td class="px-2 py-1.5 text-center text-[11px] font-black ${qsColor(a.qs)}">${a.qs==null?'-':a.qs+'%'}</td>
+  </tr>`;
+}
+
+function perfTable(agents, title) {
+  if (!agents.length) return '';
+  return `<table class="w-full" style="border-collapse:collapse;min-width:800px">
+    <thead><tr class="border-b-2 border-slate-300 bg-slate-50">
+      <th rowspan="2" class="px-2 py-2 text-left text-[9px] font-extrabold uppercase text-slate-600">${title||'Agent'}</th>
+      <th colspan="4" class="px-2 py-1 text-center text-[9px] font-extrabold uppercase text-white" style="background:#3b82f6">Appels (VCC)</th>
+      <th colspan="4" class="px-2 py-1 text-center text-[9px] font-extrabold uppercase text-white" style="background:#8b5cf6">Mails (SF)</th>
+      <th rowspan="2" class="px-2 py-2 text-center text-[9px] font-extrabold uppercase text-white" style="background:#f97316">Out</th>
+      <th rowspan="2" class="px-2 py-2 text-center text-[9px] font-extrabold uppercase text-slate-600">QS Total</th>
+    </tr><tr class="border-b-2 border-slate-300 bg-slate-50">
+      <th class="px-1 py-1 text-center text-[8px] font-bold uppercase text-blue-600">Off</th>
+      <th class="px-1 py-1 text-center text-[8px] font-bold uppercase text-blue-600">Trait</th>
+      <th class="px-1 py-1 text-center text-[8px] font-bold uppercase text-blue-600">DMT</th>
+      <th class="px-1 py-1 text-center text-[8px] font-bold uppercase text-blue-600">QS</th>
+      <th class="px-1 py-1 text-center text-[8px] font-bold uppercase text-violet-600">Off</th>
+      <th class="px-1 py-1 text-center text-[8px] font-bold uppercase text-violet-600">Trait</th>
+      <th class="px-1 py-1 text-center text-[8px] font-bold uppercase text-violet-600">DMT</th>
+      <th class="px-1 py-1 text-center text-[8px] font-bold uppercase text-violet-600">QS</th>
+    </tr></thead>
+    <tbody>${agents.map(perfRow).join('')}</tbody></table>`;
+}
+
+function renderAgentPerf(data) {
+  const el = document.getElementById('perf-table');
+  if (!el) return;
+  const agents = data.agents || [];
+  if (!agents.length) {
+    const err = data.api_error, start = data.start||'';
+    el.innerHTML = err
+      ? `<div class="text-[11px] text-rose-500 py-4 text-center">Erreur API: ${err}<br><span class="text-slate-400">start=${start}</span></div>`
+      : `<div class="text-[11px] text-amber-600 py-4 text-center">Aucun agent avec activité.<br><span class="text-slate-400">${data.total_events||0} events. start=${start}</span></div>`;
+    return;
+  }
+  // Tableau général uniquement (top/bottom déplacés vers le sous-onglet Ranking)
+  el.innerHTML = perfTable(agents, 'Agent');
+  // Render ranking aussi si on est sur cet onglet
+  renderAgentRanking(data);
+}
+
+function renderAgentRanking(data) {
+  const el = document.getElementById('perf-ranking');
+  if (!el) return;
+  const agents = data.agents || [];
+  if (!agents.length) { el.innerHTML = ''; return; }
+  const withCallQS = agents.filter(a => a.call_qs != null && a.call_offered > 0);
+  const withMailQS = agents.filter(a => a.mail_qs != null && a.mail_offered > 0);
+  const callTop = [...withCallQS].sort((a,b) => b.call_qs - a.call_qs).slice(0,20);
+  const callBot = [...withCallQS].sort((a,b) => a.call_qs - b.call_qs).slice(0,20);
+  const mailTop = [...withMailQS].sort((a,b) => b.mail_qs - a.mail_qs).slice(0,20);
+  const mailBot = [...withMailQS].sort((a,b) => a.mail_qs - b.mail_qs).slice(0,20);
+  el.innerHTML = `
+    ${callTop.length ? `<div><h3 class="text-[10px] font-extrabold text-emerald-700 mb-1">🏆 Top 20 QS Appels</h3><div class="overflow-x-auto">${perfTable(callTop,'Rang')}</div></div>` : ''}
+    ${callBot.length ? `<div><h3 class="text-[10px] font-extrabold text-rose-700 mb-1">⚠ Bottom 20 QS Appels</h3><div class="overflow-x-auto">${perfTable(callBot,'Rang')}</div></div>` : ''}
+    ${mailTop.length ? `<div><h3 class="text-[10px] font-extrabold text-violet-700 mb-1">🏆 Top 20 QS Mails</h3><div class="overflow-x-auto">${perfTable(mailTop,'Rang')}</div></div>` : ''}
+    ${mailBot.length ? `<div><h3 class="text-[10px] font-extrabold text-rose-700 mb-1">⚠ Bottom 20 QS Mails</h3><div class="overflow-x-auto">${perfTable(mailBot,'Rang')}</div></div>` : ''}`;
+}
+
+/* ─── Timelines ─── */
+async function loadTimelines() {
+  const el = document.getElementById('tl-container');
+  if (!el) return;
+  // 🔥 Ne pas effacer si données existantes déjà
+  if (!TL_DATA) el.innerHTML = '<div class="text-[11px] text-slate-400 py-4 text-center">Chargement…</div>';
+  try {
+    if (!STATE.agent_timelines) return;
+    const data = STATE.agent_timelines;   // poussé par collector.py via le Worker (/state)
+    if (data.error) { el.innerHTML = `<div class="text-[11px] text-rose-500 py-4">${data.error}</div>`; return; }
+    TL_DATA = data;
+    renderTimelines(data);
+    const upd = document.getElementById('tl-updated');
+    if (upd) upd.textContent = new Date().toLocaleTimeString('fr-FR');
+  } catch(e) {
+    if (!TL_DATA) el.innerHTML = `<div class="text-[11px] text-rose-500 py-4">Erreur: ${e.message}</div>`;
+  }
+}
+
+// Map couleur → classes Tailwind
+const TL_COLORS = {
+  gray:   {bg:'bg-slate-400',   text:'text-slate-600',   border:'border-slate-300'},
+  amber:  {bg:'bg-amber-400',   text:'text-amber-700',   border:'border-amber-300'},
+  green:  {bg:'bg-emerald-400', text:'text-emerald-700', border:'border-emerald-300'},
+  blue:   {bg:'bg-blue-500',    text:'text-blue-700',    border:'border-blue-300'},
+  violet: {bg:'bg-violet-400',  text:'text-violet-700',  border:'border-violet-300'},
+  cyan:   {bg:'bg-cyan-300',    text:'text-cyan-700',    border:'border-cyan-300'},
+  rose:   {bg:'bg-rose-400',    text:'text-rose-700',    border:'border-rose-300'},
+  orange: {bg:'bg-orange-400',  text:'text-orange-700',  border:'border-orange-300'},
+  slate:  {bg:'bg-slate-300',   text:'text-slate-600',   border:'border-slate-300'},
+};
+
+function renderTimelines(data) {
+  const el = document.getElementById('tl-container');
+  if (!el) return;
+  const agents = data.agents || [];
+  if (!agents.length) {
+    el.innerHTML = '<div class="text-[11px] text-slate-400 py-4 text-center">Aucune timeline</div>';
+    return;
+  }
+  el.innerHTML = agents.map(a => {
+    const s = a.summary || {};
+    const tl = a.timeline || [];
+    const pauseStr = s.has_pause ? `${fmtMs(s.pause_ms)} (${s.pause_count}x)` : 'AUCUNE';
+    const pauseCls = s.has_pause ? (s.pause_ms > 1800000 ? 'text-rose-600' : 'text-amber-600') : 'text-rose-600 font-bold';
+    const noPause = !s.has_pause;
+    // Résumé
+    const summaryHtml = `<span class="text-emerald-700">Prêt ${fmtMs(s.ready_ms)}</span> · <span class="text-blue-700">Appel ${fmtMs(s.connected_ms)}</span> · <span class="text-violet-700">Wrap ${fmtMs(s.wrap_ms)}</span>` +
+      (s.connexion_ms > 0 ? ` · <span class="text-orange-700">Connex ${fmtMs(s.connexion_ms)}</span>` : '') +
+      (s.loggedout_ms > 0 ? ` · <span class="text-slate-500">LogOut ${fmtMs(s.loggedout_ms)}</span>` : '') +
+      ` · <span class="${pauseCls}">⏸ ${pauseStr}</span>`;
+    // 🔥 Ancien style : segments compacts avec hover (title)
+    const segments = tl.map(ev => {
+      const c = TL_COLORS[ev.c] || TL_COLORS.slate;
+      const dur_s = Math.max(1, Math.round((ev.d||0)/1000));
+      const w = Math.min(200, Math.max(2, dur_s / 10));  // 1px par 10s, max 200px
+      const title = `${fmtTime(ev.s)} — ${ev.l} (${fmtMs(ev.d)})`;
+      return `<div class="${c.bg} rounded-sm inline-block flex-shrink-0" style="width:${w}px;height:14px" title="${ev.p?'⏸ ':''}${title}"></div>`;
+    }).join('');
+    // Tableau détaillé repliable
+    const detailRows = tl.map(ev => {
+      const c = TL_COLORS[ev.c] || TL_COLORS.slate;
+      const bg = ev.p ? 'bg-amber-50 border-l-4 border-amber-400' : ev.lo ? 'bg-slate-50 border-l-4 border-slate-300' : '';
+      const icon = ev.p ? '⏸' : ev.m === 'Phone' ? '📞' : ev.m === 'Case-SF' ? '✉' : ev.lo ? '⚪' : '';
+      return `<tr class="${bg} border-b border-slate-50">
+        <td class="px-1.5 py-0.5 text-[9px] text-slate-500 whitespace-nowrap">${fmtTime(ev.s)}</td>
+        <td class="px-1.5 py-0.5 text-[9px] ${c.text} font-bold whitespace-nowrap">${icon} ${ev.l}</td>
+        <td class="px-1.5 py-0.5 text-center text-[9px] font-bold text-slate-600">${fmtMs(ev.d)}</td>
+        <td class="px-1.5 py-0.5 text-center text-[8px] text-slate-400">${ev.dir === 'Outbound' ? 'Out' : ev.dir === 'Inbound' ? 'In' : ''}</td>
+      </tr>`;
+    }).join('');
+    return `<div class="rounded-xl border ${noPause ? 'border-rose-200' : 'border-slate-200'} overflow-hidden">
+      <div class="px-3 py-1.5 flex items-center gap-2 cursor-pointer hover:bg-slate-50" onclick="this.parentElement.querySelector('.tl-detail').classList.toggle('hidden')">
+        <span class="text-[11px] font-extrabold text-slate-800 flex-1">${a.name}</span>
+        <span class="text-[9px]">${summaryHtml}</span>
+        <div class="flex-1"></div>
+        <div class="flex items-center gap-0.5 overflow-hidden">${segments}</div>
+      </div>
+      <div class="tl-detail hidden px-3 pb-2 border-t border-slate-100">
+        <table class="w-full" style="border-collapse:collapse">
+          <thead><tr class="border-b border-slate-200">
+            <th class="px-1.5 py-1 text-left text-[8px] font-bold uppercase text-slate-500">Heure</th>
+            <th class="px-1.5 py-1 text-left text-[8px] font-bold uppercase text-slate-500">État</th>
+            <th class="px-1.5 py-1 text-center text-[8px] font-bold uppercase text-slate-500">Durée</th>
+            <th class="px-1.5 py-1 text-center text-[8px] font-bold uppercase text-slate-500">Sens</th>
+          </tr></thead>
+          <tbody>${detailRows}</tbody>
+        </table>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+// Boutons et auto-load
+document.addEventListener('DOMContentLoaded', () => {
+  const refBtn = document.getElementById('perf-refresh');
+  if (refBtn) refBtn.onclick = () => { PERF_DATA = null; loadAgentPerf(); };
+  const tlRefBtn = document.getElementById('tl-refresh');
+  if (tlRefBtn) tlRefBtn.onclick = () => { TL_DATA = null; loadTimelines(); };
+  // Sous-onglets Performance
+  const subTab = document.getElementById('perf-sub-tab');
+  const subRank = document.getElementById('perf-sub-ranking');
+  const elTable = document.getElementById('perf-table');
+  const elRanking = document.getElementById('perf-ranking');
+  if (subTab) subTab.onclick = () => {
+    subTab.classList.add('text-blue-600','border-blue-600'); subTab.classList.remove('text-slate-500','border-transparent');
+    subRank.classList.remove('text-blue-600','border-blue-600'); subRank.classList.add('text-slate-500','border-transparent');
+    elTable.classList.remove('hidden'); elRanking.classList.add('hidden');
+  };
+  if (subRank) subRank.onclick = () => {
+    subRank.classList.add('text-blue-600','border-blue-600'); subRank.classList.remove('text-slate-500','border-transparent');
+    subTab.classList.remove('text-blue-600','border-blue-600'); subTab.classList.add('text-slate-500','border-transparent');
+    elRanking.classList.remove('hidden'); elTable.classList.add('hidden');
+  };
+  const perfTab = document.querySelector('[data-tab="perf"]');
+  if (perfTab) perfTab.addEventListener('click', () => {
+    if (!PERF_DATA) loadAgentPerf();
+    if (!PERF_TIMER) PERF_TIMER = setInterval(() => { if (!document.getElementById('tab-perf').classList.contains('hidden')) loadAgentPerf(); }, 60000);
+  });
+  const tlTab = document.querySelector('[data-tab="timelines"]');
+  if (tlTab) tlTab.addEventListener('click', () => {
+    if (!TL_DATA) loadTimelines();
+    if (!TL_TIMER) TL_TIMER = setInterval(() => { if (!document.getElementById('tab-timelines').classList.contains('hidden')) loadTimelines(); }, 120000);
+  });
+});
+
+function showTab(name) {
+  if (!document.getElementById("tab-" + name)) name = "agents";
+  document.querySelectorAll(".tab-btn").forEach(b => {
+    const on = b.dataset.tab === name;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-selected", on ? "true" : "false");
+  });
+  document.querySelectorAll(".tab-panel").forEach(p => p.classList.toggle("hidden", p.id !== "tab-" + name));
+  try { history.replaceState(null, "", "#" + name); } catch (e) {}
+  window.scrollTo({ top: 0 });
+}
+document.querySelectorAll(".tab-btn").forEach(btn => { btn.onclick = () => showTab(btn.dataset.tab); });
+window.addEventListener("hashchange", () => showTab(location.hash.slice(1)));
+showTab(location.hash.slice(1) || "agents");
+
+/* ═══ TEMPS RÉEL (version en ligne) : polling du Worker Cloudflare ═══ */
+const LIVE = { lastAgentScrape: 0, lastQueueScrape: 0, lastMsg: Date.now(), offset: 0 };
+let isFetching = false;
+
+function noteFreshness(s) {
+  if (!s) return;
+  LIVE.lastMsg = Date.now();
+  if (s.server_ts) LIVE.offset = s.server_ts * 1000 - Date.now();
+  if (s.last_agent_scrape) LIVE.lastAgentScrape = s.last_agent_scrape * 1000;
+  if (s.last_queue_scrape) LIVE.lastQueueScrape = s.last_queue_scrape * 1000;
+}
+
+async function fetchData(force = false) {
+  if (isFetching && !force) return;
+  isFetching = true;
+  try {
+    const res = await fetch(API_BASE + "/state", { cache: "no-store" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const s = await res.json();
+    noteFreshness(s);
+    STATE.agents  = s.agents  || STATE.agents;
+    STATE.queues  = s.queues  || STATE.queues;
+    STATE.globals = s.globals || STATE.globals;
+    STATE.mode    = s.mode || STATE.mode;
+    if (s.competency_skills && Object.keys(s.competency_skills).length) STATE.competency_skills = s.competency_skills;
+    if (s.flash_qs) STATE.flash_qs = s.flash_qs;
+    if (s.flash_prev_capa) STATE.flash_prev_capa = s.flash_prev_capa;
+    if (s.agent_perf) STATE.agent_perf = s.agent_perf;
+    if (s.agent_timelines) STATE.agent_timelines = s.agent_timelines;
+    if (s.alerts) STATE.alerts = s.alerts;
+    if (s.automation) STATE.automation = s.automation;
+    if (!STATE.competency_skills || !Object.keys(STATE.competency_skills).length)
+      STATE.competency_skills = { HYPER: [], AFR: [], DRIVE: [], SAV: [], BCN: [], MAIL: [] };
+    const m = document.getElementById("mode");
+    if (m) m.textContent = STATE.mode;
+    paintLive();
+    render();
+  } catch (e) {
+    console.error("Erreur fetch Worker:", e);
+  } finally {
+    isFetching = false;
+  }
+}
+
+function paintLive() {
+  const el = document.getElementById("status");
+  if (!el) return;
+  const age = LIVE.lastAgentScrape ? Math.max(0, Math.round((Date.now() - LIVE.lastAgentScrape) / 1000)) : null;
+  const stale = Date.now() - LIVE.lastMsg > 240000;   // > 4 min sans push = hors ligne
+  let tone, dot, txt;
+  if (stale)             { tone = "red";     dot = "bg-red-400";     txt = "Hors ligne"; }
+  else if (age === null) { tone = "amber";   dot = "bg-amber-400";   txt = "Connexion…"; }
+  else if (age <= 120)   { tone = "emerald"; dot = "bg-emerald-400"; txt = `Live · ${age}s`; }
+  else                   { tone = "amber";   dot = "bg-amber-400";   txt = `Retard · ${age}s`; }
+  el.innerHTML = `<span class="w-2 h-2 rounded-full ${dot}"></span> ${txt}`;
+  el.className = `text-[11px] font-semibold px-3 py-1 rounded-full bg-${tone}-500/20 text-${tone}-300 border border-${tone}-400/30 flex items-center gap-1.5`;
+  el.title = age === null ? "" : `Dernière lecture Vonage il y a ${age}s`;
+}
+setInterval(paintLive, 1000);
+
 // Polling du Worker (le KV est poussé par collector.py toutes les PUSH_INTERVAL secondes)
 fetchData();
 setInterval(fetchData, 5000);
