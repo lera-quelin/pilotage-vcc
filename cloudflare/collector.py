@@ -1055,10 +1055,22 @@ async def _ensure_agent_uuid(agent_name: str, rid: str) -> str | None:
     log.error("[DO_BATCH %s] uuid introuvable pour %r", rid, agent_name)
     return None
 
-# ─── Gel du scraping pendant la synchro Vonage (anti-retour arrière des skills) ───
+# ─── Gel court pendant l'exécution de do_batch (anti-race immediate) ───
 SKILLS_FREEZE_UNTIL = 0.0
 SKILLS_FREEZE_SECONDS = 8.0
 SKILLS_FREEZE_AGENT = None
+
+# ─── 🔥 Override persistant post-modification (survit entre les ticks) ───
+# Problème : le dashboard Vonage (AngularJS) met 30-90s à propager les changements
+# de skills dans le DOM du Team Dashboard. Avec seulement 8s de freeze, le prochain
+# scrape ramène les ANCIENS skills et écrase les skills confirmés par l'API.
+#
+# Solution : après do_batch, on stocke les skills confirmés dans SKILLS_OVERRIDE
+# avec un TTL de 5 min. À chaque scrape, on réapplique l'override. L'override
+# s'auto-efface dès que le scrape retourné par Vonage correspond à l'override
+# (= Vonage a fini de propager), ou quand le TTL expire.
+SKILLS_OVERRIDE: dict[str, tuple[list[str], float]] = {}   # name → (skills, expiry_ts)
+SKILLS_OVERRIDE_TTL = 300.0   # 5 minutes max
 
 def _apply_optimistic_skills(agent_name: str, added: list[str], removed: list[str]):
     try:
@@ -1070,13 +1082,48 @@ def _apply_optimistic_skills(agent_name: str, added: list[str], removed: list[st
             for s in added:
                 if s not in skills: skills.append(s)
             a["skills"] = skills
-            log.info("[OPTIMISTIC] %s → %d skills", agent_name, len(skills))
+            # 🔥 Enregistrer aussi dans l'override persistant (TTL 5 min)
+            SKILLS_OVERRIDE[agent_name] = (list(skills), time.time() + SKILLS_OVERRIDE_TTL)
+            log.info("[OPTIMISTIC] %s → %d skills (override 5min)", agent_name, len(skills))
             return
     except Exception as e:
         log.warning("[OPTIMISTIC] KO: %s", str(e)[:100])
 
+def _set_skills_override(agent_name: str, skills: list[str]) -> None:
+    """Enregistre un override persistant de skills confirmés par l'API."""
+    SKILLS_OVERRIDE[agent_name] = (list(skills), time.time() + SKILLS_OVERRIDE_TTL)
+    log.info("[OVERRIDE] %s → %d skills confirmés (TTL 5min)", agent_name, len(skills))
+
+def _apply_skills_override(new_agents: list) -> None:
+    """Réapplique les overrides persistants après chaque scrape.
+    Auto-efface l'override quand le scrape Vonage correspond (= propagation finie)
+    ou quand le TTL expire."""
+    if not SKILLS_OVERRIDE or not new_agents: return
+    now = time.time()
+    expired = [n for n, (_, exp) in SKILLS_OVERRIDE.items() if now >= exp]
+    for n in expired:
+        log.info("[OVERRIDE] %s expiré (TTL 5min atteint) —Vonage aurait dû propager", n)
+        SKILLS_OVERRIDE.pop(n, None)
+    if not SKILLS_OVERRIDE: return
+    for a in new_agents:
+        nm = a.get("name")
+        if not nm: continue
+        ov = SKILLS_OVERRIDE.get(nm)
+        if not ov: continue
+        confirmed, exp = ov
+        scraped = a.get("skills") or []
+        # Comparaison ensembliste : si Vonage a propagé (mêmes skills), on efface l'override
+        if set(map(str, scraped)) == set(map(str, confirmed)):
+            log.info("[OVERRIDE] %s ✅ Vonage a propagé — override retiré", nm)
+            SKILLS_OVERRIDE.pop(nm, None)
+        else:
+            a["skills"] = list(confirmed)
+            log.info("[OVERRIDE] %s garde %d skills (scrapé=%d) — reste %.0fs",
+                     nm, len(confirmed), len(scraped), exp - now)
+
 def _merge_frozen_skills(new_agents: list) -> None:
-    """Pendant le gel post-modification, garde les skills confirmés de l'agent modifié."""
+    """Pendant le gel court post-do_batch (8s), garde les skills confirmés.
+    Complémentaire de _apply_skills_override qui couvre les 5 min suivantes."""
     if time.time() >= SKILLS_FREEZE_UNTIL or not SKILLS_FREEZE_AGENT: return
     old = next((a for a in STATE.get("agents", []) if a.get("name") == SKILLS_FREEZE_AGENT), None)
     if not old: return
@@ -1189,6 +1236,9 @@ async def do_batch(agent_name: str, changes: list[dict]) -> dict:
                             a["skills"] = confirmed
                             log.info("[DO_BATCH %s] 🔄 skills confirmés par API: %d", rid, len(confirmed))
                             break
+                    # 🔥 Enregistrer l'override persistant (TTL 5 min) — survit aux prochains scrapes
+                    # tant que Vonage n'a pas propagé le changement dans le DOM du Team Dashboard.
+                    _set_skills_override(agent_name, confirmed)
                 else:
                     _apply_optimistic_skills(agent_name, added_names, removed_names)
             else:
@@ -1638,7 +1688,8 @@ async def main():
 
                     # 🔥 On n'écrase JAMAIS avec du vide : on garde les dernières bonnes données
                     if agents:
-                        _merge_frozen_skills(agents)           # protège les skills tout juste modifiés
+                        _merge_frozen_skills(agents)           # protège les skills tout juste modifiés (gel 8s)
+                        _apply_skills_override(agents)          # 🔥 override persistant 5 min (anti-retour DOM Vonage)
                         STATE["agents"] = agents
                         STATE["last_agent_scrape"] = time.time()
                     if rta.get("queues") or rta.get("globals"):
