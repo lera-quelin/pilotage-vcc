@@ -2298,7 +2298,22 @@ function bindClearManualButton() {
         for (const comp of (state.competencies||[])) { for (const c of (state.creneaux||[])) { const d = (c.data||{})[comp]||{}; if (d.has_manual) { _lastManualBackup[`${comp}.${c.idx}`] = {comp, creneau_idx: c.idx, offered: d.cum_off, answered: d.cum_ans, answered_lt60: d.cum_lt60}; } } }
         const backupCount = Object.keys(_lastManualBackup).length;
         const res = await fetch(API_BASE + '/flash_qs/clear_all_manual', {method:'POST'});
-        if (res.ok) { await flashQsLoad(); if (backupCount > 0) { undoBtn.classList.remove('hidden'); undoBtn.textContent = `↩ Annuler (Undo) - ${backupCount} saisies`; } }
+        if (res.ok) {
+          toast('Effacement transmis, application par le collector en cours…', 'info', 4000);
+          // 🔥 Attendre la confirmation réelle : le collector applique puis pousse (quelques secondes)
+          let cleared = false;
+          for (let i = 0; i < 10 && !cleared; i++) {
+            await new Promise(r => setTimeout(r, 3000));
+            try { await fetchData(); } catch(e) {}
+            await flashQsLoad();
+            const st = FLASH || STATE.flash_qs;
+            const remaining = (st && st.creneaux || []).reduce((n, c) => n + Object.values(c.data || {}).filter(d => d.has_manual).length, 0);
+            if (remaining === 0) cleared = true;
+          }
+          if (cleared) toast('✅ Toutes les saisies manuelles ont été effacées', 'ok', 5000);
+          else toast('Effacement toujours en cours, rechargez la page dans un instant', 'warn', 6000);
+          if (backupCount > 0) { undoBtn.classList.remove('hidden'); undoBtn.textContent = `↩ Annuler (Undo) - ${backupCount} saisies`; }
+        }
         else toast('Endpoint Worker /flash_qs/clear_all_manual indisponible', 'warn', 4000);
       } catch(e) { console.warn(e); }
     };
