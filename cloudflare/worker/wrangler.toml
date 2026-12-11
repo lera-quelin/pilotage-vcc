@@ -1,0 +1,17 @@
+name = "pilotage-vcc"
+main = "index.js"
+compatibility_date = "2024-09-01"
+# account_id : à remplacer par votre Account ID Cloudflare
+# (disponible sur https://dash.cloudflare.com → en bas à droite de la page)
+account_id = "c49613532f10a15d9215f9a585a6027b"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "pilotage-vcc"
+# database_id : à remplacer par l'ID obtenu après `wrangler d1 create pilotage-vcc`
+database_id = "f29e06e0-b9ac-4364-a914-e7823b6c58a4"
+
+[vars]
+# Clé partagée entre le collector (GitHub Actions) et le Worker
+# Générer avec : openssl rand -hex 32
+PUSH_API_KEY = "9ade30acf8afa537ec9d66b08b2824f6a13cd88abde9778e4a35f18a7cb291f1"

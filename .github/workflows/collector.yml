@@ -1,0 +1,42 @@
+name: VCC Collector — Temps réel (job long-lived)
+
+on:
+  schedule:
+    # Toutes les 5 heures : 4 jobs/jour couvrent 24h
+    - cron: '0 */5 * * *'
+  workflow_dispatch: {}
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 290
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Cache Playwright
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/pip-cache
+          key: pw-${{ runner.os }}-${{ hashFiles('cloudflare/collector.py') }}
+          restore-keys: pw-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: |
+          pip install --cache-dir ~/pip-cache playwright httpx
+          python -m playwright install chromium --with-deps 2>/dev/null || python -m playwright install-deps && python -m playwright install chromium
+
+      - name: Run collector (4h50, 1s per tick)
+        env:
+          VONAGE_USER: ${{ secrets.VONAGE_USER }}
+          VONAGE_PASS: ${{ secrets.VONAGE_PASS }}
+          CLOUDFLARE_API_URL: ${{ secrets.CLOUDFLARE_API_URL }}
+          PUSH_API_KEY: ${{ secrets.PUSH_API_KEY }}
+          TICK_INTERVAL: '1'
+          MAX_RUNTIME_S: '17400'
+        run: python cloudflare/collector.py
