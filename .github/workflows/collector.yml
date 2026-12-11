@@ -2,7 +2,6 @@ name: VCC Collector — Temps réel (job long-lived)
 
 on:
   schedule:
-    # Toutes les 5 heures : 4 jobs/jour couvrent 24h
     - cron: '0 */5 * * *'
   workflow_dispatch: {}
 
@@ -33,10 +32,10 @@ jobs:
 
       - name: Run collector (4h50, 1s per tick)
         env:
-          VONAGE_USER: ${{ secrets.VONAGE_USER }}
-          VONAGE_PASS: ${{ secrets.VONAGE_PASS }}
-          CLOUDFLARE_API_URL: ${{ secrets.CLOUDFLARE_API_URL }}
-          PUSH_API_KEY: ${{ secrets.PUSH_API_KEY }}
+          VONAGE_USER: ${{ vars.VONAGE_USER || secrets.VONAGE_USER }}
+          VONAGE_PASS: ${{ vars.VONAGE_PASS || secrets.VONAGE_PASS }}
+          CLOUDFLARE_API_URL: ${{ vars.CLOUDFLARE_API_URL || secrets.CLOUDFLARE_API_URL }}
+          PUSH_API_KEY: ${{ vars.PUSH_API_KEY || secrets.PUSH_API_KEY }}
           TICK_INTERVAL: '1'
           MAX_RUNTIME_S: '17400'
         run: python cloudflare/collector.py
