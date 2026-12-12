@@ -344,7 +344,7 @@ function finalizeDay(rec) {
 
 /* ───────────────────────── 6. ÉTAT & CONFIG ───────────────────────── */
 const CFG_KEY = 'assid_cfg_v1';
-const DEFAULT_CFG = { owner: '', repo: 'pilotage-vcc', branch: 'main', token: '', tz: 'paris', tol: 5 };
+const DEFAULT_CFG = { owner: '', repo: 'pilotage-vcc', branch: 'main', path: '', token: '', tz: 'paris', tol: 5 };
 function loadCfg() { try { return Object.assign({}, DEFAULT_CFG, JSON.parse(localStorage.getItem(CFG_KEY) || '{}')); } catch (e) { return Object.assign({}, DEFAULT_CFG); } }
 function saveCfg() { try { localStorage.setItem(CFG_KEY, JSON.stringify(S.cfg)); } catch (e) { /* stockage indisponible */ } }
 
@@ -414,11 +414,11 @@ async function ingestBuffer(buf, name, mk, from) {
 function setSrc(key, kind, info) { const o = S.src.get(key) || {}; o[kind] = info; delete o.error; S.src.set(key, o); }
 
 async function ghList() {
-  const { owner, repo, branch, token } = S.cfg;
+  const { owner, repo, branch, token, path } = S.cfg;
   if (!owner || !repo) throw new Error('Dépôt GitHub non configuré (⚙ Paramètres)');
   const headers = { Accept: 'application/vnd.github+json' };
   if (token) headers.Authorization = 'Bearer ' + token;
-  const r = await fetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/?ref=${encodeURIComponent(branch || 'main')}`, { headers, cache: 'no-store' });
+  const r = await fetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${(path || '').split('/').filter(Boolean).map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(branch || 'main')}`, { headers, cache: 'no-store' });
   if (!r.ok) throw new Error(r.status === 404 ? 'Dépôt introuvable (privé ? ajouter un token dans ⚙)' : r.status === 403 ? 'Limite API GitHub atteinte (réessayer plus tard ou ajouter un token)' : 'GitHub HTTP ' + r.status);
   return (await r.json()).filter(f => f.type === 'file' && /\.xlsx$/i.test(f.name));
 }
@@ -439,7 +439,7 @@ async function loadMonth(mk, force) {
     const key = mk;
     const horaire = files.find(f => /horaire/i.test(f.name) && f.name.includes(key));
     const profil = files.find(f => /profil|profile/i.test(f.name) && f.name.includes(key));
-    if (!horaire) throw new Error(`Aucun fichier « horaire » contenant la clé ${key} à la racine du dépôt`);
+    if (!horaire) throw new Error(`Aucun fichier « horaire » contenant la clé ${key} dans le dossier du dépôt`);
     await ingestBuffer(await ghDownload(horaire), horaire.name, key, 'GitHub');
     if (profil) await ingestBuffer(await ghDownload(profil), profil.name, key, 'GitHub');
     else { const o = S.src.get(key) || {}; o.profilMissing = true; S.src.set(key, o); }
@@ -665,7 +665,7 @@ function action(a) {
   if (a === 'clear') { Object.keys(S.filters).forEach(k => { const v = S.filters[k]; if (v instanceof Set) v.clear(); else if (typeof v === 'boolean') S.filters[k] = false; else S.filters[k] = ''; }); ['as-q', 'as-from', 'as-to'].forEach(i => $(i).value = ''); $('as-flagged').checked = false; return render(); }
   if (a === 'closemodal') { $('as-modal').classList.add('hidden'); return; }
   if (a === 'savecfg') {
-    ['owner', 'repo', 'branch', 'token'].forEach(k => { S.cfg[k] = ($('cfg-' + k).value || '').trim(); });
+    ['owner', 'repo', 'branch', 'path', 'token'].forEach(k => { S.cfg[k] = ($('cfg-' + k).value || '').trim(); });
     saveCfg(); $('as-modal').classList.add('hidden'); S.src.clear(); S.plans.clear(); S.profils.clear(); loadMonth(monthKeyOf(S.date), true); return;
   }
 }
@@ -693,11 +693,12 @@ function openSettings() {
   m.className = 'as-modalbg';
   m.innerHTML = `<div class="as-modalbox">
     <div class="as-h" style="font-size:14px">⚙ Paramètres — sources des fichiers</div>
-    <p class="as-note">Les fichiers <b>Horaire Agent</b> et <b>Profil Agent</b> (.xlsx) sont lus à la racine du dépôt GitHub : le nom doit contenir <b>horaire</b> / <b>profil</b> et la clé du mois (ex. <code>122026</code>). Le fichier du mois affiché est chargé automatiquement.</p>
+    <p class="as-note">Les fichiers <b>Horaire Agent</b> et <b>Profil Agent</b> (.xlsx) sont lus dans le dossier indiqué du dépôt GitHub : le nom doit contenir <b>horaire</b> / <b>profil</b> et la clé du mois (ex. <code>122026</code>). Le fichier du mois affiché est chargé automatiquement.</p>
     <div class="as-grid2">
       <label class="as-lbl">Propriétaire GitHub<input id="cfg-owner" class="as-input" value="${esc(S.cfg.owner)}" placeholder="ex. mon-compte"></label>
       <label class="as-lbl">Dépôt<input id="cfg-repo" class="as-input" value="${esc(S.cfg.repo)}"></label>
-      <label class="as-lbl">Branche<input id="cfg-branch" class="as-input" value="${esc(S.cfg.branch)}"></label>
+      <label class="as-lbl">Branche<input id="cfg-branch" class="as-input" value="${esc(S.cfg.branch)}" placeholder="main"></label>
+      <label class="as-lbl">Dossier des fichiers (vide = racine)<input id="cfg-path" class="as-input" value="${esc(S.cfg.path)}" placeholder="ex. Planing_Extraction"></label>
       <label class="as-lbl">Token GitHub (dépôt privé, lecture seule)<input id="cfg-token" type="password" class="as-input" value="${esc(S.cfg.token)}" placeholder="optionnel"></label>
     </div>
     <p class="as-note">Le token reste uniquement dans ce navigateur (localStorage). Sans token, le dépôt doit être public — sinon utilise « ⬆ Importer xlsx ».</p>
