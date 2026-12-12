@@ -168,6 +168,18 @@ class FlashQS:
         self._save_manual()
         return count
 
+    def reset_all(self) -> dict:
+        """♻️ RESET COMPLET : snapshots + cumuls live + saisies manuelles (repart à zéro).
+        Les cumuls se reconstruisent ensuite à partir des compteurs live de Vonage."""
+        self.manual = {}
+        self._save_manual()
+        self.snapshots = {c: [None]*self.creneaux_count for c in self.competencies}
+        self.last_snap_cre_idx = -1
+        self.current_cumuls = {c: {"offered": 0, "answered": 0} for c in self.competencies}
+        self._save_snapshots()
+        log.info("[FLASH-QS] ♻️ reset_all : snapshots + cumuls live + saisies manuelles effacés")
+        return {"snapshots": True, "cumuls": True, "manual": True}
+
     def update_prev_capa(self, previsions=None, capacitaire=None) -> bool:
         changed = False
         if previsions and isinstance(previsions, dict):
@@ -1406,6 +1418,9 @@ def _apply_pulled(data: dict) -> bool:
             elif kind == "clear_all":
                 n = FLASH_QS.clear_all_manual()
                 log.info("[FLASH-OPS] 🧹 clear_all_manual : %d saisies effacées", n)
+            elif kind == "reset_all":
+                FLASH_QS.reset_all()
+                log.info("[FLASH-OPS] ♻️ reset_all appliqué (push immédiat)")
             elif kind == "prev_capa":
                 FLASH_QS.update_prev_capa(previsions=op.get("previsions"), capacitaire=op.get("capacitaire"))
             elif kind == "reload":
