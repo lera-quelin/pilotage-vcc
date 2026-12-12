@@ -452,9 +452,16 @@ async function loadMonth(mk, force) {
 const ARC_PREFIX = 'assid_arr_';
 function syncTimelines() {
   const T = (typeof STATE !== 'undefined') ? STATE.agent_timelines : null;
-  if (!T || !Array.isArray(T.agents)) { S.tl.ok = false; S.tl.err = T && T.error ? T.error : 'Timelines non reçues du collector'; return false; }
+  // Correction : le collector pousse api_error (pas error). On l'accepte comme
+  // erreur valide, sinon on garde le message par défaut.
+  if (!T || !Array.isArray(T.agents)) {
+    S.tl.ok = false;
+    S.tl.err = (T && (T.api_error || T.error)) ? (T.api_error || T.error) : 'Timelines non reçues du collector';
+    return false;
+  }
   const stamp = T.server_ts || 0;
-  S.tl.ok = true; S.tl.err = T.api_error || '';
+  S.tl.ok = true;
+  S.tl.err = T.api_error || '';
   S.tl.age = stamp ? (Date.now() / 1000 - stamp) : null;
   if (S.tl.ts === stamp && S.tl.map.size) return false;
   S.tl.ts = stamp;
@@ -468,6 +475,10 @@ function syncTimelines() {
     map.set(String(a.agentId), { first: ivs[0][0], last: Math.max(...ivs.map(x => x[1])), ivs, sum: a.summary || {}, name: a.name });
   }
   S.tl.map = map;
+  // Correction : si api_error est set ET la map est vide (aucun agent
+  // connecté aujourd'hui à cause de l'erreur API), on marque ok=false pour
+  // que connStatus retourne NODATA au lieu de MISSING pour tous les agents.
+  if (map.size === 0 && S.tl.err) S.tl.ok = false;
   archiveToday(map);
   return true;
 }
@@ -485,8 +496,12 @@ function archiveToday(map) {
 }
 function archiveFor(iso) { try { const v = localStorage.getItem(ARC_PREFIX + iso); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
 
-function liveState(nice) {
-  const a = (typeof STATE !== 'undefined' ? STATE.agents || [] : []).find(x => String(x.agentNumber) === String(nice));
+function liveState(agentKey) {
+  // agentKey = Workday ID (agentNumber côté Vonage). On essaie aussi nice au cas
+  // où le planning aurait été chargé avec une ancienne version du parseur profil.
+  const list = (typeof STATE !== 'undefined' ? STATE.agents || [] : []);
+  const a = list.find(x => String(x.agentNumber) === String(agentKey)) ||
+            list.find(x => String(x.agentNumber) === String(arguments[1]));
   if (!a) return null;
   return { state: a.agentState || '', off: typeof isOffline === 'function' ? isOffline(a.agentState) : false };
 }
@@ -498,14 +513,20 @@ function connStatus(rec, iso) {
   const startAbs = toAbs(iso, rec.shiftS, tz), endAbs = rec.shiftE != null ? toAbs(iso, rec.shiftE, tz) : startAbs + 8 * 3600e3;
   const today = iso === todayISO(tz), now = Date.now();
   let first = null, last = null, live = null;
+  // Clé de lookup : le collector expose les timelines par agentNumber (= Workday ID).
+  // rec.wd devrait contenir le Workday ID ; si vide (parseur profil non corrigé),
+  // on retombe sur rec.nice qui contient alors le Workday ID côté horaires.
+  const tlKey = String(rec.wd || rec.nice);
   if (today) {
     if (!S.tl.ok) return { k: 'NODATA', startAbs, endAbs };
-    const t = S.tl.map.get(String(rec.nice)); if (t) { first = t.first; last = t.last; }
-    live = liveState(rec.nice);
+    // Map vide (api_error ou journée sans connexion) → NODATA, pas MISSING
+    if (S.tl.map.size === 0) return { k: 'NODATA', startAbs, endAbs, err: S.tl.err };
+    const t = S.tl.map.get(tlKey); if (t) { first = t.first; last = t.last; }
+    live = liveState(tlKey, rec.nice);
   } else {
     const arc = archiveFor(iso);
     if (!arc) return { k: 'NA', startAbs, endAbs, noArchive: true };
-    first = arc[String(rec.nice)] ?? null;
+    first = arc[tlKey] ?? arc[String(rec.nice)] ?? null;
     if (first == null) return { k: now > endAbs ? 'MISSING' : 'NA', startAbs, endAbs, archive: true };
   }
   if (first != null) {
@@ -720,6 +741,7 @@ function paintStatus() {
   const today = S.date === todayISO(tzName());
   if (today) {
     if (!S.tl.ok) parts.push(`<span class="as-chip as-chip-warn">⏱ Timelines indisponibles : ${esc(S.tl.err || 'en attente du collector')} — comparaison de connexion désactivée</span>`);
+    else if (S.tl.err) parts.push(`<span class="as-chip as-chip-warn">⏱ Timelines partielles : ${esc(S.tl.err)} · ${S.tl.map.size} agents remontés</span>`);
     else if (S.tl.age != null && S.tl.age > 600) parts.push(`<span class="as-chip as-chip-warn">⏱ Timelines anciennes (${Math.round(S.tl.age / 60)} min) — vérifier le collector</span>`);
     else parts.push(`<span class="as-chip as-chip-ok">⏱ Timelines live · ${S.tl.map.size} agents connectés aujourd'hui</span>`);
   } else {
@@ -862,7 +884,7 @@ function paintCover(list, iso) {
   const actual = slots.map(m => {
     const mid = toAbs(iso, m + 15, tz);
     if (!showAct || mid > now) return null;
-    let n = 0; S.tl.map.forEach((t, id) => { if (list.some(r => String(r.nice) === id) && t.ivs.some(iv => iv[0] <= mid && iv[1] > mid)) n++; });
+    let n = 0; S.tl.map.forEach((t, id) => { if (list.some(r => String(r.wd || r.nice) === id) && t.ivs.some(iv => iv[0] <= mid && iv[1] > mid)) n++; });
     return n;
   });
   const max = Math.max(1, ...planned, ...actual.filter(x => x != null));
@@ -939,7 +961,7 @@ function paintTable(list, iso) {
   </tr></thead><tbody>${rows || `<tr><td colspan="9" class="as-empty">Aucun agent pour ces filtres</td></tr>`}</tbody></table></div>`;
 }
 function detailHtml(r) {
-  const t = S.tl.map.get(String(r.nice)), s = t ? t.sum : null;
+  const t = S.tl.map.get(String(r.wd || r.nice)), s = t ? t.sum : null;
   const segs = r.segs.map(x => { const F = FAMILIES[x.fam]; return `<tr><td>${x.s != null ? fmtMin(x.s) + ' → ' + fmtMin(x.e) : '—'}</td><td>${esc(x.act)}</td><td>${badge(x.fam, x.obs)}</td><td>${esc(x.com)}</td></tr>`; }).join('');
   const live = (S.date === todayISO(tzName()) && s) ? `<div class="as-detail-live">⏱ Aujourd'hui (Vonage) : 1ʳᵉ connexion <b>${new Date(t.first).toLocaleTimeString('fr-FR', { timeZone: tzName(), hour: '2-digit', minute: '2-digit' })}</b> · Prêt ${fmtDur((s.ready_ms || 0) / 60000)} · Appel ${fmtDur((s.connected_ms || 0) / 60000)} · Wrap ${fmtDur((s.wrap_ms || 0) / 60000)} · Pause ${s.has_pause ? fmtDur((s.pause_ms || 0) / 60000) + ' (' + s.pause_count + 'x)' : 'aucune'}</div>` : '';
   return `<div class="as-detailbox"><table class="as-mini"><thead><tr><th>Créneau</th><th>Activité (planning)</th><th>Tag OBS</th><th>Tag COM</th></tr></thead><tbody>${segs || '<tr><td colspan="4" class="as-muted">Aucune activité planifiée</td></tr>'}</tbody></table>${live}</div>`;
@@ -961,7 +983,7 @@ function paintGantt(list, iso) {
   const rows = sortList(withSegs).map(r => {
     const blocks = r.segs.filter(s => s.s != null).map(s => { const F = FAMILIES[s.fam]; return `<div class="as-gb" style="left:${(s.s - lo) * PX}px;width:${Math.max(2, (s.e - s.s) * PX - 1)}px;background:${F.color}" title="${esc(s.act)} · ${fmtMin(s.s)}–${fmtMin(s.e)} (${s.obs}/${s.com})"></div>`; }).join('');
     let real = '';
-    if (today && S.tl.ok) { const t = S.tl.map.get(String(r.nice)); if (t) { const base = toAbs(iso, 0, tz); real = t.ivs.map(iv => { const a = (iv[0] - base) / 60000, b = (iv[1] - base) / 60000; if (b < lo || a > hi) return ''; return `<div class="as-gr" style="left:${(Math.max(a, lo) - lo) * PX}px;width:${Math.max(1, (Math.min(b, hi) - Math.max(a, lo)) * PX)}px"></div>`; }).join(''); } }
+    if (today && S.tl.ok) { const t = S.tl.map.get(String(r.wd || r.nice)); if (t) { const base = toAbs(iso, 0, tz); real = t.ivs.map(iv => { const a = (iv[0] - base) / 60000, b = (iv[1] - base) / 60000; if (b < lo || a > hi) return ''; return `<div class="as-gr" style="left:${(Math.max(a, lo) - lo) * PX}px;width:${Math.max(1, (Math.min(b, hi) - Math.max(a, lo)) * PX)}px"></div>`; }).join(''); } }
     const ck = r.conn.k, late = ck === 'LATE' || ck === 'MISSING';
     return `<div class="as-grow"><div class="as-gname" title="${esc(r.name)} (${r.nice})"><span class="as-gdot" style="background:${(CONN[ck] || CONN.NA).color}"></span>${esc(r.name || r.nice)}${late ? ` <b style="color:#b91c1c">${ck === 'LATE' ? '+' + r.conn.delta + "'" : '∅'}</b>` : ''}</div>
       <div class="as-gtrack" style="width:${W}px">${grid}${blocks}${real ? `<div class="as-greal">${real}</div>` : ''}${nowLine}</div></div>`;
