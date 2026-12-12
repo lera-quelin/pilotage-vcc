@@ -79,7 +79,7 @@
 <body class="bg-slate-900/5 text-slate-800 min-h-screen flex flex-col antialiased selection:bg-red-500 selection:text-white">
 
 <div class="sticky top-0 z-30 shadow-md">
-<header class="bg-slate-900 text-white border-b border-slate-800">
+<header class="text-white border-b" style="background:#0f2e33; border-color:#1e4a50;">
   <div class="w-full px-4 py-3 flex items-center justify-between gap-4">
     <div class="flex items-center gap-3">
       <svg class="w-8 h-8 drop-shadow-lg" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Concentrix">
@@ -100,11 +100,11 @@
       <span id="status" class="text-[11px] font-semibold px-3 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/30 flex items-center gap-1.5">
         <span class="w-2 h-2 rounded-full bg-amber-400 pulse-dot"></span>Connexion…
       </span>
-      <span id="mode" class="text-[11px] font-medium px-3 py-1 rounded-full bg-slate-800 text-slate-300 border border-slate-700">-</span>
-      <button id="auto-btn" onclick="autoOpen()" class="h-8 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 flex items-center gap-2 text-[11px] font-bold transition shadow-sm" title="Automatisation des statuts (Wrap / Not Accepted → Prêt)">
+      <span id="mode" class="text-[11px] font-medium px-3 py-1 rounded-full text-teal-100 border" style="background:#17454c; border-color:#2a5a62;">-</span>
+      <button id="auto-btn" onclick="autoOpen()" class="h-8 px-3 rounded-lg text-teal-50 border flex items-center gap-2 text-[11px] font-bold transition shadow-sm hover:brightness-125" style="background:#17454c; border-color:#2a5a62;" title="Automatisation des statuts (Wrap / Not Accepted → Prêt)">
         <span id="auto-dot" class="w-2 h-2 rounded-full bg-slate-500"></span>Auto-Prêt
       </button>
-      <button id="refresh" class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 flex items-center justify-center transition shadow-sm active:scale-95 disabled:opacity-50 disabled:cursor-wait" title="Actualiser">↻</button>
+      <button id="refresh" class="w-8 h-8 rounded-lg text-teal-100 border flex items-center justify-center transition shadow-sm hover:brightness-125 active:scale-95 disabled:opacity-50 disabled:cursor-wait" style="background:#17454c; border-color:#2a5a62;" title="Actualiser">↻</button>
     </div>
   </div>
 </header>
