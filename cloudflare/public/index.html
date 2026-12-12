@@ -1608,13 +1608,23 @@ const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&":"&am
 const autoOpen = () => { document.getElementById("auto-modal").classList.remove("hidden"); document.getElementById("auto-modal").classList.add("flex"); autoRender(true); };
 const autoClose = () => { document.getElementById("auto-modal").classList.add("hidden"); document.getElementById("auto-modal").classList.remove("flex"); };
 
+let _autoTouch = 0;   // 🔥 horodatage du dernier clic dans le modal (bloque les re-rendus qui tuent les clics)
 async function autoLoad() {
-  try { if (STATE.automation) { AUTO = STATE.automation; autoPaintBtn(); autoRender(false); } } catch (e) {}
+  try { if (STATE.automation && STATE.automation.config) { AUTO = STATE.automation; autoPaintBtn(); autoRender(false); } } catch (e) {}
 }
 async function autoPost(patch) {
   try {
     const res = await fetch(API_BASE + "/automation", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) });
-    if (res.ok) AUTO = await res.json();
+    if (res.ok) {
+      // 🔥 Le Worker ne renvoie que {ok:true} : on applique le patch localement au lieu d'écraser AUTO
+      // (l'ancien code faisait AUTO = await res.json() → AUTO devenait {ok:true} → le modal plantait au re-rendu)
+      if (AUTO && AUTO.config) {
+        if (patch.resume) AUTO.paused = "";
+        else if (patch.forget_release_template) { if (AUTO.release_template) AUTO.release_template.learned = false; }
+        else Object.assign(AUTO.config, patch);
+      }
+      toast("Réglage enregistré ✓", "ok", 2000);
+    }
     else toast("Réglage non persistable en ligne (endpoint Worker /automation manquant)", "warn", 4000);
   } catch (e) { toast("Réglage non persistable en ligne (endpoint Worker /automation manquant)", "warn", 4000); }
   autoPaintBtn(); autoRender(true);
@@ -1634,7 +1644,9 @@ function autoSwitch(id, checked, label, sub) {
 }
 function autoRender(force) {
   const modal = document.getElementById("auto-modal");
-  if (!AUTO || modal.classList.contains("hidden")) return;
+  if (!AUTO || !AUTO.config || modal.classList.contains("hidden")) return;
+  // 🔥 Ne pas reconstruire le modal juste après un clic (sinon le bouton disparaît entre press et release)
+  if (!force && Date.now() - _autoTouch < 4000) return;
   const ae = document.activeElement;
   if (!force && ae && modal.contains(ae) && ["INPUT", "SELECT"].includes(ae.tagName)) return;   // ne pas écraser une saisie
   const c = AUTO.config, t = AUTO.release_template, pend = AUTO.pending || {};
@@ -1706,6 +1718,11 @@ function autoRender(force) {
   if ($("auto-resume")) $("auto-resume").onclick = () => autoPost({ resume: true });
   if ($("auto-forget")) $("auto-forget").onclick = () => autoPost({ forget_release_template: true });
 }
+// 🔥 Trace tout clic dans le modal (capture) : le re-rendu auto attend alors 4 s, le temps que le clic aboutisse
+document.addEventListener("click", (e) => {
+  const m = document.getElementById("auto-modal");
+  if (m && !m.classList.contains("hidden") && m.contains(e.target)) _autoTouch = Date.now();
+}, true);
 autoLoad(); setInterval(autoLoad, 3000);
 
 /* ═══ Onglet Comp&eacute;tences : vue d'ensemble (sans clic) + traitement phone/mail ═══ */
