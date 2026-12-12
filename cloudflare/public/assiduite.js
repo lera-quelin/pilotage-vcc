@@ -1,0 +1,1057 @@
+/* ═══════════════════════════════════════════════════════════════════════
+   CHECK ASSIDUITÉ — planning (Horaire Agent) × effectif (Profil Agent) × Timelines Vonage
+   - Lit les 2 fichiers xlsx (racine GitHub ou import manuel), clé mensuelle MMYYYY
+   - Reproduit la logique des requêtes Power Query de l'utilisateur
+   - Compare l'heure de 1ère connexion (timelines du jour) à l'heure de début planifiée
+   ═══════════════════════════════════════════════════════════════════════ */
+(function () {
+'use strict';
+
+/* ───────────────────────── 1. MAPPING DES TAGS ABSENCES ───────────────────────── */
+const FLASH_ABS_TAG_MAPPING = {
+  "training": { obs: "FIM", com: "FC" },
+  "training i": { obs: "FIM", com: "FC" },
+  "training 1": { obs: "FIM", com: "FC" },
+  "initiative training": { obs: "FIM", com: "FC" },
+  "initiative training 1": { obs: "FIM", com: "FC" },
+  "libre": { obs: "DO", com: "DO" },
+  "open time": { obs: "PROD", com: "PROD" },
+  "email online": { obs: "PROD", com: "PROD" },
+  "conge paye": { obs: "CONGE", com: "PLANIFIE" },
+  "recherche emploi demission": { obs: "DO", com: "DEMISSIONNAIRE" },
+  "demission": { obs: "DEMISSION", com: "DEMISSION" },
+  "retard": { obs: "RE", com: "RE" },
+  "no call/no show": { obs: "NON PRESENTE", com: "NON PRESENTE" },
+  "depart anticipe autorise": { obs: "DA", com: "AUTORISE" },
+  "maladie": { obs: "ABS JUST", com: "MALADIE" },
+  "retard navette": { obs: "RE", com: "NAVETTE" },
+  "extra hours": { obs: "PROD", com: "HEURE SUP" },
+  "consultation medicale": { obs: "CONSULTATION MEDICALE", com: "CONSULTATION MEDICALE" },
+  "conge enfant malade remunere": { obs: "CONGE", com: "ENFANT MALADE" },
+  "absence justifiee": { obs: "ABS", com: "JUSTIFIE" },
+  "conge allaitement": { obs: "PROD", com: "ALLAITEMENT" },
+  "absence remuneree": { obs: "ABS", com: "JUSTIFIE" },
+  "conge sans solde": { obs: "CONGE", com: "SANS SOLDE" },
+  "unscheduled": { obs: "NON PLANIFIE", com: "NON PLANIFIE" },
+  "jour ferie": { obs: "FERIE", com: "PLANIFIE" },
+  "back office 1": { obs: "PROD", com: "PROD" },
+  "coaching 1:1": { obs: "PROD", com: "PROD" },
+  "voice 1": { obs: "PROD", com: "PROD" },
+  "email 3": { obs: "PROD", com: "PROD" },
+  "conge maternite": { obs: "CONGE", com: "MATERNITE" },
+  "conge exceptionnel remunere": { obs: "CONGE", com: "EXCEPTIONNEL" },
+  "conge pour demenagement": { obs: "CONGE", com: "DEMENAGEMENT" },
+  "conge proche aidant remunere": { obs: "CONGE", com: "PROCHE AIDANT" },
+  "conge rentree scolaire": { obs: "CONGE", com: "RENTRE SCOLAIRE" },
+  "voice 2": { obs: "PROD", com: "PROD" },
+  "voice 3": { obs: "PROD", com: "PROD" },
+  "voice 4": { obs: "PROD", com: "PROD" },
+  "voice 5": { obs: "PROD", com: "PROD" },
+  "voice 6": { obs: "PROD", com: "PROD" },
+  "voice 9": { obs: "PROD", com: "PROD" },
+  "voice 10": { obs: "PROD", com: "PROD" },
+  "voice 11": { obs: "PROD", com: "PROD" },
+  "voice 12": { obs: "PROD", com: "PROD" },
+  "voice 13": { obs: "PROD", com: "PROD" },
+  "voice 14": { obs: "PROD", com: "PROD" },
+  "assistance": { obs: "PROD", com: "PROD" },
+  "back office": { obs: "PROD", com: "PROD" },
+  "depart anticipe non autorise": { obs: "DA", com: "NON AUTORISE" },
+  "chat online": { obs: "PROD", com: "PROD" },
+  "chat 1": { obs: "PROD", com: "PROD" },
+  "email 1": { obs: "PROD", com: "PROD" },
+  "wfo": { obs: "PROD", com: "PROD" },
+  "recuperation": { obs: "RECUP", com: "RECUP" },
+  "abandon de poste": { obs: "AP", com: "AP" },
+  "form. initiale": { obs: "FIM", com: "FIM/FC" },
+  "form initiale": { obs: "FIM", com: "FIM/FC" },
+  "break": { obs: "PROD", com: "PROD" },
+  "conge deces": { obs: "CONGE", com: "DECES" },
+  "med w/o": { obs: "VISITE MEDICALE", com: "VISITE MEDICALE" },
+  "retard non justifie": { obs: "RE", com: "NON JUSTIFIE" },
+  "mise a pied": { obs: "MISE A PIED", com: "MISE A PIED" },
+  "igh": { obs: "DESTAFFING", com: "DESTAFFING" },
+  "disponibilite": { obs: "DISPONIBILITE", com: "DISPONIBILITE" },
+  "conge exhumation": { obs: "CONGE", com: "EXHUMATION" },
+  "conge circoncision": { obs: "CONGE", com: "CIRCONCISION" },
+  "conge mariage salarie": { obs: "CONGE", com: "MARIAGE SALARIE" },
+  "conge paternite": { obs: "CONGE", com: "PATERNITE" }
+};
+
+/* Activités rencontrées dans les fichiers réels mais absentes du mapping fourni (pauses / activités productives) */
+const EXTRA_MAPPING = { "lunch": { obs: "PROD", com: "PROD" }, "sme support": { obs: "PROD", com: "PROD" } };
+
+/* Familles de statut du jour (regroupement des tags OBS) */
+const FAMILIES = {
+  PROD:      { label: 'Planifié PROD',        short: 'Planifiés', color: '#10b981', soft: '#d1fae5', text: '#047857', order: 1 },
+  FORM:      { label: 'Formation',            short: 'Formation', color: '#8b5cf6', soft: '#ede9fe', text: '#6d28d9', order: 2 },
+  DO:        { label: 'Day Off',              short: 'Day Off',   color: '#94a3b8', soft: '#e2e8f0', text: '#475569', order: 3 },
+  CONGE:     { label: 'Congé',                short: 'Congés',    color: '#0ea5e9', soft: '#e0f2fe', text: '#0369a1', order: 4 },
+  FERIE:     { label: 'Jour férié',           short: 'Fériés',    color: '#f59e0b', soft: '#fef3c7', text: '#b45309', order: 5 },
+  RECUP:     { label: 'Récupération',         short: 'Récup',     color: '#14b8a6', soft: '#ccfbf1', text: '#0f766e', order: 6 },
+  ABS_J:     { label: 'Absence justifiée',    short: 'Abs. just.', color: '#f97316', soft: '#ffedd5', text: '#c2410c', order: 7 },
+  ABS_NJ:    { label: 'Absence non justifiée',short: 'Abs. non just.', color: '#ef4444', soft: '#fee2e2', text: '#b91c1c', order: 8 },
+  RETARD:    { label: 'Retard (tag planning)',short: 'Retards',   color: '#eab308', soft: '#fef9c3', text: '#a16207', order: 9 },
+  DEPART:    { label: 'Départ anticipé',      short: 'Départs ant.', color: '#d946ef', soft: '#fae8ff', text: '#a21caf', order: 10 },
+  DEMISSION: { label: 'Démission',            short: 'Démission', color: '#78716c', soft: '#e7e5e4', text: '#44403c', order: 11 },
+  NONPLAN:   { label: 'Non planifié',         short: 'Non planifié', color: '#64748b', soft: '#f1f5f9', text: '#334155', order: 12 },
+  AUTRE:     { label: 'Autre',                short: 'Autre',     color: '#6366f1', soft: '#e0e7ff', text: '#4338ca', order: 13 },
+  NOPLAN:    { label: 'Sans ligne de planning', short: 'Sans planning', color: '#cbd5e1', soft: '#f8fafc', text: '#64748b', order: 14 }
+};
+const OBS_TO_FAM = {
+  'PROD': 'PROD', 'FIM': 'FORM', 'DO': 'DO', 'CONGE': 'CONGE', 'FERIE': 'FERIE', 'RECUP': 'RECUP',
+  'ABS': 'ABS_J', 'ABS JUST': 'ABS_J', 'CONSULTATION MEDICALE': 'ABS_J', 'VISITE MEDICALE': 'ABS_J',
+  'NON PRESENTE': 'ABS_NJ', 'AP': 'ABS_NJ', 'MISE A PIED': 'ABS_NJ',
+  'RE': 'RETARD', 'DA': 'DEPART', 'DEMISSION': 'DEMISSION', 'NON PLANIFIE': 'NONPLAN',
+  'DESTAFFING': 'AUTRE', 'DISPONIBILITE': 'AUTRE'
+};
+/* Priorité en cas d'égalité de durée / absence de durée */
+const FAM_PRIORITY = ['CONGE', 'FERIE', 'ABS_NJ', 'ABS_J', 'DEMISSION', 'DEPART', 'RETARD', 'DO', 'RECUP', 'FORM', 'PROD', 'NONPLAN', 'AUTRE'];
+
+/* Statuts de connexion (comparaison planning ↔ timelines, jour courant) */
+const CONN = {
+  ONTIME:   { label: "À l'heure",       color: '#10b981', soft: '#d1fae5', text: '#047857' },
+  LATE:     { label: 'En retard',       color: '#ef4444', soft: '#fee2e2', text: '#b91c1c' },
+  MISSING:  { label: 'Non connecté',    color: '#be123c', soft: '#ffe4e6', text: '#9f1239' },
+  DUE:      { label: 'Attendu',         color: '#f59e0b', soft: '#fef3c7', text: '#b45309' },
+  UPCOMING: { label: 'À venir',         color: '#38bdf8', soft: '#e0f2fe', text: '#0369a1' },
+  EARLYOUT: { label: 'Déconnecté avant fin', color: '#d946ef', soft: '#fae8ff', text: '#a21caf' },
+  NODATA:   { label: 'Timeline indispo', color: '#94a3b8', soft: '#f1f5f9', text: '#475569' },
+  NA:       { label: '—',               color: '#cbd5e1', soft: '#f8fafc', text: '#94a3b8' }
+};
+
+/* ───────────────────────── 2. UTILITAIRES ───────────────────────── */
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const norm = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+const pad = (n) => String(n).padStart(2, '0');
+const fmtMin = (m) => (m == null || isNaN(m)) ? '—' : `${pad(Math.floor(((m % 1440) + 1440) % 1440 / 60))}:${pad(Math.round(((m % 1440) + 1440) % 1440 % 60))}`;
+const fmtDur = (m) => { if (m == null || isNaN(m)) return '—'; const a = Math.abs(Math.round(m)); const h = Math.floor(a / 60), r = a % 60; return h ? `${h}h${r ? pad(r) : ''}` : `${r} min`; };
+const MONTHS_FR = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+const DAYS_FR = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+const DAYS_SHORT = ['Dim', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam'];
+
+const TZ = { paris: 'Europe/Paris', mada: 'Indian/Antananarivo' };
+
+function tzOffset(tz, ms) {
+  const f = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const p = {}; f.formatToParts(new Date(ms)).forEach(x => { p[x.type] = x.value; });
+  return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - ms;
+}
+/* Instant absolu (ms epoch) pour "dateISO + minutes depuis minuit" exprimé dans le fuseau tz */
+function toAbs(dateISO, minutes, tz) {
+  const [y, m, d] = dateISO.split('-').map(Number);
+  const guess = Date.UTC(y, m - 1, d) + minutes * 60000;
+  let off = tzOffset(tz, guess);
+  const t = guess - off;
+  off = tzOffset(tz, t);
+  return guess - off;
+}
+function todayISO(tz) { return new Date().toLocaleDateString('sv-SE', { timeZone: tz }); }
+function addDays(iso, n) { const [y, m, d] = iso.split('-').map(Number); const t = new Date(Date.UTC(y, m - 1, d + n)); return `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())}`; }
+function monthKeyOf(iso) { return iso.slice(5, 7) + iso.slice(0, 4); }               // "2026-12-12" → "122026"
+function dowOf(iso) { const [y, m, d] = iso.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)).getUTCDay(); }
+function longDate(iso) { const [y, m, d] = iso.split('-').map(Number); return `${DAYS_FR[dowOf(iso)]} ${d} ${MONTHS_FR[m - 1]} ${y}`; }
+
+/* ───────────────────────── 3. CLASSIFICATION DES ACTIVITÉS ───────────────────────── */
+function classify(rawName) {
+  const key = norm(rawName);
+  let map = FLASH_ABS_TAG_MAPPING[key] || EXTRA_MAPPING[key], inferred = false;
+  if (!map) {
+    // Repli : activités non listées dans le mapping → déduction par préfixe (signalée dans les contrôles qualité)
+    if (/^(voice|chat|e-?mail|mail|back office|assistance|appel|call|wfo|coaching|sme|lunch|pause|dejeuner)/.test(key)) map = { obs: 'PROD', com: 'PROD' };
+    else if (/^conge/.test(key)) map = { obs: 'CONGE', com: key.replace(/^conge\s*/, '').toUpperCase() || 'CONGE' };
+    else if (/^(form|training|initiative)/.test(key)) map = { obs: 'FIM', com: 'FC' };
+    else if (/^(absence|abs\b)/.test(key)) map = { obs: 'ABS', com: 'JUSTIFIE' };
+    else if (/^retard/.test(key)) map = { obs: 'RE', com: 'RE' };
+    if (map) inferred = true;
+  }
+  if (!map) return { key, obs: 'INCONNU', com: String(rawName || '').toUpperCase(), fam: 'AUTRE', mapped: false, inferred: false };
+  return { key, obs: map.obs, com: map.com, fam: OBS_TO_FAM[map.obs] || 'AUTRE', mapped: !inferred, inferred };
+}
+
+/* ───────────────────────── 4. PARSING (réplique des requêtes Power Query) ───────────────────────── */
+function parseDateCell(v) {
+  if (v == null || v === '') return null;
+  if (v instanceof Date && !isNaN(v)) return `${v.getFullYear()}-${pad(v.getMonth() + 1)}-${pad(v.getDate())}`;
+  if (typeof v === 'number') {
+    if (v < 20000) return null;
+    const t = new Date(Math.round((v - 25569) * 86400000));         // serial Excel → UTC
+    return `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())}`;
+  }
+  const s = norm(v);
+  let m = s.match(/(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})/);
+  if (m) { const y = m[3].length === 2 ? 2000 + +m[3] : +m[3]; return `${y}-${pad(+m[2])}-${pad(+m[1])}`; }
+  m = s.match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return `${m[1]}-${pad(+m[2])}-${pad(+m[3])}`;
+  m = s.match(/(\d{1,2})\s+([a-z]+)\.?\s+(\d{4})/);
+  if (m) {
+    const mi = MONTHS_FR.findIndex(x => norm(x).startsWith(m[2].slice(0, 3)));
+    if (mi >= 0) return `${m[3]}-${pad(mi + 1)}-${pad(+m[1])}`;
+  }
+  return null;
+}
+function parseTimeCell(v) {                                           // → minutes depuis minuit | null
+  if (v == null || v === '') return null;
+  if (v instanceof Date && !isNaN(v)) return v.getHours() * 60 + v.getMinutes();
+  if (typeof v === 'number') { const fr = v - Math.floor(v); return Math.round(fr * 1440) % 1440; }
+  const m = String(v).match(/(\d{1,2})\s*[:hH]\s*(\d{2})/);
+  if (m) return (+m[1]) * 60 + (+m[2]);
+  const m2 = String(v).match(/^\s*(\d{1,2})\s*[hH]\s*$/);
+  return m2 ? (+m2[1]) * 60 : null;
+}
+const cellStr = (v) => (v == null ? null : (typeof v === 'string' ? (v.trim() === '' ? null : v) : String(v)));
+
+/* rows = tableau 2D (lignes × colonnes) d'une feuille. Retourne {rows, info} */
+function parseHoraireRows(rows, info) {
+  info = info || { shift: 0 };
+  // Auto-calage des colonnes : "Date" attendu en 3ᵉ colonne (Column3 de la requête PQ)
+  let off = 0;
+  for (let r = 0; r < Math.min(rows.length, 60); r++) {
+    const row = rows[r] || [];
+    const iDate = row.findIndex(c => norm(c) === 'date');
+    if (iDate >= 0 && row.slice(iDate + 1, iDate + 4).some(c => norm(c) === 'debut')) { off = iDate - 2; break; }
+  }
+  if (off !== 0) info.shift = off;
+  const col = (row, n) => row[n - 1 + off];                            // n = numéro Column{n}
+  const out = [];
+  let curDate = null, curC2 = null, curProj = null;
+  for (const row of rows) {
+    if (!row) continue;
+    let c2 = cellStr(col(row, 2));
+    let date = col(row, 3), ds = col(row, 4), fs = col(row, 5), act = cellStr(col(row, 7)), da = col(row, 8), fa = col(row, 11);
+    // Remplacements "Date" / "Début" / "Fin" (lignes d'en-tête) → null
+    if (norm(date) === 'date') date = null;
+    if (norm(ds) === 'debut') ds = null;
+    if (norm(fs) === 'fin') fs = null;
+    if (norm(da) === 'debut') da = null;
+    if (norm(fa) === 'fin') fa = null;
+    // Remarque → Projet (14 premiers caractères, comme le PQ), rempli vers le bas
+    if (c2 && c2.includes('Remarque:')) { curProj = c2.replace(/^.*?Remarque:\s*/, '').trim() || null; }
+    else if (c2) { curC2 = c2; }                                       // identité agent (remplie vers le bas)
+    const dparsed = parseDateCell(date);
+    if (dparsed) curDate = dparsed;
+    else if (date != null && String(date).trim() !== '' && norm(date) !== 'date') { /* date illisible : ignorée */ }
+    if (curDate == null || curC2 == null) continue;                    // Lignes filtrées : [Date] <> null
+    if (curC2.includes('Administration, IEX Platform')) continue;
+    // Ligne vide (aucun shift / activité) → supprimée
+    // Cas réel : « Libre » (jour off) est écrit dans la colonne Début du shift, sans ligne d'activité
+    if (!act && typeof ds === 'string' && ds.trim() && parseTimeCell(ds) == null) { act = ds.trim(); ds = null; }
+    const dsM = parseTimeCell(ds), fsM = parseTimeCell(fs), daM = parseTimeCell(da), faM = parseTimeCell(fa);
+    if (dsM == null && fsM == null && !act && daM == null && faM == null) continue;
+    // Identité : texte avant le 1er chiffre ignoré, puis Nice ID (chiffres) puis nom
+    const m = curC2.match(/^(\D*)(\d+)(.*)$/s);
+    if (!m) continue;
+    out.push({ proj: curProj, nice: String(+m[2]), agent: m[3].replace(/^[\s:\-–]+/, '').trim(), date: curDate, ds: dsM, fs: fsM, act, da: daM, fa: faM });
+  }
+  return out;
+}
+
+function parseProfilRows(rows) {
+  const out = [];
+  let agentLine = null;
+  for (const row of rows) {
+    if (!row) continue;
+    const cells = row.slice(0, 4).map(cellStr);
+    const idCell = cells.find(c => c && c.includes('ID personnel:'));
+    const agCell = cells.find(c => c && c.includes('Agent:'));
+    if (agCell) agentLine = agCell;
+    if (!idCell || !agentLine) continue;
+    const wdm = idCell.slice(idCell.indexOf('ID personnel:') + 13).match(/\d+/);
+    const am = agentLine.slice(agentLine.indexOf('Agent:') + 6).match(/(\d+)(\D*)/);
+    if (!am) continue;
+    if (/Administration, IEX Platform/i.test(agentLine)) continue;
+    out.push({ nice: String(+am[1]), wd: wdm ? wdm[0] : '', name: (am[2] || '').replace(/[\s:\-–]+$/, '').trim() });
+  }
+  return out;
+}
+
+/* Détection automatique du type de fichier d'après son contenu */
+function detectKind(sheetsRows) {
+  let prof = 0, hor = 0;
+  for (const rows of sheetsRows) {
+    for (let r = 0; r < Math.min(rows.length, 300); r++) {
+      const row = rows[r] || [];
+      for (let c = 0; c < Math.min(row.length, 6); c++) {
+        const v = row[c]; if (typeof v !== 'string') continue;
+        if (v.includes('ID personnel:')) prof++;
+        if (norm(v) === 'date') { if ((row.slice(c + 1, c + 4) || []).some(x => norm(x) === 'debut')) hor++; }
+      }
+    }
+  }
+  if (prof > 0 && prof >= hor) return 'profil';
+  if (hor > 0) return 'horaire';
+  return 'inconnu';
+}
+
+/* ───────────────────────── 5. CONSTRUCTION DE L'INDEX JOURNALIER ───────────────────────── */
+function buildPlan(rawRows, label) {
+  const unmapped = new Map(), inferred = new Map();
+  const seen = new Set(), byDate = new Map();
+  let dup = 0;
+  for (const r of rawRows) {
+    const k = [r.nice, r.date, r.ds, r.fs, r.act, r.da, r.fa].join('|');
+    if (seen.has(k)) { dup++; continue; } seen.add(k);
+    let dm = byDate.get(r.date); if (!dm) { dm = new Map(); byDate.set(r.date, dm); }
+    let rec = dm.get(r.nice);
+    if (!rec) { rec = { nice: r.nice, name: r.agent, proj: r.proj, date: r.date, shiftS: null, shiftE: null, segs: [] }; dm.set(r.nice, rec); }
+    if (!rec.name && r.agent) rec.name = r.agent;
+    if (!rec.proj && r.proj) rec.proj = r.proj;
+    if (rec.shiftS == null && r.ds != null) rec.shiftS = r.ds;
+    if (rec.shiftE == null && r.fs != null) rec.shiftE = r.fs;
+    if (r.act) {
+      const c = classify(r.act);
+      if (!c.mapped && !c.inferred) { const e = unmapped.get(c.key) || { name: r.act, n: 0 }; e.n++; unmapped.set(c.key, e); }
+      if (c.inferred) { const e = inferred.get(c.key) || { name: r.act, n: 0, as: c.obs + '/' + c.com }; e.n++; inferred.set(c.key, e); }
+      let s = r.da, e = r.fa;
+      if (s != null && e != null && e <= s) e += 1440;                 // activité à cheval sur minuit
+      rec.segs.push({ act: r.act, key: c.key, obs: c.obs, com: c.com, fam: c.fam, s, e });
+    }
+  }
+  for (const dm of byDate.values()) for (const rec of dm.values()) finalizeDay(rec);
+  return { byDate, unmapped, inferred, dup, label, rows: rawRows.length };
+}
+
+function finalizeDay(rec) {
+  rec.segs.sort((a, b) => (a.s ?? 9999) - (b.s ?? 9999));
+  const dur = {}; let any = false;
+  for (const s of rec.segs) { if (s.s != null && s.e != null) { dur[s.fam] = (dur[s.fam] || 0) + (s.e - s.s); any = true; } }
+  const fams = [...new Set(rec.segs.map(s => s.fam))];
+  let primary;
+  if (!fams.length) primary = 'NONPLAN';
+  else if (any) {
+    const maxv = Math.max(...fams.map(f => dur[f] || 0));
+    const cands = fams.filter(f => (dur[f] || 0) === maxv);
+    primary = cands.includes('PROD') ? 'PROD' : FAM_PRIORITY.find(f => cands.includes(f)) || cands[0];
+  } else primary = FAM_PRIORITY.find(f => fams.includes(f)) || fams[0];
+  rec.fam = primary;
+  rec.flags = fams.filter(f => f !== primary && f !== 'PROD' && f !== 'DO');   // familles partielles (ex. congé partiel)
+  const pseg = rec.segs.filter(s => s.fam === primary);
+  const mainSeg = pseg.slice().sort((a, b) => ((b.e ?? 0) - (b.s ?? 0)) - ((a.e ?? 0) - (a.s ?? 0)))[0] || rec.segs[0];
+  if (primary === 'PROD') {                                              // activité principale = tag du premier segment non-PROD notable sinon "PROD"
+    const sp = rec.segs.find(x => x.fam === 'PROD' && x.com !== 'PROD');   // ex. ALLAITEMENT, HEURE SUP
+    rec.obs = 'PROD'; rec.com = sp ? sp.com : 'PROD';
+  } else { rec.obs = mainSeg ? mainSeg.obs : '—'; rec.com = mainSeg ? mainSeg.com : '—'; }
+  rec.actMain = mainSeg ? mainSeg.act : '';
+  // Début / fin de shift : valeurs du fichier, sinon min/max des segments productifs
+  const prodLike = rec.segs.filter(s => (s.fam === 'PROD' || s.fam === 'FORM') && s.s != null);
+  if (rec.shiftS == null && prodLike.length) rec.shiftS = Math.min(...prodLike.map(s => s.s));
+  if (rec.shiftE == null && prodLike.length) { rec.shiftE = Math.max(...prodLike.map(s => s.e)); }
+  if (rec.shiftS != null && rec.shiftE != null && rec.shiftE <= rec.shiftS) rec.shiftE += 1440;
+  rec.prodMin = dur.PROD || 0;
+  rec.planned = primary === 'PROD';
+}
+
+/* ───────────────────────── 6. ÉTAT & CONFIG ───────────────────────── */
+const CFG_KEY = 'assid_cfg_v1';
+const DEFAULT_CFG = { owner: '', repo: 'pilotage-vcc', branch: 'main', token: '', tz: 'paris', tol: 5 };
+function loadCfg() { try { return Object.assign({}, DEFAULT_CFG, JSON.parse(localStorage.getItem(CFG_KEY) || '{}')); } catch (e) { return Object.assign({}, DEFAULT_CFG); } }
+function saveCfg() { try { localStorage.setItem(CFG_KEY, JSON.stringify(S.cfg)); } catch (e) { /* stockage indisponible */ } }
+
+const S = {
+  cfg: loadCfg(),
+  date: null,
+  plans: new Map(),        // monthKey → plan
+  profils: new Map(),      // monthKey → Map(nice → {nice, wd, name})
+  profilAny: null,         // profil importé manuellement (valable pour tous les mois sans profil dédié)
+  src: new Map(),          // monthKey → {horaire:{name,at,from}, profil:{...}, error}
+  loading: new Set(),
+  filters: { q: '', fam: new Set(), act: new Set(), obs: new Set(), com: new Set(), proj: new Set(), conn: new Set(), from: '', to: '', flagged: false },
+  view: 'table', sort: { k: 'start', d: 1 }, expanded: new Set(),
+  tl: { ts: null, map: new Map(), ok: false, age: null, err: '' },
+  built: false, lastRenderKey: ''
+};
+const tzName = () => TZ[S.cfg.tz] || TZ.paris;
+
+/* ───────────────────────── 7. CHARGEMENT DES FICHIERS ───────────────────────── */
+let xlsxPromise = null;
+function loadXLSX() {
+  if (window.XLSX) return Promise.resolve(window.XLSX);
+  if (xlsxPromise) return xlsxPromise;
+  xlsxPromise = new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+    s.onload = () => res(window.XLSX); s.onerror = () => { xlsxPromise = null; rej(new Error('Bibliothèque SheetJS inaccessible')); };
+    document.head.appendChild(s);
+  });
+  return xlsxPromise;
+}
+async function workbookRows(buf) {
+  const X = await loadXLSX();
+  const wb = X.read(buf, { type: 'array', cellDates: false });
+  return wb.SheetNames.map(n => {
+    const ws = wb.Sheets[n];
+    const ref = X.utils.decode_range(ws['!ref'] || 'A1:A1');
+    return X.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null, range: { s: { r: 0, c: 0 }, e: { r: ref.e.r, c: Math.max(ref.e.c, 12) } } });
+  });
+}
+async function ingestBuffer(buf, name, mk, from) {
+  const sheets = await workbookRows(buf);
+  const kind = detectKind(sheets);
+  if (kind === 'horaire') {
+    const info = { shift: 0 }; let all = [];
+    for (const rows of sheets) all = all.concat(parseHoraireRows(rows, info));
+    const plan = buildPlan(all, name); plan.shift = info.shift;
+    // mois réel d'après les dates si la clé n'est pas imposée
+    const mks = {}; all.forEach(r => { const k = monthKeyOf(r.date); mks[k] = (mks[k] || 0) + 1; });
+    const real = Object.keys(mks).sort((a, b) => mks[b] - mks[a])[0];
+    const key = mk || real || monthKeyOf(S.date);
+    S.plans.set(key, plan);
+    setSrc(key, 'horaire', { name, from, at: Date.now(), rows: all.length });
+    return { kind, key, n: all.length };
+  }
+  if (kind === 'profil') {
+    const arr = []; sheets.forEach(rows => arr.push(...parseProfilRows(rows)));
+    const map = new Map(); arr.forEach(p => map.set(p.nice, p));
+    const m = String(name).match(/(\d{2})(\d{4})/);
+    const key = mk || (m ? m[1] + m[2] : null);
+    if (key) S.profils.set(key, map); else S.profilAny = map;
+    setSrc(key || monthKeyOf(S.date), 'profil', { name, from, at: Date.now(), rows: map.size });
+    return { kind, key, n: map.size };
+  }
+  throw new Error(`Structure non reconnue dans « ${name} » (ni horaire agent, ni profil agent)`);
+}
+function setSrc(key, kind, info) { const o = S.src.get(key) || {}; o[kind] = info; delete o.error; S.src.set(key, o); }
+
+async function ghList() {
+  const { owner, repo, branch, token } = S.cfg;
+  if (!owner || !repo) throw new Error('Dépôt GitHub non configuré (⚙ Paramètres)');
+  const headers = { Accept: 'application/vnd.github+json' };
+  if (token) headers.Authorization = 'Bearer ' + token;
+  const r = await fetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/?ref=${encodeURIComponent(branch || 'main')}`, { headers, cache: 'no-store' });
+  if (!r.ok) throw new Error(r.status === 404 ? 'Dépôt introuvable (privé ? ajouter un token dans ⚙)' : r.status === 403 ? 'Limite API GitHub atteinte (réessayer plus tard ou ajouter un token)' : 'GitHub HTTP ' + r.status);
+  return (await r.json()).filter(f => f.type === 'file' && /\.xlsx$/i.test(f.name));
+}
+async function ghDownload(item) {
+  const { token } = S.cfg;
+  let r;
+  if (token) r = await fetch(item.url, { headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github.raw+json' }, cache: 'no-store' });
+  else r = await fetch(item.download_url, { cache: 'no-store' });
+  if (!r.ok) throw new Error(`Téléchargement « ${item.name} » : HTTP ${r.status}`);
+  return r.arrayBuffer();
+}
+async function loadMonth(mk, force) {
+  if (S.loading.has(mk)) return;
+  if (!force && (S.plans.has(mk) || (S.src.get(mk) || {}).error)) return;
+  S.loading.add(mk); paintStatus();
+  try {
+    const files = await ghList();
+    const key = mk;
+    const horaire = files.find(f => /horaire/i.test(f.name) && f.name.includes(key));
+    const profil = files.find(f => /profil|profile/i.test(f.name) && f.name.includes(key));
+    if (!horaire) throw new Error(`Aucun fichier « horaire » contenant la clé ${key} à la racine du dépôt`);
+    await ingestBuffer(await ghDownload(horaire), horaire.name, key, 'GitHub');
+    if (profil) await ingestBuffer(await ghDownload(profil), profil.name, key, 'GitHub');
+    else { const o = S.src.get(key) || {}; o.profilMissing = true; S.src.set(key, o); }
+  } catch (e) {
+    const o = S.src.get(mk) || {}; o.error = e.message; S.src.set(mk, o);
+  } finally { S.loading.delete(mk); render(); }
+}
+
+/* ───────────────────────── 8. TIMELINES VONAGE (jour courant) + ARCHIVE LOCALE ───────────────────────── */
+const ARC_PREFIX = 'assid_arr_';
+function syncTimelines() {
+  const T = (typeof STATE !== 'undefined') ? STATE.agent_timelines : null;
+  if (!T || !Array.isArray(T.agents)) { S.tl.ok = false; S.tl.err = T && T.error ? T.error : 'Timelines non reçues du collector'; return false; }
+  const stamp = T.server_ts || 0;
+  S.tl.ok = true; S.tl.err = T.api_error || '';
+  S.tl.age = stamp ? (Date.now() / 1000 - stamp) : null;
+  if (S.tl.ts === stamp && S.tl.map.size) return false;
+  S.tl.ts = stamp;
+  const map = new Map();
+  for (const a of T.agents) {
+    const evs = (a.timeline || []).filter(e => !e.lo && e.s);
+    if (!evs.length) continue;
+    const ivs = evs.map(e => { const s = Date.parse(e.s); return [s, s + (e.d || 0)]; }).filter(x => !isNaN(x[0]));
+    if (!ivs.length) continue;
+    ivs.sort((x, y) => x[0] - y[0]);
+    map.set(String(a.agentId), { first: ivs[0][0], last: Math.max(...ivs.map(x => x[1])), ivs, sum: a.summary || {}, name: a.name });
+  }
+  S.tl.map = map;
+  archiveToday(map);
+  return true;
+}
+function archiveToday(map) {
+  try {
+    const d = todayISO(tzName()); const key = ARC_PREFIX + d;
+    const cur = JSON.parse(localStorage.getItem(key) || '{}');
+    let ch = false;
+    map.forEach((v, id) => { if (cur[id] == null || v.first < cur[id]) { cur[id] = v.first; ch = true; } });   // 1ère connexion conservée
+    if (ch) localStorage.setItem(key, JSON.stringify(cur));
+    // purge > 60 jours
+    const lim = addDays(d, -60);
+    for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (k && k.startsWith(ARC_PREFIX) && k.slice(ARC_PREFIX.length) < lim) localStorage.removeItem(k); }
+  } catch (e) { /* quota / stockage désactivé */ }
+}
+function archiveFor(iso) { try { const v = localStorage.getItem(ARC_PREFIX + iso); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
+
+function liveState(nice) {
+  const a = (typeof STATE !== 'undefined' ? STATE.agents || [] : []).find(x => String(x.agentNumber) === String(nice));
+  if (!a) return null;
+  return { state: a.agentState || '', off: typeof isOffline === 'function' ? isOffline(a.agentState) : false };
+}
+
+/* Statut de connexion d'une ligne (planning ↔ réalité) */
+function connStatus(rec, iso) {
+  if (!rec.planned || rec.shiftS == null) return { k: 'NA' };
+  const tz = tzName(), tol = +S.cfg.tol || 0;
+  const startAbs = toAbs(iso, rec.shiftS, tz), endAbs = rec.shiftE != null ? toAbs(iso, rec.shiftE, tz) : startAbs + 8 * 3600e3;
+  const today = iso === todayISO(tz), now = Date.now();
+  let first = null, last = null, live = null;
+  if (today) {
+    if (!S.tl.ok) return { k: 'NODATA', startAbs, endAbs };
+    const t = S.tl.map.get(String(rec.nice)); if (t) { first = t.first; last = t.last; }
+    live = liveState(rec.nice);
+  } else {
+    const arc = archiveFor(iso);
+    if (!arc) return { k: 'NA', startAbs, endAbs, noArchive: true };
+    first = arc[String(rec.nice)] ?? null;
+    if (first == null) return { k: now > endAbs ? 'MISSING' : 'NA', startAbs, endAbs, archive: true };
+  }
+  if (first != null) {
+    const delta = Math.round((first - startAbs) / 60000);
+    let k = delta <= tol ? 'ONTIME' : 'LATE';
+    if (today && live && live.off && last != null && now < endAbs - tol * 60000 && last < now - 60000) k = (k === 'LATE' ? 'LATE' : 'EARLYOUT');
+    return { k, delta, first, last, startAbs, endAbs, live };
+  }
+  if (now < startAbs) return { k: 'UPCOMING', startAbs, endAbs, wait: Math.round((startAbs - now) / 60000) };
+  if (now <= startAbs + tol * 60000) return { k: 'DUE', startAbs, endAbs };
+  return { k: 'MISSING', startAbs, endAbs, late: Math.round((now - startAbs) / 60000), over: now > endAbs };
+}
+
+/* ───────────────────────── 9. DONNÉES DU JOUR ───────────────────────── */
+function profilFor(mk) { return S.profils.get(mk) || S.profilAny || null; }
+function dayRecords(iso) {
+  const mk = monthKeyOf(iso), plan = S.plans.get(mk), prof = profilFor(mk);
+  const dm = plan ? plan.byDate.get(iso) : null;
+  const out = [];
+  const used = new Set();
+  if (dm) dm.forEach(rec => { used.add(rec.nice); out.push(Object.assign({}, rec, { inProfil: prof ? prof.has(rec.nice) : null, wd: prof && prof.get(rec.nice) ? prof.get(rec.nice).wd : '', name: (prof && prof.get(rec.nice) && prof.get(rec.nice).name) || rec.name })); });
+  if (prof) prof.forEach(p => { if (!used.has(p.nice)) out.push({ nice: p.nice, name: p.name, wd: p.wd, proj: null, date: iso, shiftS: null, shiftE: null, segs: [], fam: 'NOPLAN', flags: [], obs: '—', com: '—', actMain: '', planned: false, inProfil: true, prodMin: 0 }); });
+  out.forEach(r => { r.conn = connStatus(r, iso); });
+  return out;
+}
+
+/* ───────────────────────── 10. FILTRES ───────────────────────── */
+function matches(r, skip) {
+  const f = S.filters;
+  if (skip !== 'q' && f.q) { const q = norm(f.q); if (!(norm(r.name).includes(q) || String(r.nice).includes(q) || String(r.wd || '').includes(q))) return false; }
+  if (skip !== 'fam' && f.fam.size && !f.fam.has(r.fam)) return false;
+  if (skip !== 'act' && f.act.size && !r.segs.some(s => f.act.has(s.key)) ) return false;
+  if (skip !== 'obs' && f.obs.size && !f.obs.has(r.obs)) return false;
+  if (skip !== 'com' && f.com.size && !f.com.has(r.com)) return false;
+  if (skip !== 'proj' && f.proj.size && !f.proj.has(r.proj || '—')) return false;
+  if (skip !== 'conn' && f.conn.size && !f.conn.has(r.conn.k)) return false;
+  if (skip !== 'time') {
+    if (f.from) { const m = hm(f.from); if (r.shiftS == null || r.shiftS < m) return false; }
+    if (f.to) { const m = hm(f.to); if (r.shiftS == null || r.shiftS > m) return false; }
+  }
+  if (skip !== 'flagged' && f.flagged) { if (!(r.flags.length || ['LATE', 'MISSING', 'EARLYOUT'].includes(r.conn.k) || ['ABS_J', 'ABS_NJ', 'RETARD', 'DEPART'].includes(r.fam) || r.inProfil === false)) return false; }
+  return true;
+}
+const hm = (s) => { const m = String(s).match(/(\d{1,2}):(\d{2})/); return m ? +m[1] * 60 + +m[2] : 0; };
+function activeFilterCount() { const f = S.filters; return (f.q ? 1 : 0) + f.fam.size + f.act.size + f.obs.size + f.com.size + f.proj.size + f.conn.size + (f.from ? 1 : 0) + (f.to ? 1 : 0) + (f.flagged ? 1 : 0); }
+
+/* ───────────────────────── 11. RENDU ───────────────────────── */
+const badge = (fam, txt) => { const F = FAMILIES[fam] || FAMILIES.AUTRE; return `<span class="as-badge" style="background:${F.soft};color:${F.text};border-color:${F.color}55">${esc(txt || F.label)}</span>`; };
+const cbadge = (k, txt) => { const C = CONN[k] || CONN.NA; return `<span class="as-badge" style="background:${C.soft};color:${C.text};border-color:${C.color}66">${esc(txt || C.label)}</span>`; };
+
+function buildShell() {
+  const root = $('as-root'); if (!root || S.built) return;
+  root.innerHTML = `
+  <div class="as-card">
+    <div class="as-toolbar">
+      <div class="as-datenav">
+        <button class="as-btn" data-act="prev" title="Jour précédent">◀</button>
+        <input id="as-date" type="date" class="as-input" />
+        <button class="as-btn" data-act="next" title="Jour suivant">▶</button>
+        <button class="as-btn as-btn-dark" data-act="today">Aujourd'hui</button>
+      </div>
+      <div id="as-datelabel" class="as-datelabel"></div>
+      <div class="flex-1"></div>
+      <label class="as-lbl">Fuseau du planning
+        <select id="as-tz" class="as-input"><option value="paris">Paris</option><option value="mada">Madagascar</option></select></label>
+      <label class="as-lbl">Tolérance retard
+        <select id="as-tol" class="as-input">${[0, 1, 2, 3, 5, 10, 15].map(v => `<option value="${v}">${v} min</option>`).join('')}</select></label>
+      <button class="as-btn" data-act="import">⬆ Importer xlsx</button>
+      <button class="as-btn" data-act="reload" title="Recharger les fichiers depuis GitHub">↻ Fichiers</button>
+      <button class="as-btn" data-act="export">⬇ Export CSV</button>
+      <button class="as-btn" data-act="settings">⚙</button>
+      <input id="as-file" type="file" accept=".xlsx,.xls" multiple class="hidden" />
+    </div>
+    <div id="as-strip" class="as-strip"></div>
+    <div id="as-status" class="as-status"></div>
+  </div>
+  <div id="as-kpis"></div>
+  <div id="as-dist" class="as-card"></div>
+  <div class="as-card">
+    <div class="as-filterhead">
+      <div class="as-h">Filtres</div>
+      <input id="as-q" class="as-input as-search" placeholder="🔎 Nom, Nice ID, Workday ID…" />
+      <label class="as-lbl2">Début de shift entre <input id="as-from" type="time" class="as-input" /> et <input id="as-to" type="time" class="as-input" /></label>
+      <label class="as-check"><input id="as-flagged" type="checkbox" /> Anomalies seulement</label>
+      <div class="flex-1"></div>
+      <span id="as-fcount" class="as-pill-count"></span>
+      <button class="as-btn" data-act="clear">✕ Réinitialiser</button>
+    </div>
+    <div id="as-facets" class="as-facets"></div>
+  </div>
+  <div id="as-cover" class="as-card"></div>
+  <div class="as-card">
+    <div class="as-viewhead">
+      <div class="as-tabs" id="as-views">
+        <button data-view="table">▤ Tableau</button>
+        <button data-view="gantt">▭ Grille horaire</button>
+        <button data-view="groups">▦ Par catégorie</button>
+      </div>
+      <div class="flex-1"></div>
+      <span id="as-count" class="as-h2"></span>
+    </div>
+    <div id="as-main"></div>
+  </div>
+  <div id="as-qa" class="as-card"></div>
+  <div id="as-modal" class="hidden"></div>`;
+  $('as-date').value = S.date; $('as-tz').value = S.cfg.tz; $('as-tol').value = String(S.cfg.tol);
+  bind();
+  S.built = true;
+}
+
+function bind() {
+  const root = $('as-root');
+  root.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-act],[data-view],[data-kpi],[data-facet],[data-day],[data-sort],[data-exp],[data-chip]');
+    if (!b) return;
+    if (b.dataset.act) return action(b.dataset.act);
+    if (b.dataset.view) { S.view = b.dataset.view; return render(); }
+    if (b.dataset.kpi) { toggleSet(S.filters.fam, b.dataset.kpi); return render(); }
+    if (b.dataset.facet) { toggleSet(S.filters[b.dataset.facet], b.dataset.val); return render(); }
+    if (b.dataset.day) { setDate(b.dataset.day); return; }
+    if (b.dataset.sort) { const k = b.dataset.sort; S.sort = { k, d: S.sort.k === k ? -S.sort.d : 1 }; return render(); }
+    if (b.dataset.exp) { const k = b.dataset.exp; S.expanded.has(k) ? S.expanded.delete(k) : S.expanded.add(k); return render(); }
+    if (b.dataset.chip) { applyQuick(b.dataset.chip); return; }
+  });
+  $('as-date').addEventListener('change', (e) => e.target.value && setDate(e.target.value));
+  $('as-tz').addEventListener('change', (e) => { S.cfg.tz = e.target.value; saveCfg(); render(); });
+  $('as-tol').addEventListener('change', (e) => { S.cfg.tol = +e.target.value; saveCfg(); render(); });
+  $('as-q').addEventListener('input', (e) => { S.filters.q = e.target.value; render(true); });
+  $('as-from').addEventListener('change', (e) => { S.filters.from = e.target.value; render(); });
+  $('as-to').addEventListener('change', (e) => { S.filters.to = e.target.value; render(); });
+  $('as-flagged').addEventListener('change', (e) => { S.filters.flagged = e.target.checked; render(); });
+  $('as-file').addEventListener('change', async (e) => {
+    const files = [...e.target.files]; e.target.value = '';
+    const msgs = [];
+    for (const f of files) {
+      try {
+        const r = await ingestBuffer(await f.arrayBuffer(), f.name, null, 'Import manuel');
+        msgs.push(`${f.name} → ${r.kind} (${r.n} lignes${r.key ? ', clé ' + r.key : ''})`);
+        if (r.kind === 'horaire' && r.key && !S.plans.has(monthKeyOf(S.date))) { const mk = r.key; const first = [...S.plans.get(mk).byDate.keys()].sort()[0]; if (first && monthKeyOf(S.date) !== mk) S.date = first; }
+      } catch (err) { msgs.push(`${f.name} : ${err.message}`); }
+    }
+    $('as-date').value = S.date; toast(msgs.join(' · '), 'info', 6000); render();
+  });
+}
+function toggleSet(set, v) { set.has(v) ? set.delete(v) : set.add(v); }
+function toast(m, t, d) { if (typeof window.toast === 'function') window.toast(m, t || 'info', d || 4000); else console.log(m); }
+
+function setDate(iso) { S.date = iso; S.expanded.clear(); const el = $('as-date'); if (el) el.value = iso; loadMonth(monthKeyOf(iso)); render(); }
+function action(a) {
+  if (a === 'prev') return setDate(addDays(S.date, -1));
+  if (a === 'next') return setDate(addDays(S.date, 1));
+  if (a === 'today') return setDate(todayISO(tzName()));
+  if (a === 'import') return $('as-file').click();
+  if (a === 'reload') { S.plans.delete(monthKeyOf(S.date)); S.src.delete(monthKeyOf(S.date)); return loadMonth(monthKeyOf(S.date), true); }
+  if (a === 'export') return exportCSV();
+  if (a === 'settings') return openSettings();
+  if (a === 'clear') { Object.keys(S.filters).forEach(k => { const v = S.filters[k]; if (v instanceof Set) v.clear(); else if (typeof v === 'boolean') S.filters[k] = false; else S.filters[k] = ''; }); ['as-q', 'as-from', 'as-to'].forEach(i => $(i).value = ''); $('as-flagged').checked = false; return render(); }
+  if (a === 'closemodal') { $('as-modal').classList.add('hidden'); return; }
+  if (a === 'savecfg') {
+    ['owner', 'repo', 'branch', 'token'].forEach(k => { S.cfg[k] = ($('cfg-' + k).value || '').trim(); });
+    saveCfg(); $('as-modal').classList.add('hidden'); S.src.clear(); S.plans.clear(); S.profils.clear(); loadMonth(monthKeyOf(S.date), true); return;
+  }
+}
+function applyQuick(chip) {
+  const f = S.filters;
+  ['fam', 'act', 'obs', 'com', 'proj', 'conn'].forEach(k => f[k].clear());
+  f.flagged = false; $('as-flagged').checked = false;
+  const set = (k, ...v) => v.forEach(x => f[k].add(x));
+  switch (chip) {
+    case 'all': break;
+    case 'prod': set('fam', 'PROD'); break;
+    case 'conge': set('fam', 'CONGE'); break;
+    case 'do': set('fam', 'DO'); break;
+    case 'abs': set('fam', 'ABS_J', 'ABS_NJ'); break;
+    case 'late': set('conn', 'LATE'); break;
+    case 'missing': set('conn', 'MISSING'); break;
+    case 'noplan': set('fam', 'NOPLAN'); break;
+    case 'anom': f.flagged = true; $('as-flagged').checked = true; break;
+  }
+  render();
+}
+
+function openSettings() {
+  const m = $('as-modal');
+  m.className = 'as-modalbg';
+  m.innerHTML = `<div class="as-modalbox">
+    <div class="as-h" style="font-size:14px">⚙ Paramètres — sources des fichiers</div>
+    <p class="as-note">Les fichiers <b>Horaire Agent</b> et <b>Profil Agent</b> (.xlsx) sont lus à la racine du dépôt GitHub : le nom doit contenir <b>horaire</b> / <b>profil</b> et la clé du mois (ex. <code>122026</code>). Le fichier du mois affiché est chargé automatiquement.</p>
+    <div class="as-grid2">
+      <label class="as-lbl">Propriétaire GitHub<input id="cfg-owner" class="as-input" value="${esc(S.cfg.owner)}" placeholder="ex. mon-compte"></label>
+      <label class="as-lbl">Dépôt<input id="cfg-repo" class="as-input" value="${esc(S.cfg.repo)}"></label>
+      <label class="as-lbl">Branche<input id="cfg-branch" class="as-input" value="${esc(S.cfg.branch)}"></label>
+      <label class="as-lbl">Token GitHub (dépôt privé, lecture seule)<input id="cfg-token" type="password" class="as-input" value="${esc(S.cfg.token)}" placeholder="optionnel"></label>
+    </div>
+    <p class="as-note">Le token reste uniquement dans ce navigateur (localStorage). Sans token, le dépôt doit être public — sinon utilise « ⬆ Importer xlsx ».</p>
+    <div class="flex gap-2 justify-end mt-3"><button class="as-btn" data-act="closemodal">Annuler</button><button class="as-btn as-btn-dark" data-act="savecfg">Enregistrer & recharger</button></div>
+  </div>`;
+}
+
+/* ── Barre de statut & contrôles qualité ── */
+function paintStatus() {
+  const el = $('as-status'); if (!el) return;
+  const mk = monthKeyOf(S.date), src = S.src.get(mk) || {}, plan = S.plans.get(mk);
+  const parts = [];
+  if (S.loading.has(mk)) parts.push(`<span class="as-chip as-chip-info"><span class="spin">↻</span> Chargement des fichiers ${mk}…</span>`);
+  if (src.horaire) parts.push(`<span class="as-chip as-chip-ok" title="${esc(src.horaire.from)} · ${new Date(src.horaire.at).toLocaleTimeString('fr-FR')}">📅 ${esc(src.horaire.name)} · ${src.horaire.rows} lignes</span>`);
+  if (src.profil) parts.push(`<span class="as-chip as-chip-ok">👥 ${esc(src.profil.name)} · ${src.profil.rows} agents</span>`);
+  else if (profilFor(mk)) parts.push(`<span class="as-chip as-chip-ok">👥 Profil importé · ${profilFor(mk).size} agents</span>`);
+  else if (plan) parts.push(`<span class="as-chip as-chip-warn">👥 Profil agent absent — effectif déduit du planning</span>`);
+  if (src.error) parts.push(`<span class="as-chip as-chip-err">⚠ ${esc(src.error)}</span>`);
+  const today = S.date === todayISO(tzName());
+  if (today) {
+    if (!S.tl.ok) parts.push(`<span class="as-chip as-chip-warn">⏱ Timelines indisponibles : ${esc(S.tl.err || 'en attente du collector')} — comparaison de connexion désactivée</span>`);
+    else if (S.tl.age != null && S.tl.age > 600) parts.push(`<span class="as-chip as-chip-warn">⏱ Timelines anciennes (${Math.round(S.tl.age / 60)} min) — vérifier le collector</span>`);
+    else parts.push(`<span class="as-chip as-chip-ok">⏱ Timelines live · ${S.tl.map.size} agents connectés aujourd'hui</span>`);
+  } else {
+    const arc = archiveFor(S.date);
+    parts.push(arc ? `<span class="as-chip as-chip-info">🗄 Archive connexions locale : ${Object.keys(arc).length} agents</span>` : `<span class="as-chip as-chip-muted">Pas d'historique de connexion pour cette date (les timelines Vonage ne sont disponibles que pour le jour courant)</span>`);
+  }
+  if (plan && plan.shift) parts.push(`<span class="as-chip as-chip-muted">Colonnes décalées de ${plan.shift} détectées</span>`);
+  el.innerHTML = parts.join('');
+}
+function qualityHtml(recs) {
+  const mk = monthKeyOf(S.date), plan = S.plans.get(mk), prof = profilFor(mk);
+  if (!plan) return '';
+  const notInProfil = prof ? recs.filter(r => r.inProfil === false) : [];
+  const noPlan = recs.filter(r => r.fam === 'NOPLAN');
+  const un = [...plan.unmapped.values()], inf = [...plan.inferred.values()];
+  const items = [];
+  if (un.length) items.push(`<b>${un.length} activité(s) absente(s) du mapping</b> (classées « Autre ») : ${un.map(u => `<code>${esc(u.name)}</code> ×${u.n}`).join(', ')}`);
+  if (inf.length) items.push(`<b>${inf.length} activité(s) déduite(s) par préfixe</b> : ${inf.map(u => `<code>${esc(u.name)}</code> → ${esc(u.as)} ×${u.n}`).join(', ')}`);
+  if (notInProfil.length) items.push(`<b>${notInProfil.length} agent(s) planifié(s) mais absents du Profil Agent</b> : ${notInProfil.slice(0, 15).map(r => esc(r.name || r.nice)).join(', ')}${notInProfil.length > 15 ? '…' : ''}`);
+  if (noPlan.length) items.push(`<b>${noPlan.length} agent(s) du Profil sans ligne de planning ce jour</b>`);
+  if (plan.dup) items.push(`${plan.dup} ligne(s) en double ignorée(s)`);
+  if (!items.length) return '';
+  return `<details class="as-quality"><summary>🔍 Contrôles qualité des données (${items.length})</summary><ul>${items.map(i => `<li>${i}</li>`).join('')}</ul></details>`;
+}
+
+/* ── Bandeau des jours autour de la date ── */
+function paintStrip() {
+  const el = $('as-strip'); if (!el) return;
+  const tz = tzName(), today = todayISO(tz);
+  const days = []; for (let i = -7; i <= 7; i++) days.push(addDays(S.date, i));
+  el.innerHTML = days.map(d => {
+    const mk = monthKeyOf(d), plan = S.plans.get(mk), dm = plan ? plan.byDate.get(d) : null;
+    let prod = 0, off = 0, leave = 0;
+    if (dm) dm.forEach(r => { if (r.fam === 'PROD') prod++; else if (r.fam === 'DO') off++; else if (r.fam === 'CONGE' || r.fam === 'FERIE') leave++; });
+    const dow = dowOf(d), [, , dd] = d.split('-');
+    return `<button data-day="${d}" class="as-day ${d === S.date ? 'sel' : ''} ${d === today ? 'today' : ''} ${(dow === 0 || dow === 6) ? 'we' : ''}">
+      <span class="as-day-dow">${DAYS_SHORT[dow]}</span><span class="as-day-num">${dd}</span>
+      <span class="as-day-n">${dm ? `<b>${prod}</b>` : '·'}</span></button>`;
+  }).join('');
+}
+
+/* ── KPIs ── */
+function kpiCard(label, value, sub, color, key, active, extra) {
+  return `<button class="as-kpi ${active ? 'active' : ''}" ${key ? `data-kpi="${key}"` : ''} style="--c:${color}">
+    <span class="as-kpi-l">${label}</span><span class="as-kpi-v">${value}</span><span class="as-kpi-s">${sub || ''}</span>${extra || ''}</button>`;
+}
+function paintKpis(recs, iso) {
+  const eff = recs.length, cnt = (f) => recs.filter(r => r.fam === f).length;
+  const pct = (n) => eff ? `${Math.round(n / eff * 100)}% de l'effectif` : '';
+  const prod = cnt('PROD'), form = cnt('FORM'), dof = cnt('DO'), conge = cnt('CONGE'), ferie = cnt('FERIE'), recup = cnt('RECUP');
+  const absj = cnt('ABS_J'), absnj = cnt('ABS_NJ'), ret = cnt('RETARD') + cnt('DEPART'), noplan = cnt('NOPLAN'), other = cnt('DEMISSION') + cnt('NONPLAN') + cnt('AUTRE');
+  const A = (k) => S.filters.fam.has(k);
+  const flagsCount = recs.filter(r => r.fam === 'PROD' && r.flags.length).length;
+  let html = `<div class="as-kpis">
+    ${kpiCard('Effectif', eff, prof(iso) ? 'Profil Agent' : 'déduit du planning', '#175b69', null, false)}
+    ${kpiCard('Planifiés PROD', prod, pct(prod), FAMILIES.PROD.color, 'PROD', A('PROD'), flagsCount ? `<span class="as-kpi-x">dont ${flagsCount} avec absence partielle</span>` : '')}
+    ${kpiCard('Formation', form, pct(form), FAMILIES.FORM.color, 'FORM', A('FORM'))}
+    ${kpiCard('Day Off', dof, pct(dof), FAMILIES.DO.color, 'DO', A('DO'))}
+    ${kpiCard('Congés', conge, pct(conge), FAMILIES.CONGE.color, 'CONGE', A('CONGE'))}
+    ${kpiCard('Fériés / Récup', ferie + recup, `${ferie} férié · ${recup} récup`, FAMILIES.FERIE.color, 'FERIE', A('FERIE'))}
+    ${kpiCard('Absences', absj + absnj, `${absj} justif. · ${absnj} non justif.`, FAMILIES.ABS_NJ.color, 'ABS_NJ', A('ABS_NJ') || A('ABS_J'))}
+    ${kpiCard('Retards / Départs', ret, 'tags planning', FAMILIES.RETARD.color, 'RETARD', A('RETARD') || A('DEPART'))}
+    ${kpiCard('Sans planning', noplan, 'dans Profil, pas dans Horaire', FAMILIES.NOPLAN.color, 'NOPLAN', A('NOPLAN'))}
+    ${other ? kpiCard('Autres', other, 'démission / non planifié…', FAMILIES.AUTRE.color, 'AUTRE', A('AUTRE')) : ''}
+  </div>`;
+  // Ligne live (assiduité réelle)
+  const planned = recs.filter(r => r.planned && r.shiftS != null);
+  const c = (k) => planned.filter(r => r.conn.k === k).length;
+  const hasLive = planned.some(r => !['NA', 'NODATA'].includes(r.conn.k));
+  if (hasLive || (iso === todayISO(tzName()) && !S.tl.ok)) {
+    const due = planned.filter(r => ['ONTIME', 'LATE', 'MISSING', 'EARLYOUT'].includes(r.conn.k)).length;
+    const present = c('ONTIME') + c('LATE') + c('EARLYOUT');
+    const rate = due ? Math.round(present / due * 100) : null;
+    const delays = planned.filter(r => r.conn.k === 'LATE').map(r => r.conn.delta);
+    const avgLate = delays.length ? Math.round(delays.reduce((a, b) => a + b, 0) / delays.length) : 0;
+    const cardC = (k, label, v, sub) => `<button class="as-kpi ${S.filters.conn.has(k) ? 'active' : ''}" data-facet="conn" data-val="${k}" style="--c:${CONN[k].color}"><span class="as-kpi-l">${label}</span><span class="as-kpi-v">${v}</span><span class="as-kpi-s">${sub || ''}</span></button>`;
+    html += `<div class="as-h as-sec">Assiduité réelle vs planning <span class="as-sub">· 1ʳᵉ connexion Vonage ≤ début planifié + ${S.cfg.tol} min</span></div>
+    <div class="as-kpis">
+      ${cardC('ONTIME', "À l'heure", c('ONTIME'), 'connectés à temps')}
+      ${cardC('LATE', 'En retard', c('LATE'), delays.length ? `moy. +${avgLate} min · max +${Math.max(...delays)} min` : '')}
+      ${cardC('MISSING', 'Non connectés', c('MISSING'), 'début dépassé, aucune connexion')}
+      ${cardC('DUE', 'Attendus', c('DUE'), 'dans la tolérance')}
+      ${cardC('UPCOMING', 'À venir', c('UPCOMING'), 'shift pas encore commencé')}
+      ${cardC('EARLYOUT', 'Déconnectés avant fin', c('EARLYOUT'), 'départ anticipé constaté')}
+      <div class="as-kpi" style="--c:#175b69"><span class="as-kpi-l">Taux d'assiduité</span><span class="as-kpi-v">${rate == null ? '—' : rate + '%'}</span><span class="as-kpi-s">${present}/${due} agents dont le shift a démarré</span></div>
+    </div>`;
+  }
+  $('as-kpis').innerHTML = html;
+}
+const prof = (iso) => !!profilFor(monthKeyOf(iso));
+
+/* ── Répartition (barre empilée) ── */
+function paintDist(recs) {
+  const el = $('as-dist'); if (!el) return;
+  if (!recs.length) { el.innerHTML = ''; return; }
+  const counts = {}; recs.forEach(r => { counts[r.fam] = (counts[r.fam] || 0) + 1; });
+  const fams = Object.keys(counts).sort((a, b) => FAMILIES[a].order - FAMILIES[b].order);
+  el.innerHTML = `<div class="as-h">Répartition de l'effectif <span class="as-sub">· ${recs.length} agents · cliquer pour filtrer</span></div>
+    <div class="as-stack">${fams.map(f => `<button data-kpi="${f}" class="as-seg ${S.filters.fam.has(f) ? 'active' : ''}" style="flex:${counts[f]};background:${FAMILIES[f].color}" title="${FAMILIES[f].label} : ${counts[f]}">${counts[f] / recs.length > .035 ? counts[f] : ''}</button>`).join('')}</div>
+    <div class="as-legend">${fams.map(f => `<button data-kpi="${f}" class="as-leg ${S.filters.fam.has(f) ? 'active' : ''}"><i style="background:${FAMILIES[f].color}"></i>${FAMILIES[f].short} <b>${counts[f]}</b> <span>${Math.round(counts[f] / recs.length * 100)}%</span></button>`).join('')}</div>`;
+}
+
+/* ── Facettes de filtre ── */
+function paintFacets(recs) {
+  const el = $('as-facets'); if (!el) return;
+  const groups = [];
+  const mk = (title, key, getVals, fmt) => {
+    const base = recs.filter(r => matches(r, key));
+    const counts = new Map();
+    base.forEach(r => { [...new Set(getVals(r))].forEach(v => counts.set(v, (counts.get(v) || 0) + 1)); });
+    S.filters[key].forEach(v => { if (!counts.has(v)) counts.set(v, 0); });
+    const arr = [...counts.entries()].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])));
+    if (!arr.length) return;
+    groups.push(`<div class="as-fg"><div class="as-fgt">${title}</div><div class="as-fgc">${arr.map(([v, n]) => `<button class="as-fc ${S.filters[key].has(v) ? 'on' : ''}" data-facet="${key}" data-val="${esc(v)}">${esc(fmt ? fmt(v) : v)} <b>${n}</b></button>`).join('')}</div></div>`);
+  };
+  mk('Statut du jour', 'fam', r => [r.fam], v => FAMILIES[v] ? FAMILIES[v].label : v);
+  mk('Tag OBS', 'obs', r => [r.obs]);
+  mk('Tag COM', 'com', r => [r.com]);
+  mk('Activité planifiée', 'act', r => r.segs.map(s => s.key), v => { const f = recs.flatMap(r => r.segs).find(s => s.key === v); return f ? f.act : v; });
+  mk('Projet', 'proj', r => [r.proj || '—']);
+  if (S.date === todayISO(tzName()) || archiveFor(S.date)) mk('Connexion vs planning', 'conn', r => r.conn.k === 'NA' ? [] : [r.conn.k], v => CONN[v] ? CONN[v].label : v);
+  el.innerHTML = groups.join('');
+  const n = activeFilterCount(); $('as-fcount').textContent = n ? `${n} filtre${n > 1 ? 's' : ''} actif${n > 1 ? 's' : ''}` : 'Aucun filtre';
+  $('as-fcount').className = 'as-pill-count' + (n ? ' on' : '');
+}
+
+/* ── Courbe de couverture : planifiés vs connectés (pas de 30 min) ── */
+function paintCover(list, iso) {
+  const el = $('as-cover'); if (!el) return;
+  const prodRecs = list.filter(r => r.segs.some(s => s.fam === 'PROD' && s.s != null));
+  if (!prodRecs.length) { el.innerHTML = ''; return; }
+  const tz = tzName(), today = iso === todayISO(tz), now = Date.now();
+  let lo = 1440, hi = 0;
+  prodRecs.forEach(r => r.segs.forEach(s => { if (s.fam === 'PROD' && s.s != null) { lo = Math.min(lo, s.s); hi = Math.max(hi, s.e); } }));
+  lo = Math.floor(lo / 60) * 60; hi = Math.min(2880, Math.ceil(hi / 60) * 60);
+  const slots = []; for (let m = lo; m < hi; m += 30) slots.push(m);
+  const arc = !today ? archiveFor(iso) : null;
+  const planned = slots.map(m => prodRecs.filter(r => r.segs.some(s => s.fam === 'PROD' && s.s != null && s.s <= m + 15 && s.e > m + 15)).length);
+  const showAct = today && S.tl.ok;
+  const actual = slots.map(m => {
+    const mid = toAbs(iso, m + 15, tz);
+    if (!showAct || mid > now) return null;
+    let n = 0; S.tl.map.forEach((t, id) => { if (list.some(r => String(r.nice) === id) && t.ivs.some(iv => iv[0] <= mid && iv[1] > mid)) n++; });
+    return n;
+  });
+  const max = Math.max(1, ...planned, ...actual.filter(x => x != null));
+  const W = Math.max(640, slots.length * 26), H = 150, pl = 28, pb = 22, bw = (W - pl) / slots.length;
+  const bars = slots.map((m, i) => {
+    const h = planned[i] / max * (H - pb - 14), x = pl + i * bw;
+    const ah = actual[i] != null ? actual[i] / max * (H - pb - 14) : null;
+    const gap = actual[i] != null ? actual[i] - planned[i] : null;
+    return `<g><title>${fmtMin(m)}–${fmtMin(m + 30)} · planifiés ${planned[i]}${actual[i] != null ? ` · connectés ${actual[i]} (${gap >= 0 ? '+' : ''}${gap})` : ''}</title>
+      <rect x="${x + 1}" y="${H - pb - h}" width="${bw - 2}" height="${h}" fill="#bfdbfe" rx="2"/>
+      ${ah != null ? `<rect x="${x + bw * .25}" y="${H - pb - ah}" width="${bw * .5}" height="${ah}" fill="${gap < 0 ? '#ef4444' : '#0f766e'}" rx="2" opacity=".9"/>` : ''}
+      ${planned[i] ? `<text x="${x + bw / 2}" y="${H - pb - h - 3}" text-anchor="middle" font-size="8" fill="#475569">${planned[i]}</text>` : ''}
+      ${m % 60 === 0 ? `<text x="${x}" y="${H - 8}" font-size="8" fill="#64748b">${pad((m / 60) % 24)}h</text>` : ''}</g>`;
+  }).join('');
+  let nowLine = '';
+  if (today) { const nm = (now - toAbs(iso, 0, tz)) / 60000; if (nm >= lo && nm <= hi) { const x = pl + (nm - lo) / 30 * bw; nowLine = `<line x1="${x}" x2="${x}" y1="6" y2="${H - pb}" stroke="#f43f5e" stroke-width="1.5" stroke-dasharray="3 2"/><text x="${x + 3}" y="12" font-size="8" fill="#f43f5e" font-weight="700">maintenant</text>`; } }
+  const peak = Math.max(...planned), peakAt = slots[planned.indexOf(peak)];
+  el.innerHTML = `<div class="as-covhead"><div class="as-h">Couverture planifiée${showAct ? ' vs connectés' : ''} <span class="as-sub">· pas de 30 min · selon filtres actifs · heures ${tz === TZ.mada ? 'Madagascar' : 'Paris'}</span></div>
+    <div class="as-covleg"><i style="background:#bfdbfe"></i>Planifiés PROD${showAct ? '<i style="background:#0f766e"></i>Connectés<i style="background:#ef4444"></i>Sous-effectif' : ''}<span class="as-sub">Pic : <b>${peak}</b> à ${fmtMin(peakAt)}</span></div></div>
+    <div class="overflow-x-auto"><svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="min-width:${W}px">
+      <line x1="${pl}" x2="${W}" y1="${H - pb}" y2="${H - pb}" stroke="#cbd5e1"/>${bars}${nowLine}</svg></div>`;
+}
+
+/* ── Tri ── */
+function sortList(list) {
+  const { k, d } = S.sort;
+  const v = {
+    name: r => norm(r.name || r.nice), nice: r => +r.nice, fam: r => FAMILIES[r.fam].order, start: r => r.shiftS ?? 99999, end: r => r.shiftE ?? 99999,
+    conn: r => ({ MISSING: 0, LATE: 1, EARLYOUT: 2, DUE: 3, UPCOMING: 4, ONTIME: 5, NODATA: 6, NA: 7 }[r.conn.k] ?? 8),
+    delta: r => r.conn.delta ?? -99999, first: r => r.conn.first ?? 9e15, tag: r => norm(r.com), proj: r => norm(r.proj || '')
+  }[k] || (r => 0);
+  return list.slice().sort((a, b) => { const x = v(a), y = v(b); return (x < y ? -1 : x > y ? 1 : norm(a.name).localeCompare(norm(b.name))) * d; });
+}
+
+/* ── Vue TABLEAU ── */
+function segPills(r) {
+  if (!r.segs.length) return '<span class="as-muted">—</span>';
+  // regroupe les segments contigus de même activité
+  const g = []; r.segs.forEach(s => { const l = g[g.length - 1]; if (l && l.key === s.key && l.e === s.s) l.e = s.e; else g.push(Object.assign({}, s)); });
+  return g.map(s => { const F = FAMILIES[s.fam]; return `<span class="as-seg-pill" style="background:${F.soft};color:${F.text};border-color:${F.color}55" title="${esc(s.act)} → ${esc(s.obs)}/${esc(s.com)}">${esc(s.act)}${s.s != null ? ` <i>${fmtMin(s.s)}–${fmtMin(s.e)}</i>` : ''}</span>`; }).join('');
+}
+function connCell(r) {
+  const c = r.conn, tz = tzName();
+  const t = (ms) => new Date(ms).toLocaleTimeString('fr-FR', { timeZone: tz, hour: '2-digit', minute: '2-digit' });
+  const first = c.first != null ? t(c.first) : '—';
+  let ecart = '<span class="as-muted">—</span>';
+  if (c.delta != null) ecart = `<b style="color:${c.delta > (+S.cfg.tol) ? '#b91c1c' : c.delta < 0 ? '#0369a1' : '#047857'}">${c.delta > 0 ? '+' : ''}${c.delta} min</b>`;
+  else if (c.k === 'MISSING') ecart = `<b style="color:#9f1239">+${c.late} min…</b>`;
+  else if (c.k === 'UPCOMING') ecart = `<span class="as-muted">dans ${fmtDur(c.wait)}</span>`;
+  let live = '<span class="as-muted">—</span>';
+  if (c.live) live = c.live.off ? '<span class="as-dot off"></span>Hors ligne' : `<span class="as-dot on"></span>${esc(c.live.state)}`;
+  return { first, ecart, live };
+}
+function paintTable(list, iso) {
+  const showConn = list.some(r => r.conn.k !== 'NA' || r.conn.noArchive === undefined) && (iso === todayISO(tzName()) || archiveFor(iso));
+  const th = (k, l, cls) => `<th class="${cls || ''}" data-sort="${k}">${l}${S.sort.k === k ? (S.sort.d > 0 ? ' ▲' : ' ▼') : ''}</th>`;
+  const rows = sortList(list).map((r, i) => {
+    const c = connCell(r), key = r.nice, open = S.expanded.has(key);
+    const flags = r.flags.map(f => badge(f, FAMILIES[f].short + ' partiel')).join(' ');
+    const warn = r.inProfil === false ? ' <span class="as-warn" title="Absent du Profil Agent">⚠ hors profil</span>' : '';
+    const tag = (r.fam === 'PROD' && r.com === 'PROD') ? '' : `<div class="as-tags">${esc(r.obs)} <span>/</span> ${esc(r.com)}</div>`;
+    return `<tr class="as-tr ${open ? 'open' : ''}" data-exp="${esc(key)}">
+      <td class="as-n">${i + 1}</td>
+      <td><div class="as-name">${esc(r.name || '—')}${warn}</div><div class="as-sid">${esc(r.nice)}${r.wd ? ` · WD ${esc(r.wd)}` : ''}${r.proj ? ` · ${esc(r.proj)}` : ''}</div></td>
+      <td>${badge(r.fam)} ${flags}${tag}</td>
+      <td class="as-c"><b>${r.shiftS != null ? fmtMin(r.shiftS) : '—'}</b> <span class="as-muted">→</span> <b>${r.shiftE != null ? fmtMin(r.shiftE) : '—'}</b>${r.prodMin ? `<div class="as-sid">${fmtDur(r.prodMin)} PROD</div>` : ''}</td>
+      <td class="as-segs">${segPills(r)}</td>
+      ${showConn ? `<td class="as-c">${r.conn.k === 'NA' ? '<span class="as-muted">—</span>' : cbadge(r.conn.k)}</td><td class="as-c">${c.first}</td><td class="as-c">${c.ecart}</td><td class="as-c as-live">${c.live}</td>` : ''}
+    </tr>${open ? `<tr class="as-detail"><td></td><td colspan="${showConn ? 8 : 4}">${detailHtml(r)}</td></tr>` : ''}`;
+  }).join('');
+  return `<div class="overflow-auto as-scroll"><table class="as-table"><thead><tr>
+    <th class="as-n">#</th>${th('name', 'Agent')}${th('fam', 'Statut du jour')}${th('start', 'Shift', 'as-c')}<th>Activités planifiées</th>
+    ${showConn ? `${th('conn', 'Connexion', 'as-c')}${th('first', '1ʳᵉ connexion', 'as-c')}${th('delta', 'Écart', 'as-c')}<th class="as-c">État live</th>` : ''}
+  </tr></thead><tbody>${rows || `<tr><td colspan="9" class="as-empty">Aucun agent pour ces filtres</td></tr>`}</tbody></table></div>`;
+}
+function detailHtml(r) {
+  const t = S.tl.map.get(String(r.nice)), s = t ? t.sum : null;
+  const segs = r.segs.map(x => { const F = FAMILIES[x.fam]; return `<tr><td>${x.s != null ? fmtMin(x.s) + ' → ' + fmtMin(x.e) : '—'}</td><td>${esc(x.act)}</td><td>${badge(x.fam, x.obs)}</td><td>${esc(x.com)}</td></tr>`; }).join('');
+  const live = (S.date === todayISO(tzName()) && s) ? `<div class="as-detail-live">⏱ Aujourd'hui (Vonage) : 1ʳᵉ connexion <b>${new Date(t.first).toLocaleTimeString('fr-FR', { timeZone: tzName(), hour: '2-digit', minute: '2-digit' })}</b> · Prêt ${fmtDur((s.ready_ms || 0) / 60000)} · Appel ${fmtDur((s.connected_ms || 0) / 60000)} · Wrap ${fmtDur((s.wrap_ms || 0) / 60000)} · Pause ${s.has_pause ? fmtDur((s.pause_ms || 0) / 60000) + ' (' + s.pause_count + 'x)' : 'aucune'}</div>` : '';
+  return `<div class="as-detailbox"><table class="as-mini"><thead><tr><th>Créneau</th><th>Activité (planning)</th><th>Tag OBS</th><th>Tag COM</th></tr></thead><tbody>${segs || '<tr><td colspan="4" class="as-muted">Aucune activité planifiée</td></tr>'}</tbody></table>${live}</div>`;
+}
+
+/* ── Vue GRILLE HORAIRE (Gantt) ── */
+function paintGantt(list, iso) {
+  const tz = tzName(), today = iso === todayISO(tz), now = Date.now();
+  const withSegs = list.filter(r => r.segs.some(s => s.s != null));
+  if (!withSegs.length) return `<div class="as-empty">Aucune activité horodatée à afficher</div>`;
+  let lo = 1440, hi = 0; withSegs.forEach(r => r.segs.forEach(s => { if (s.s != null) { lo = Math.min(lo, s.s); hi = Math.max(hi, s.e); } }));
+  lo = Math.max(0, Math.floor(lo / 60) * 60 - 0); hi = Math.min(2880, Math.ceil(hi / 60) * 60);
+  const PX = 0.75, W = (hi - lo) * PX;              // 45 px / heure
+  const ticks = []; for (let m = lo; m <= hi; m += 60) ticks.push(m);
+  const head = ticks.map((m, i) => `<div class="as-gt" style="left:${(m - lo) * PX}px${i === 0 ? ';transform:translateX(3px)' : ''}">${pad((m / 60) % 24)}h</div>`).join('');
+  const grid = ticks.map(m => `<div class="as-gl" style="left:${(m - lo) * PX}px"></div>`).join('');
+  const nowM = today ? (now - toAbs(iso, 0, tz)) / 60000 : null;
+  const nowLine = nowM != null && nowM >= lo && nowM <= hi ? `<div class="as-gnow" style="left:${(nowM - lo) * PX}px"></div>` : '';
+  const rows = sortList(withSegs).map(r => {
+    const blocks = r.segs.filter(s => s.s != null).map(s => { const F = FAMILIES[s.fam]; return `<div class="as-gb" style="left:${(s.s - lo) * PX}px;width:${Math.max(2, (s.e - s.s) * PX - 1)}px;background:${F.color}" title="${esc(s.act)} · ${fmtMin(s.s)}–${fmtMin(s.e)} (${s.obs}/${s.com})"></div>`; }).join('');
+    let real = '';
+    if (today && S.tl.ok) { const t = S.tl.map.get(String(r.nice)); if (t) { const base = toAbs(iso, 0, tz); real = t.ivs.map(iv => { const a = (iv[0] - base) / 60000, b = (iv[1] - base) / 60000; if (b < lo || a > hi) return ''; return `<div class="as-gr" style="left:${(Math.max(a, lo) - lo) * PX}px;width:${Math.max(1, (Math.min(b, hi) - Math.max(a, lo)) * PX)}px"></div>`; }).join(''); } }
+    const ck = r.conn.k, late = ck === 'LATE' || ck === 'MISSING';
+    return `<div class="as-grow"><div class="as-gname" title="${esc(r.name)} (${r.nice})"><span class="as-gdot" style="background:${(CONN[ck] || CONN.NA).color}"></span>${esc(r.name || r.nice)}${late ? ` <b style="color:#b91c1c">${ck === 'LATE' ? '+' + r.conn.delta + "'" : '∅'}</b>` : ''}</div>
+      <div class="as-gtrack" style="width:${W}px">${grid}${blocks}${real ? `<div class="as-greal">${real}</div>` : ''}${nowLine}</div></div>`;
+  }).join('');
+  const legend = Object.keys(FAMILIES).filter(f => withSegs.some(r => r.segs.some(s => s.fam === f))).map(f => `<span class="as-leg2"><i style="background:${FAMILIES[f].color}"></i>${FAMILIES[f].short}</span>`).join('') + (today && S.tl.ok ? '<span class="as-leg2"><i style="background:#0f766e;height:3px;margin-top:5px"></i>Connecté (Vonage)</span>' : '');
+  return `<div class="as-legrow">${legend}</div><div class="overflow-auto as-scroll"><div style="min-width:${W + 190}px">
+    <div class="as-grow as-ghead"><div class="as-gname">Agent <span class="as-muted">(trié : ${S.sort.k})</span></div><div class="as-gtrack" style="width:${W}px">${head}</div></div>${rows}</div></div>`;
+}
+
+/* ── Vue PAR CATÉGORIE (listes de noms) ── */
+function paintGroups(list) {
+  const byFam = {}; list.forEach(r => { (byFam[r.fam] = byFam[r.fam] || []).push(r); });
+  const fams = Object.keys(byFam).sort((a, b) => FAMILIES[a].order - FAMILIES[b].order);
+  if (!fams.length) return `<div class="as-empty">Aucun agent pour ces filtres</div>`;
+  return `<div class="as-groups">${fams.map(f => {
+    const F = FAMILIES[f], arr = byFam[f];
+    const sub = {}; arr.forEach(r => { const k = f === 'PROD' ? (r.conn.k !== 'NA' ? CONN[r.conn.k].label : 'Planifiés') : (r.com || '—'); (sub[k] = sub[k] || []).push(r); });
+    const keys = Object.keys(sub).sort((a, b) => sub[b].length - sub[a].length);
+    return `<div class="as-gcard" style="border-top:3px solid ${F.color}"><div class="as-gch"><span style="color:${F.text}">${F.label}</span><b style="background:${F.soft};color:${F.text}">${arr.length}</b></div>
+      ${keys.map(k => `<div class="as-gsub"><div class="as-gsubt">${esc(k)} <b>${sub[k].length}</b></div><div class="as-gnames">${sortList(sub[k]).map(r => `<span class="as-gn" title="${esc(r.nice)}${r.shiftS != null ? ' · ' + fmtMin(r.shiftS) + '→' + fmtMin(r.shiftE) : ''}${r.conn.delta != null ? ' · ' + (r.conn.delta > 0 ? '+' : '') + r.conn.delta + ' min' : ''}">${esc(r.name || r.nice)}${r.shiftS != null && f === 'PROD' ? ` <i>${fmtMin(r.shiftS)}</i>` : ''}${r.conn.k === 'LATE' ? ` <em>+${r.conn.delta}'</em>` : ''}</span>`).join('')}</div></div>`).join('')}</div>`;
+  }).join('')}</div>`;
+}
+
+/* ── Accès rapides ── */
+function paintQuick(recs) {
+  const el = $('as-qa'); if (!el) return;
+  const c = (fn) => recs.filter(fn).length;
+  const chips = [
+    ['all', 'Tous', recs.length], ['prod', 'Planifiés', c(r => r.fam === 'PROD')], ['conge', 'En congé', c(r => r.fam === 'CONGE')], ['do', 'Day Off', c(r => r.fam === 'DO')],
+    ['abs', 'Absents', c(r => r.fam === 'ABS_J' || r.fam === 'ABS_NJ')], ['late', 'En retard (connexion)', c(r => r.conn.k === 'LATE')], ['missing', 'Non connectés', c(r => r.conn.k === 'MISSING')],
+    ['noplan', 'Sans planning', c(r => r.fam === 'NOPLAN')], ['anom', 'Anomalies', c(r => r.flags.length || ['LATE', 'MISSING', 'EARLYOUT'].includes(r.conn.k) || ['ABS_J', 'ABS_NJ', 'RETARD', 'DEPART'].includes(r.fam) || r.inProfil === false)]
+  ];
+  el.innerHTML = `<div class="as-h">Listes rapides <span class="as-sub">· un clic remplace les filtres actifs</span></div><div class="as-quick">${chips.map(([k, l, n]) => `<button class="as-fc" data-chip="${k}">${l} <b>${n}</b></button>`).join('')}</div>${qualityHtml(recs)}`;
+}
+
+/* ── Export CSV ── */
+function exportCSV() {
+  const recs = sortList(dayRecords(S.date).filter(r => matches(r)));
+  const head = ['Date', 'Nice ID', 'Workday ID', 'Agent', 'Projet', 'Statut', 'Tag OBS', 'Tag COM', 'Début shift', 'Fin shift', 'Activités', 'Connexion', '1ère connexion', 'Écart (min)'];
+  const tz = tzName();
+  const lines = recs.map(r => [S.date, r.nice, r.wd || '', r.name || '', r.proj || '', FAMILIES[r.fam].label, r.obs, r.com, fmtMin(r.shiftS), fmtMin(r.shiftE), r.segs.map(s => `${s.act}${s.s != null ? ' ' + fmtMin(s.s) + '-' + fmtMin(s.e) : ''}`).join(' | '), r.conn.k === 'NA' ? '' : CONN[r.conn.k].label, r.conn.first != null ? new Date(r.conn.first).toLocaleTimeString('fr-FR', { timeZone: tz, hour: '2-digit', minute: '2-digit' }) : '', r.conn.delta ?? ''].map(v => `"${String(v).replace(/"/g, '""')}"`).join(';'));
+  const blob = new Blob(['\ufeff' + [head.join(';'), ...lines].join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `check_assiduite_${S.date}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+/* ── Rendu principal ── */
+function render(light) {
+  if (!S.built) return;
+  syncTimelines();
+  const iso = S.date, mk = monthKeyOf(iso), plan = S.plans.get(mk);
+  $('as-datelabel').innerHTML = `<b>${longDate(iso)}</b>${iso === todayISO(tzName()) ? ' <span class="as-today">AUJOURD\'HUI</span>' : ''}`;
+  paintStatus(); paintStrip();
+  $('as-views').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.view === S.view));
+  const main = $('as-main');
+  if (!plan) {
+    const src = S.src.get(mk) || {};
+    $('as-kpis').innerHTML = ''; $('as-dist').innerHTML = ''; $('as-cover').innerHTML = ''; $('as-facets').innerHTML = ''; $('as-qa').innerHTML = '';
+    main.innerHTML = S.loading.has(mk) ? `<div class="as-empty"><span class="spin">↻</span> Chargement du planning ${mk}…</div>`
+      : `<div class="as-empty"><div style="font-size:30px">📂</div><b>Aucun planning chargé pour ${mk}</b><div class="as-muted" style="margin-top:4px">${esc(src.error || 'Configure le dépôt GitHub (⚙) ou importe les fichiers xlsx (⬆).')}</div></div>`;
+    $('as-count').textContent = '';
+    return;
+  }
+  const recs = dayRecords(iso);
+  paintKpis(recs, iso); paintDist(recs);
+  if (!light) paintFacets(recs); else { /* recherche : facettes conservées, comptage mis à jour */ paintFacets(recs); }
+  const list = recs.filter(r => matches(r));
+  paintCover(list, iso); paintQuick(recs);
+  $('as-count').textContent = `${list.length} / ${recs.length} agents`;
+  main.innerHTML = S.view === 'gantt' ? paintGantt(list, iso) : S.view === 'groups' ? paintGroups(list) : paintTable(list, iso);
+  if (!recs.some(r => r.segs.length)) main.innerHTML = `<div class="as-empty"><b>Aucune ligne de planning pour le ${longDate(iso)}</b><div class="as-muted">Le fichier chargé couvre : ${[...plan.byDate.keys()].sort().slice(0, 1)} → ${[...plan.byDate.keys()].sort().slice(-1)}</div></div>` + main.innerHTML;
+}
+
+/* ───────────────────────── 12. INITIALISATION ───────────────────────── */
+let timer = null;
+function init() {
+  S.date = todayISO(tzName());
+  buildShell();
+  render();
+  loadMonth(monthKeyOf(S.date));
+  clearInterval(timer);
+  timer = setInterval(() => {
+    const tab = $('tab-assiduite');
+    if (!tab || tab.classList.contains('hidden')) { syncTimelines(); return; }   // archive des connexions même hors onglet
+    if (S.date === todayISO(tzName())) render();
+  }, 15000);
+}
+window.ASSIDUITE = { init, S, parseHoraireRows, parseProfilRows, buildPlan, classify, connStatus, toAbs, detectKind, FAMILIES, _render: render };
+document.addEventListener('DOMContentLoaded', () => {
+  const btn = document.querySelector('[data-tab="assiduite"]');
+  if (btn) btn.addEventListener('click', () => { if (!S.built) init(); else render(); });
+  if (location.hash.slice(1) === 'assiduite') init();
+  setInterval(syncTimelines, 20000);                                      // archive silencieuse même si l'onglet n'est jamais ouvert
+});
+})();
