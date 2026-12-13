@@ -1497,12 +1497,20 @@ function renderAgentRanking(data) {
 }
 
 /* ─── Timelines ─── */
-async function loadTimelines() {
+function setTlBusy(on) {
+  const upd = document.getElementById('tl-updated');
+  if (!upd || !on) return;
+  upd.innerHTML = '<span class="inline-flex items-center gap-1.5"><span class="inline-block w-2.5 h-2.5 border-2 border-slate-300 border-t-slate-500 rounded-full animate-spin"></span>Actualisation…</span>';
+}
+async function loadTimelines(force = false) {
   const el = document.getElementById('tl-container');
   if (!el) return;
-  // 🔥 Ne pas effacer si données existantes déjà · spinner de chargement visible
-  if (!TL_DATA) el.innerHTML = TL_SPINNER + 'Chargement des timelines…</div>';
+  const tabVisible = !document.getElementById('tab-timelines').classList.contains('hidden');
+  // 🔥 Spinner pleine zone si aucune donnée · indicateur « Actualisation… » sinon
+  if (!TL_DATA) { if (tabVisible) el.innerHTML = TL_SPINNER + 'Chargement des timelines…</div>'; }
+  else setTlBusy(true);
   try {
+    if (force || !STATE.agent_timelines) await fetchData(true);   // fetch async réel → l'animation est peinte
     if (!STATE.agent_timelines) return;
     const data = STATE.agent_timelines;   // poussé par collector.py via le Worker (/state)
     if (data.error) { el.innerHTML = `<div class="text-[11px] text-rose-500 py-4">${data.error}</div>`; return; }
@@ -1512,6 +1520,7 @@ async function loadTimelines() {
     if (upd) upd.textContent = new Date().toLocaleTimeString('fr-FR');
   } catch(e) {
     if (!TL_DATA) el.innerHTML = `<div class="text-[11px] text-rose-500 py-4">Erreur: ${e.message}</div>`;
+    else { const upd = document.getElementById('tl-updated'); if (upd) upd.textContent = new Date().toLocaleTimeString('fr-FR'); }
   }
 }
 
@@ -1626,7 +1635,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const refBtn = document.getElementById('perf-refresh');
   if (refBtn) refBtn.onclick = () => { PERF_DATA = null; loadAgentPerf(); };
   const tlRefBtn = document.getElementById('tl-refresh');
-  if (tlRefBtn) tlRefBtn.onclick = () => { TL_DATA = null; loadTimelines(); };
+  if (tlRefBtn) tlRefBtn.onclick = () => loadTimelines(true);
   const tlDateIn = document.getElementById('tl-date');
   if (tlDateIn) tlDateIn.addEventListener('change', () => { TL_DATE = tlDateIn.value || null; if (TL_DATA) renderTimelines(TL_DATA); });
   // Sous-onglets Performance
@@ -1666,6 +1675,7 @@ function showTab(name) {
   document.querySelectorAll(".tab-panel").forEach(p => p.classList.toggle("hidden", p.id !== "tab-" + name));
   try { history.replaceState(null, "", "#" + name); } catch (e) {}
   window.scrollTo({ top: 0 });
+  if (name === 'timelines') loadTimelines();   // rafraîchit à l'ouverture de l'onglet
 }
 document.querySelectorAll(".tab-btn").forEach(btn => { btn.onclick = () => showTab(btn.dataset.tab); });
 window.addEventListener("hashchange", () => showTab(location.hash.slice(1)));
