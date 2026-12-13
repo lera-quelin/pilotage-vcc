@@ -1,0 +1,41 @@
+name: Debug state (lecture seule)
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  debug:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Stats payload /state
+        shell: python
+        run: |
+          import json, urllib.request, collections, re
+          url = "${{ vars.CLOUDFLARE_API_URL || secrets.CLOUDFLARE_API_URL }}"
+          with urllib.request.urlopen(url, timeout=30) as r:
+              state = json.load(r)
+          tl = state.get("agent_timelines") or {}
+          print("state top keys:", sorted(state.keys()))
+          print("server_ts:", state.get("server_ts"))
+          print("agent_timelines start:", tl.get("start"), "server_ts:", tl.get("server_ts"), "total_events:", tl.get("total_events"), "api_error:", tl.get("api_error"))
+          agents = tl.get("agents") or []
+          print("timeline agents:", len(agents))
+          days = collections.Counter()
+          per_agent_days = {}
+          for a in agents:
+              ds = set()
+              for ev in a.get("timeline") or []:
+                  s = ev.get("s") or ""
+                  m = re.match(r"(\d{4}-\d{2}-\d{2})", s)
+                  if m:
+                      days[m.group(1)] += 1
+                      ds.add(m.group(1))
+              per_agent_days[a.get("name", "?")[:4]] = sorted(ds)
+          print("events par jour (UTC):", dict(sorted(days.items())))
+          print("jours par agent (4 premieres lettres):", per_agent_days)
+          sample = []
+          for a in agents[:2]:
+              for ev in (a.get("timeline") or [])[:5]:
+                  sample.append({"s": ev.get("s"), "l": ev.get("l"), "d": ev.get("d"), "c": ev.get("c")})
+          print("sample events:", json.dumps(sample, ensure_ascii=False))
