@@ -1533,18 +1533,27 @@ async def fetch_timelines(page):
     if now - _TL_CACHE["ts"] < _TL_TTL:
         return _TL_CACHE["data"]
     start_iso = _start_of_day_utc_iso(1)          # D-1 minuit Paris → 2 jours couverts : l'archive de D-1 est réparée avec les vraies données
-    today_prefix = _start_of_day_utc_iso()[:19]   # le summary (KPI "Aujourd'hui") reste borné à aujourd'hui
-    all_items = []; api_error = ""
-    for pg in range(1, 9):
-        try:
-            r = await _api_fetch(page, f"/stats/agent-activities?include=Processed&start={start_iso}&limit=5000&page={pg}", "GET", None, timeout=15, extra_headers=STATS_HEADERS)
-        except Exception as e:
-            api_error = f"fetch exc: {str(e)[:60]}"; break
-        if not r.get("ok") or not isinstance(r.get("data"), dict):
-            api_error = ("HTTP " + str(r.get("status"))) if not r.get("ok") else ""
-            break
-        all_items.extend(r["data"].get("items") or []); meta = r["data"].get("meta") or {}
-        if pg >= int(meta.get("pageCount", 1) or 1): break
+    today_iso = _start_of_day_utc_iso()
+    today_prefix = today_iso[:19]                 # le summary (KPI "Aujourd'hui") reste borné à aujourd'hui
+    # 🔥 Requête par jour séparé : l'API trie du plus ancien au plus récent et plafonne à 8×5000 événements ;
+    #    en une seule requête sur 2 jours, les événements du jour courant étaient entièrement tronqués.
+    async def _fetch_day(start_d: str) -> tuple[list, str]:
+        items_d: list = []; err = ""
+        for pg in range(1, 9):
+            try:
+                r = await _api_fetch(page, f"/stats/agent-activities?include=Processed&start={start_d}&limit=5000&page={pg}", "GET", None, timeout=15, extra_headers=STATS_HEADERS)
+            except Exception as e:
+                err = f"fetch exc: {str(e)[:60]}"; break
+            if not r.get("ok") or not isinstance(r.get("data"), dict):
+                err = ("HTTP " + str(r.get("status"))) if not r.get("ok") else ""
+                break
+            items_d.extend(r["data"].get("items") or []); meta = r["data"].get("meta") or {}
+            if pg >= int(meta.get("pageCount", 1) or 1): break
+        return items_d, err
+    y_items, api_error = await _fetch_day(start_iso)
+    t_items, err2 = await _fetch_day(today_iso)
+    if err2 and not api_error: api_error = err2
+    all_items = [it for it in y_items if str(it.get("start") or "")[:19] < today_prefix] + t_items
     by_agent = {}
     for it in all_items:
         aid = str(it.get("agentId") or "")
