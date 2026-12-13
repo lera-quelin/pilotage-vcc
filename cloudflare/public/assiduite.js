@@ -1742,14 +1742,15 @@ function paintKpis(recs, iso) {
   const planned = recs.filter(r => r.planned && r.shiftS != null);
   const c = (k) => planned.filter(r => r.conn.k === k).length;
   const hasLive = planned.some(r => !['NA', 'NODATA'].includes(r.conn.k));
-  if (hasLive || (iso === todayISO(tzName()) && !S.tl.ok)) {
+  const isToday = iso === todayISO(tzName());
+  if (hasLive || isToday) {
     const due = planned.filter(r => ['ONTIME', 'LATE', 'MISSING', 'EARLYOUT'].includes(r.conn.k)).length;
     const present = c('ONTIME') + c('LATE') + c('EARLYOUT');
     const rate = due ? Math.round(present / due * 100) : null;
     const delays = planned.filter(r => r.conn.k === 'LATE').map(r => r.conn.delta);
     const avgLate = delays.length ? Math.round(delays.reduce((a, b) => a + b, 0) / delays.length) : 0;
     const cardC = (k, label, v, sub) => `<button class="as-kpi ${S.filters.conn.has(k) ? 'active' : ''}" data-facet="conn" data-val="${k}" style="--c:${CONN[k].color}"><span class="as-kpi-l">${label}</span><span class="as-kpi-v">${v}</span><span class="as-kpi-s">${sub || ''}</span></button>`;
-    html += `<div class="as-h as-sec">Assiduité réelle vs planning <span class="as-sub">· 1ʳᵉ connexion Vonage ≤ début planifié ${fmtDelta(+S.cfg.tol || 0)} · non connectés comptés absents</span></div>
+    html += `<div class="as-h as-sec">Assiduité réelle vs planning <span class="as-sub">· 1ʳᵉ connexion Vonage ≤ début planifié ${fmtDelta(+S.cfg.tol || 0)} · non connectés comptés absents${isToday && !hasLive ? ' · timelines du jour en attente' : ''}</span></div>
     <div class="as-kpis as-kpis-live">
       ${cardC('ONTIME', "À l'heure", c('ONTIME'), 'connectés à temps')}
       ${cardC('LATE', 'En retard', c('LATE'), delays.length ? `moy. ${fmtDelta(avgLate)} · max ${fmtDelta(Math.max(...delays))}` : 'connectés après la tolérance')}
@@ -1972,12 +1973,13 @@ function paintGantt(list, iso) {
   const grid = ticks.map(m => `<div class="as-gl" style="left:${(m - lo) * PX}px"></div>`).join('');
   const nowM = today ? (now - toAbs(iso, 0, tz)) / 60000 : null;
   const nowLine = nowM != null && nowM >= lo && nowM <= hi ? `<div class="as-gnow" style="left:${(nowM - lo) * PX}px"></div>` : '';
+  const nameW = ganttNameWidth(sortList(withSegs).map(r => `${r.name || r.nice || ''}${r.conn.k === 'LATE' ? ' ' + fmtDelta(r.conn.delta) : r.conn.k === 'MISSING' ? ' ∅' : ''}`));
   const rows = sortList(withSegs).map(r => {
     const blocks = r.segs.filter(s => s.s != null).map(s => { const F = FAMILIES[s.fam]; const col = isLunch(s.act) ? '#f97316' : F.color; return `<div class="as-gb" style="left:${(s.s - lo) * PX}px;width:${Math.max(2, (s.e - s.s) * PX - 1)}px;background:${col}" title="${esc(s.act)} · ${fmtMin(s.s)}–${fmtMin(s.e)} (${s.obs}/${s.com})"></div>`; }).join('');
     let real = '';
     if (today && S.tl.ok) { const t = tlLookupForRec(r); if (t) { const base = toAbs(iso, 0, tz); real = t.ivs.map(iv => { const a = (iv[0] - base) / 60000, b = (iv[1] - base) / 60000; if (b < lo || a > hi) return ''; return `<div class="as-gr" style="left:${(Math.max(a, lo) - lo) * PX}px;width:${Math.max(1, (Math.min(b, hi) - Math.max(a, lo)) * PX)}px"></div>`; }).join(''); } }
     const ck = r.conn.k, late = ck === 'LATE' || ck === 'MISSING';
-    return `<div class="as-grow"><div class="as-gname" title="${esc(r.name)} (${r.nice})"><span class="as-gdot" style="background:${(CONN[ck] || CONN.NA).color}"></span>${esc(r.name || r.nice)}${late ? ` <b style="color:#b91c1c">${ck === 'LATE' ? fmtDelta(r.conn.delta) : '∅'}</b>` : ''}</div>
+    return `<div class="as-grow"><div class="as-gname" style="flex:0 0 ${nameW}px" title="${esc(r.name)} (${r.nice})"><span class="as-gdot" style="background:${(CONN[ck] || CONN.NA).color}"></span>${esc(r.name || r.nice)}${late ? ` <b style="color:#b91c1c">${ck === 'LATE' ? fmtDelta(r.conn.delta) : '∅'}</b>` : ''}</div>
       <div class="as-gtrack" style="width:${W}px">${grid}${blocks}${real ? `<div class="as-greal">${real}</div>` : ''}${nowLine}</div></div>`;
   }).join('');
   const segsAll = withSegs.flatMap(r => r.segs);
@@ -1985,10 +1987,25 @@ function paintGantt(list, iso) {
   const legend = Object.keys(FAMILIES).filter(f => !allLunch && withSegs.some(r => r.segs.some(s => s.fam === f))).map(f => `<span class="as-leg2"><i style="background:${FAMILIES[f].color}"></i>${FAMILIES[f].short}</span>`).join('')
     + (hasLunch ? '<span class="as-leg2"><i style="background:#f97316"></i>Lunch / Déjeuner</span>' : '')
     + (today && S.tl.ok ? '<span class="as-leg2"><i style="background:#0f766e;height:3px;margin-top:5px"></i>Connecté (Vonage)</span>' : '');
-  return `<div class="as-legrow">${legend}</div><div class="overflow-auto as-scroll"><div style="min-width:${W + 250}px">
-    <div class="as-grow as-ghead"><div class="as-gname">Agent <span class="as-muted">(trié : ${S.sort.k})</span></div><div class="as-gtrack" style="width:${W}px">${head}</div></div>${rows}</div></div>`;
+  return `<div class="as-legrow">${legend}</div><div class="overflow-auto as-scroll"><div style="min-width:${W + nameW}px">
+    <div class="as-grow as-ghead"><div class="as-gname" style="flex:0 0 ${nameW}px">Agent <span class="as-muted">(trié : ${S.sort.k})</span></div><div class="as-gtrack" style="width:${W}px">${head}</div></div>${rows}</div></div>`;
 }
 const isLunch = (act) => /lunch|d[ée]jeuner/i.test(norm(act || ''));
+
+/* Largeur de la colonne noms des grilles : mesurée au libellé le plus long
+   (canvas si disponible, sinon estimation ~6,2 px/caractère) pour que les noms
+   s'affichent en entier sans jamais déborder sur la zone des créneaux. */
+function ganttNameWidth(labels) {
+  if (!labels.length) return 250;
+  let w = 0;
+  try {
+    const cv = document.createElement('canvas');
+    const cx = cv.getContext && cv.getContext('2d');
+    if (cx) { cx.font = '600 10.5px system-ui, -apple-system, "Segoe UI", sans-serif'; w = Math.ceil(Math.max(...labels.map(t => cx.measureText(t).width))); }
+  } catch (e) { /* canvas indisponible */ }
+  if (!w) w = Math.ceil(Math.max(...labels.map(t => t.length)) * 6.2);
+  return Math.min(560, Math.max(250, w + 30));
+}
 
 /* ── Vue DEJ PAR CRÉNEAU : planifiés PROD groupés par horaire de Lunch identique ── */
 function paintLunch(list, iso) {
@@ -2005,14 +2022,15 @@ function paintLunch(list, iso) {
   prod.forEach(r => { const s = slot(r); const k = s.s + '-' + s.e; (groups.get(k) || groups.set(k, []).get(k)).push({ r, s }); });
   const ordered = [...groups.entries()].map(([k, arr]) => ({ start: +k.split('-')[0], end: +k.split('-')[1], arr }))
     .sort((a, b) => a.start - b.start || a.end - b.end);
+  const nameW = ganttNameWidth(prod.map(r => `${r.name || r.nice || ''}${r.shiftS != null ? ` shift ${fmtMin(r.shiftS)}→${fmtMin(r.shiftE)}` : ''}`));
   const rows = ordered.map(g => {
     const items = g.arr.sort((a, b) => String(a.r.name || a.r.nice).localeCompare(String(b.r.name || b.r.nice))).map(({ r, s }) =>
-      `<div class="as-grow"><div class="as-gname" title="${esc(r.name)} (${r.nice})">${esc(r.name || r.nice)}${r.shiftS != null ? ` <i class="as-muted">shift ${fmtMin(r.shiftS)}→${fmtMin(r.shiftE)}</i>` : ''}</div>
+      `<div class="as-grow"><div class="as-gname" style="flex:0 0 ${nameW}px" title="${esc(r.name)} (${r.nice})">${esc(r.name || r.nice)}${r.shiftS != null ? ` <i class="as-muted">shift ${fmtMin(r.shiftS)}→${fmtMin(r.shiftE)}</i>` : ''}</div>
         <div class="as-gtrack" style="width:${W}px">${grid}<div class="as-gb" style="left:${(s.s - lo) * PX}px;width:${Math.max(2, (s.e - s.s) * PX - 1)}px;background:#f97316" title="${esc(s.act)} · ${fmtMin(s.s)}–${fmtMin(s.e)}"></div></div></div>`).join('');
-    return `<div class="as-grow as-ghead"><div class="as-gname"><b style="color:#c2410c">${fmtMin(g.start)} → ${fmtMin(g.end)}</b> <span class="as-muted">· ${g.arr.length} agent${g.arr.length > 1 ? 's' : ''}</span></div><div class="as-gtrack" style="width:${W}px"></div></div>${items}`;
+    return `<div class="as-grow as-ghead"><div class="as-gname" style="flex:0 0 ${nameW}px"><b style="color:#c2410c">${fmtMin(g.start)} → ${fmtMin(g.end)}</b> <span class="as-muted">· ${g.arr.length} agent${g.arr.length > 1 ? 's' : ''}</span></div><div class="as-gtrack" style="width:${W}px"></div></div>${items}`;
   }).join('');
-  return `<div class="as-legrow"><span class="as-leg2"><i style="background:#f97316"></i>Lunch / Déjeuner</span><span class="as-muted">planifiés PROD uniquement · ${ordered.length} créneau${ordered.length > 1 ? 'x' : ''} · ${prod.length} agent${prod.length > 1 ? 's' : ''}</span></div><div class="overflow-auto as-scroll"><div style="min-width:${W + 250}px">
-    <div class="as-grow as-ghead"><div class="as-gname">Agent <span class="as-muted">(groupé par horaire de Lunch)</span></div><div class="as-gtrack" style="width:${W}px">${head}</div></div>${rows}</div></div>`;
+  return `<div class="as-legrow"><span class="as-leg2"><i style="background:#f97316"></i>Lunch / Déjeuner</span><span class="as-muted">planifiés PROD uniquement · ${ordered.length} créneau${ordered.length > 1 ? 'x' : ''} · ${prod.length} agent${prod.length > 1 ? 's' : ''}</span></div><div class="overflow-auto as-scroll"><div style="min-width:${W + nameW}px">
+    <div class="as-grow as-ghead"><div class="as-gname" style="flex:0 0 ${nameW}px">Agent <span class="as-muted">(groupé par horaire de Lunch)</span></div><div class="as-gtrack" style="width:${W}px">${head}</div></div>${rows}</div></div>`;
 }
 
 /* ── Vue PAR CATÉGORIE (listes de noms) ── */
