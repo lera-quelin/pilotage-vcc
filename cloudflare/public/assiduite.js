@@ -1348,22 +1348,42 @@ function syncTimelines() {
   const map = new Map();        // clé = agentId (agentNumber Vonage, ex. "20090")
   const wdMap = new Map();      // clé = Workday ID résolu via LISTE_ACTIVE_MATCHING (ex. "3083705")
   const nameMap = new Map();    // clé = prénom normalisé (fallback ultime si pas dans la liste)
+  const daysAgg = new Map();    // iso → (clé archive → {f, l}) : agrégation multi-jours pour l'archive
   for (const a of T.agents) {
     const evs = (a.timeline || []).filter(e => !e.lo && e.s);
     if (!evs.length) continue;
     const ivsAll = evs.map(e => { const s = Date.parse(e.s); return [s, s + (e.d || 0)]; }).filter(x => !isNaN(x[0]));
+    if (!ivsAll.length) continue;
+    ivsAll.sort((x, y) => x[0] - y[0]);
     const ivs = ivsAll.filter(x => x[1] > d0 && x[0] < d1).map(x => [Math.max(x[0], d0), Math.min(x[1], d1)]);
-    if (!ivs.length) continue;
-    ivs.sort((x, y) => x[0] - y[0]);
-    const entry = { first: ivs[0][0], last: Math.max(...ivs.map(x => x[1])), ivs, sum: a.summary || {}, name: a.name };
-    map.set(String(a.agentId), entry);
-    // Index secondaire : résoudre le WD depuis le nom Vonage via LISTE_ACTIVE_MATCHING
-    // C'est nécessaire car agentNumber Vonage (20090) ≠ WD du PROFIL_AGENT (3083705)
-    const wd = typeof resolveNiceId === 'function' ? resolveNiceId(a.name) : null;
-    if (wd && !wdMap.has(String(wd))) wdMap.set(String(wd), entry);
-    // Index tertiaire : prénom normalisé (ex. "emma") pour fallback
-    const fn = normName(stateFirstname(a.name || ''));
-    if (fn && !nameMap.has(fn)) nameMap.set(fn, entry);
+    if (ivs.length) {
+      ivs.sort((x, y) => x[0] - y[0]);
+      const entry = { first: ivs[0][0], last: Math.max(...ivs.map(x => x[1])), ivs, sum: a.summary || {}, name: a.name };
+      map.set(String(a.agentId), entry);
+      // Index secondaire : résoudre le WD depuis le nom Vonage via LISTE_ACTIVE_MATCHING
+      // C'est nécessaire car agentNumber Vonage (20090) ≠ WD du PROFIL_AGENT (3083705)
+      const wd = typeof resolveNiceId === 'function' ? resolveNiceId(a.name) : null;
+      if (wd && !wdMap.has(String(wd))) wdMap.set(String(wd), entry);
+      // Index tertiaire : prénom normalisé (ex. "emma") pour fallback
+      const fn = normName(stateFirstname(a.name || ''));
+      if (fn && !nameMap.has(fn)) nameMap.set(fn, entry);
+    }
+    // Archive multi-jours : la timeline Vonage couvre plusieurs jours — on regroupe
+    // les événements par jour local pour réparer/compléter les archives existantes.
+    const keys = [String(a.agentId)];
+    const wd2 = typeof resolveNiceId === 'function' ? resolveNiceId(a.name) : null;
+    if (wd2) keys.push('wd:' + wd2);
+    const fn2 = normName(stateFirstname(a.name || ''));
+    if (fn2) keys.push('name:' + fn2);
+    for (const [s, e] of ivsAll) {
+      const iso = new Date(s).toLocaleDateString('sv-SE', { timeZone: tz });
+      let m = daysAgg.get(iso); if (!m) { m = new Map(); daysAgg.set(iso, m); }
+      for (const k of keys) {
+        const cur = m.get(k);
+        if (!cur) m.set(k, { f: s, l: e });
+        else { if (s < cur.f) cur.f = s; if (e > cur.l) cur.l = e; }
+      }
+    }
   }
   S.tl.map = map;
   S.tl.wdMap = wdMap;
@@ -1371,29 +1391,46 @@ function syncTimelines() {
   // Correction : si api_error est set ET la map est vide → ok=false pour
   // que connStatus retourne NODATA au lieu de MISSING pour tous les agents.
   if (map.size === 0 && S.tl.err) S.tl.ok = false;
-  archiveToday(map);
+  archiveDays(daysAgg, tz);
   return true;
 }
-function archiveToday(map) {
+/* Écriture des archives par jour. Aujourd'hui : fusion min(f)/max(l) (la journée
+   progresse). Jours passés : la timeline fait foi — on répare les valeurs
+   polluées par une autre date (f antérieure à 00:00 du jour) et on complète
+   le reste (min/max) en upgradeant au passage l'ancien format (nombre → {f,l}). */
+function archiveDays(daysAgg, tz) {
   try {
-    const d = todayISO(tzName()); const key = ARC_PREFIX + d;
-    const cur = JSON.parse(localStorage.getItem(key) || '{}');
-    let ch = false;
-    const prevFirst = (x) => x == null ? Infinity : (typeof x === 'object' ? x.f : x);
-    // Archive enrichie {f: 1ère connexion, l: dernière activité} — permet de
-    // recalculer à l'heure / en retard / déconnecté avant fin sur les jours passés.
-    // Archive par agentId (clé principale) puis par WD résolu et prénom (fallbacks).
-    const put = (k, v) => { if (prevFirst(cur[k]) > v.first) { cur[k] = { f: v.first, l: v.last }; ch = true; } };
-    map.forEach((v, id) => put(id, v));
-    map.forEach((v) => {
-      const wd = typeof resolveNiceId === 'function' ? resolveNiceId(v.name) : null;
-      if (wd) put('wd:' + wd, v);
-      const fn = normName(stateFirstname(v.name || ''));
-      if (fn) put('name:' + fn, v);
+    const today = todayISO(tz);
+    const lim = addDays(today, -60);
+    const val = (x) => x == null ? null : (typeof x === 'object' ? x : { f: x, l: null });
+    daysAgg.forEach((agents, iso) => {
+      if (iso < lim) return;
+      const key = ARC_PREFIX + iso;
+      const cur = JSON.parse(localStorage.getItem(key) || '{}');
+      let ch = false;
+      const d0 = toAbs(iso, 0, tz);
+      // On balaie l'union des clés : celles du payload du jour ET celles déjà
+      // présentes dans l'archive — une pollution peut exister sur une clé qui
+      // n'est plus produite par le payload (ID changé, ancien schéma de clés).
+      const keyset = new Set(agents.keys());
+      for (const k of Object.keys(cur)) keyset.add(k);
+      keyset.forEach((k) => {
+        const v = agents.get(k);
+        const p = val(cur[k]);
+        const pollue = p && p.f != null && p.f < d0;
+        if (iso === today) {
+          if (v && (!p || p.f !== v.f || (p.l ?? 0) !== v.l)) { cur[k] = { f: v.f, l: v.l }; ch = true; }
+        } else if (pollue) {
+          if (v) { cur[k] = { f: v.f, l: v.l }; ch = true; }             // valeur fraîche du payload pour CE jour
+          else { delete cur[k]; ch = true; }                             // pollution non couverte → clé neutralisée
+        } else if (v) {
+          const nf = Math.min(p ? p.f : Infinity, v.f), nl = Math.max(p && p.l != null ? p.l : 0, v.l);
+          if (!p || nf !== p.f || nl !== (p.l ?? 0)) { cur[k] = { f: nf, l: nl }; ch = true; }
+        }
+      });
+      if (ch) localStorage.setItem(key, JSON.stringify(cur));
     });
-    if (ch) localStorage.setItem(key, JSON.stringify(cur));
     // purge > 60 jours
-    const lim = addDays(d, -60);
     for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (k && k.startsWith(ARC_PREFIX) && k.slice(ARC_PREFIX.length) < lim) localStorage.removeItem(k); }
   } catch (e) { /* quota / stockage désactivé */ }
 }
@@ -1463,29 +1500,32 @@ function connStatus(rec, iso) {
   } else {
     const arc = archiveFor(iso);
     if (!arc) return { k: 'NA', startAbs, endAbs, noArchive: true };
-    // Archive {f, l} (nouveau format) ou nombre (ancien format, 1ère connexion seule)
-    const pick = (x) => x == null ? null : (typeof x === 'object' ? x : { f: x, l: null });
-    let ae = pick(arc[tlKey] ?? arc[String(rec.nice)] ?? null), first = ae ? ae.f : null, last = ae ? ae.l : null;
-    // Fallback par WD résolu, Liste Active et prénom pour les jours passés
-    if (first == null) {
-      const wd = typeof resolveNiceId === 'function' ? resolveNiceId(rec.name) : null;
-      if (wd) { ae = pick(arc['wd:' + wd] ?? null); if (ae) { first = ae.f; last = ae.l; } }
-    }
-    if (first == null && laNice) { ae = pick(arc[laNice] ?? arc['wd:' + laNice] ?? null); if (ae) { first = ae.f; last = ae.l; } }
-    if (first == null && rec.name) {
+    // Archive {f, l} (nouveau format) ou nombre (ancien format, 1ère connexion seule).
+    // Candidats dans l'ordre de priorité (WD profil, WD résolu, Liste Active, prénom) :
+    // une valeur antérieure à 00:00 du jour affiché = pollution d'une autre date
+    // (ancien bug de mélange) → ignorée, on passe au candidat suivant.
+    const d0arc = toAbs(iso, 0, tz);
+    const pick = (x) => { const p = x == null ? null : (typeof x === 'object' ? x : { f: x, l: null }); return p && p.f != null && p.f >= d0arc ? p : null; };
+    const cand = [];
+    const push = (x) => { const p = pick(x); if (p) cand.push(p); };
+    push(arc[tlKey] ?? arc[String(rec.nice)] ?? null);
+    const wd = typeof resolveNiceId === 'function' ? resolveNiceId(rec.name) : null;
+    if (wd) push(arc['wd:' + wd] ?? null);
+    if (laNice) push(arc[laNice] ?? arc['wd:' + laNice] ?? null);
+    if (rec.name) {
       const fn = normName(profilFirstname(rec.name));
-      if (fn) { ae = pick(arc['name:' + fn] ?? null); if (ae) { first = ae.f; last = ae.l; } }
+      if (fn) push(arc['name:' + fn] ?? null);
     }
-    if (first == null) return { k: now > endAbs ? 'MISSING' : 'NA', startAbs, endAbs, archive: true };
-    const delta = Math.round((first - startAbs) / 60000);
-    let k = delta <= tol ? 'ONTIME' : 'LATE';
-    if (last != null && last < endAbs - tol * 60000) k = (k === 'LATE' ? 'LATE' : 'EARLYOUT');
-    return { k, delta, first, last, startAbs, endAbs };
+    if (!cand.length) return { k: now > endAbs ? 'MISSING' : 'NA', startAbs, endAbs, archive: true };
+    first = cand[0].f; last = cand[0].l;
   }
   if (first != null) {
     const delta = Math.round((first - startAbs) / 60000);
     let k = delta <= tol ? 'ONTIME' : 'LATE';
-    if (today && live && live.off && last != null && now < endAbs - tol * 60000 && last < now - 60000) k = (k === 'LATE' ? 'LATE' : 'EARLYOUT');
+    if (last != null && last < endAbs - tol * 60000) {
+      if (!today) k = (k === 'LATE' ? 'LATE' : 'EARLYOUT');
+      else if (live && live.off && now < endAbs - tol * 60000 && last < now - 60000) k = (k === 'LATE' ? 'LATE' : 'EARLYOUT');
+    }
     return { k, delta, first, last, startAbs, endAbs, live };
   }
   if (now < startAbs) return { k: 'UPCOMING', startAbs, endAbs, wait: Math.round((startAbs - now) / 60000) };
