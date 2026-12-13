@@ -128,7 +128,7 @@ const pad = (n) => String(n).padStart(2, '0');
 const fmtMin = (m) => (m == null || isNaN(m)) ? '—' : `${pad(Math.floor(((m % 1440) + 1440) % 1440 / 60))}:${pad(Math.round(((m % 1440) + 1440) % 1440 % 60))}`;
 const fmtDur = (m) => { if (m == null || isNaN(m)) return '—'; const a = Math.abs(Math.round(m)); const h = Math.floor(a / 60), r = a % 60; return h ? `${h}h${r ? pad(r) : ''}` : `${r} min`; };
 /* Écart en HH:MM signé : 1 → '+00:01', 75 → '+01:15', -3 → '-00:03' */
-const fmtDelta = (min) => { if (min == null || isNaN(min)) return ''; const s = min < 0 ? '-' : '+'; const a = Math.abs(Math.round(min)); return `${s}${pad(Math.floor(a / 60))}:${pad(a % 60)}`; };
+const fmtDelta = (sec) => { if (sec == null || isNaN(sec)) return ''; const s = sec < 0 ? '-' : '+'; const a = Math.abs(Math.round(sec)); return `${s}${pad(Math.floor(a / 3600))}:${pad(Math.floor(a / 60) % 60)}:${pad(a % 60)}`; };
 const MONTHS_FR = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
 const DAYS_FR = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
 const DAYS_SHORT = ['Dim', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam'];
@@ -346,7 +346,7 @@ function finalizeDay(rec) {
 
 /* ───────────────────────── 6. ÉTAT & CONFIG ───────────────────────── */
 const CFG_KEY = 'assid_cfg_v1';
-const DEFAULT_CFG = { owner: '', repo: 'pilotage-vcc', branch: 'main', path: '', token: '', tz: 'mada', tol: 5 };
+const DEFAULT_CFG = { owner: '', repo: 'pilotage-vcc', branch: 'main', path: '', token: '', tz: 'mada', tol: 0 };
 function loadCfg() { try { return Object.assign({}, DEFAULT_CFG, JSON.parse(localStorage.getItem(CFG_KEY) || '{}')); } catch (e) { return Object.assign({}, DEFAULT_CFG); } }
 function saveCfg() { try { localStorage.setItem(CFG_KEY, JSON.stringify(S.cfg)); } catch (e) { /* stockage indisponible */ } }
 
@@ -1518,10 +1518,14 @@ function connStatus(rec, iso) {
     }
     if (!cand.length) return { k: now > endAbs ? 'MISSING' : 'NA', startAbs, endAbs, archive: true };
     first = cand[0].f; last = cand[0].l;
+    // l hérité de l'ancien archivage était figé au 1er scrap ayant enregistré la
+    // 1ère connexion (≈ f + quelques minutes) : si dernière activité ≈ 1ère co,
+    // la valeur n'est pas fiable → ignorée (pas de faux "déconnecté avant fin")
+    if (last != null && last - first < 20 * 60000) last = null;
   }
   if (first != null) {
-    const delta = Math.round((first - startAbs) / 60000);
-    let k = delta <= tol ? 'ONTIME' : 'LATE';
+    const delta = Math.round((first - startAbs) / 1000);               // secondes : écart exact affiché HH:MM:SS (tolérance 0)
+    let k = delta <= tol * 60 ? 'ONTIME' : 'LATE';
     if (last != null && last < endAbs - tol * 60000) {
       if (!today) k = (k === 'LATE' ? 'LATE' : 'EARLYOUT');
       else if (live && live.off && now < endAbs - tol * 60000 && last < now - 60000) k = (k === 'LATE' ? 'LATE' : 'EARLYOUT');
@@ -1530,7 +1534,7 @@ function connStatus(rec, iso) {
   }
   if (now < startAbs) return { k: 'UPCOMING', startAbs, endAbs, wait: Math.round((startAbs - now) / 60000) };
   if (now <= startAbs + tol * 60000) return { k: 'DUE', startAbs, endAbs };
-  return { k: 'MISSING', startAbs, endAbs, late: Math.round((now - startAbs) / 60000), over: now > endAbs };
+  return { k: 'MISSING', startAbs, endAbs, late: Math.round((now - startAbs) / 1000), over: now > endAbs };
 }
 
 /* ───────────────────────── 9. DONNÉES DU JOUR ───────────────────────── */
@@ -1790,7 +1794,7 @@ function paintKpis(recs, iso) {
     const delays = planned.filter(r => r.conn.k === 'LATE').map(r => r.conn.delta);
     const avgLate = delays.length ? Math.round(delays.reduce((a, b) => a + b, 0) / delays.length) : 0;
     const cardC = (k, label, v, sub) => `<button class="as-kpi ${S.filters.conn.has(k) ? 'active' : ''}" data-facet="conn" data-val="${k}" style="--c:${CONN[k].color}"><span class="as-kpi-l">${label}</span><span class="as-kpi-v">${v}</span><span class="as-kpi-s">${sub || ''}</span></button>`;
-    html += `<div class="as-h as-sec">Assiduité réelle vs planning <span class="as-sub">· 1ʳᵉ connexion Vonage ≤ début planifié ${fmtDelta(+S.cfg.tol || 0)} · non connectés comptés absents${isToday && !hasLive ? ' · timelines du jour en attente' : ''}</span></div>
+    html += `<div class="as-h as-sec">Assiduité réelle vs planning <span class="as-sub">· 1ʳᵉ connexion Vonage ≤ début planifié ${fmtDelta((+S.cfg.tol || 0) * 60)} · non connectés comptés absents${isToday && !hasLive ? ' · timelines du jour en attente' : ''}</span></div>
     <div class="as-kpis as-kpis-live">
       ${cardC('ONTIME', "À l'heure", c('ONTIME'), 'connectés à temps')}
       ${cardC('LATE', 'En retard', c('LATE'), delays.length ? `moy. ${fmtDelta(avgLate)} · max ${fmtDelta(Math.max(...delays))}` : 'connectés après la tolérance')}
@@ -1964,7 +1968,7 @@ function connCell(r) {
   const t = (ms) => new Date(ms).toLocaleTimeString('fr-FR', { timeZone: tz, hour: '2-digit', minute: '2-digit' });
   const first = c.first != null ? t(c.first) : '—';
   let ecart = '<span class="as-muted">—</span>';
-  if (c.delta != null) ecart = `<b style="color:${c.delta > (+S.cfg.tol) ? '#b91c1c' : c.delta < 0 ? '#0369a1' : '#047857'}">${fmtDelta(c.delta)}</b>`;
+  if (c.delta != null) ecart = `<b style="color:${c.delta > (+S.cfg.tol || 0) * 60 ? '#b91c1c' : c.delta < 0 ? '#0369a1' : '#047857'}">${fmtDelta(c.delta)}</b>`;
   else if (c.k === 'MISSING') ecart = `<b style="color:#9f1239">${fmtDelta(c.late)}…</b>`;
   else if (c.k === 'UPCOMING') ecart = `<span class="as-muted">dans ${fmtDur(c.wait)}</span>`;
   let live = '<span class="as-muted">—</span>';
