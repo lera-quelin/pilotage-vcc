@@ -346,7 +346,7 @@ function finalizeDay(rec) {
 
 /* ───────────────────────── 6. ÉTAT & CONFIG ───────────────────────── */
 const CFG_KEY = 'assid_cfg_v1';
-const DEFAULT_CFG = { owner: '', repo: 'pilotage-vcc', branch: 'main', path: '', token: '', tz: 'mada', tol: 5 };
+const DEFAULT_CFG = { owner: '', repo: 'pilotage-vcc', branch: 'main', path: '', token: '', tz: 'mada', tol: 0 };
 function loadCfg() { try { return Object.assign({}, DEFAULT_CFG, JSON.parse(localStorage.getItem(CFG_KEY) || '{}')); } catch (e) { return Object.assign({}, DEFAULT_CFG); } }
 function saveCfg() { try { localStorage.setItem(CFG_KEY, JSON.stringify(S.cfg)); } catch (e) { /* stockage indisponible */ } }
 
@@ -1524,7 +1524,7 @@ function connStatus(rec, iso) {
     if (last != null && last - first < 20 * 60000) last = null;
   }
   if (first != null) {
-    const delta = Math.round((first - startAbs) / 60000);
+    const delta = Math.trunc((first - startAbs) / 60000);              // troncature : quelques secondes après l'heure ≠ +1 min (cohérent avec l'heure affichée)
     let k = delta <= tol ? 'ONTIME' : 'LATE';
     if (last != null && last < endAbs - tol * 60000) {
       if (!today) k = (k === 'LATE' ? 'LATE' : 'EARLYOUT');
