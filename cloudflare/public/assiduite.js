@@ -29,7 +29,7 @@ const FLASH_ABS_TAG_MAPPING = {
   "consultation medicale": { obs: "CONSULTATION MEDICALE", com: "CONSULTATION MEDICALE" },
   "conge enfant malade remunere": { obs: "CONGE", com: "ENFANT MALADE" },
   "absence justifiee": { obs: "ABS", com: "JUSTIFIE" },
-  "conge allaitement": { obs: "PROD", com: "ALLAITEMENT" },
+  "conge allaitement": { obs: "CONGE", com: "ALLAITEMENT" },
   "absence remuneree": { obs: "ABS", com: "JUSTIFIE" },
   "conge sans solde": { obs: "CONGE", com: "SANS SOLDE" },
   "unscheduled": { obs: "NON PLANIFIE", com: "NON PLANIFIE" },
