@@ -1473,8 +1473,8 @@ function renderAgentRanking(data) {
 async function loadTimelines() {
   const el = document.getElementById('tl-container');
   if (!el) return;
-  // 🔥 Ne pas effacer si données existantes déjà
-  if (!TL_DATA) el.innerHTML = '<div class="text-[11px] text-slate-400 py-4 text-center">Chargement…</div>';
+  // 🔥 Ne pas effacer si données existantes déjà · spinner de chargement visible
+  if (!TL_DATA) el.innerHTML = '<div class="flex items-center justify-center gap-2 py-6 text-[11px] text-slate-400"><span class="inline-block w-4 h-4 border-2 border-slate-300 border-t-slate-500 rounded-full animate-spin"></span>Chargement des timelines…</div>';
   try {
     if (!STATE.agent_timelines) return;
     const data = STATE.agent_timelines;   // poussé par collector.py via le Worker (/state)
@@ -1520,7 +1520,7 @@ function renderTimelines(data) {
   const agents = agentsAll.map(a => ({ a, tl: (a.timeline || []).filter(ev => ev.s && dayOf(ev) === TL_DATE) })).filter(x => x.tl.length);
   const skipped = agentsAll.length - agents.length;
   if (!agents.length) {
-    el.innerHTML = `<div class="text-[11px] text-slate-400 py-4 text-center">Aucun événement pour le ${TL_DATE} · la fenêtre collectée couvre 2 jours (aujourd'hui + hier)</div>`;
+    el.innerHTML = `<div class="text-[11px] text-slate-400 py-4 text-center">Aucun événement pour le ${TL_DATE} · la fenêtre collectée couvre 3 jours (aujourd'hui + 2 jours précédents)</div>`;
     return;
   }
   el.innerHTML = agents.map(({ a, tl }) => {

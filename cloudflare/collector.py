@@ -1463,7 +1463,7 @@ _PERF_CACHE: dict[str, Any] = {"data": {}, "ts": 0.0}
 _PERF_TTL = 30.0
 _TL_CACHE: dict[str, Any] = {"data": {}, "ts": 0.0}
 _TL_TTL = 60.0
-_TL_YDAY: dict[str, Any] = {"date": "", "items": [], "ok": False}   # journée D-1 terminée → immuable, cache 1 fetch/jour
+_TL_PAST: dict[str, dict[str, Any]] = {}   # jours terminés (immuables) : clé = start ISO du jour → {items, ok}
 
 def _fmt_duration(secs: int) -> str:
     """Formate des secondes en 'Xh Ym Zs' ou 'Ym Zs' ou 'Zs' (identique pilot.py)."""
@@ -1533,12 +1533,12 @@ async def fetch_timelines(page):
     now = time.time()
     if now - _TL_CACHE["ts"] < _TL_TTL:
         return _TL_CACHE["data"]
-    start_iso = _start_of_day_utc_iso(1)          # D-1 minuit Paris → 2 jours couverts : l'archive de D-1 est réparée avec les vraies données
-    today_iso = _start_of_day_utc_iso()
-    today_prefix = today_iso[:19]                 # le summary (KPI "Aujourd'hui") reste borné à aujourd'hui
-    # 🔥 Requête par jour séparé : l'API trie du plus ancien au plus récent et plafonne par requête ;
-    #    en une seule requête sur 2 jours, les événements du jour courant étaient entièrement tronqués.
-    #    Journée très chargée ≈ 50k événements → 16 pages (80k) par passe ; D-1 (immuable) mis en cache.
+    starts = [_start_of_day_utc_iso(2), _start_of_day_utc_iso(1), _start_of_day_utc_iso()]
+    today_prefix = starts[-1][:19]                # le summary (KPI "Aujourd'hui") reste borné à aujourd'hui
+    # 🔥 Requête par jour séparé (3 jours : D-2 + D-1 + aujourd'hui) : l'API trie du plus ancien au plus
+    #    récent et plafonne par requête ; en une seule requête multi-jours, les jours les plus récents
+    #    étaient entièrement tronqués. Journée chargée ≈ 50k événements → 16 pages (80k) par passe ;
+    #    les jours terminés (immuables) ne sont fetched qu'une fois par jour Paris (cache _TL_PAST).
     async def _fetch_day(start_d: str) -> tuple[list, str]:
         items_d: list = []; err = ""
         for pg in range(1, 17):
@@ -1552,15 +1552,23 @@ async def fetch_timelines(page):
             items_d.extend(r["data"].get("items") or []); meta = r["data"].get("meta") or {}
             if pg >= int(meta.get("pageCount", 1) or 1): break
         return items_d, err
-    if _TL_YDAY.get("date") == start_iso and _TL_YDAY.get("ok"):
-        y_items = _TL_YDAY["items"]; api_error = ""
-    else:
-        y_items, api_error = await _fetch_day(start_iso)
-        if not api_error:
-            _TL_YDAY.clear(); _TL_YDAY.update({"date": start_iso, "items": y_items, "ok": True})
-    t_items, err2 = await _fetch_day(today_iso)
+    all_items = []; api_error = ""
+    for i, si in enumerate(starts[:-1]):
+        lo, hi = si[:19], starts[i + 1][:19]
+        c = _TL_PAST.get(si)
+        if c and c.get("ok"):
+            items_d = c["items"]
+        else:
+            items_d, err = await _fetch_day(si)
+            if err:
+                if not api_error: api_error = err
+            else:
+                _TL_PAST[si] = {"items": items_d, "ok": True}
+                for k in [k for k in _TL_PAST if k < si]: del _TL_PAST[k]
+        all_items.extend(it for it in items_d if lo <= str(it.get("start") or "")[:19] < hi)
+    t_items, err2 = await _fetch_day(starts[-1])
     if err2 and not api_error: api_error = err2
-    all_items = [it for it in y_items if str(it.get("start") or "")[:19] < today_prefix] + t_items
+    all_items += t_items
     by_agent = {}
     for it in all_items:
         aid = str(it.get("agentId") or "")
@@ -1608,7 +1616,7 @@ async def fetch_timelines(page):
                 elif cat == "Ringing": sm["ringing_ms"] += int(dur)
         result.append({"agentId":aid,"name":name_map.get(aid, aid),"timeline":tl,"summary":sm})
     result.sort(key=lambda x: x["name"])
-    _TL_CACHE["data"] = {"agents": result, "server_ts": now, "total_events": len(all_items), "api_error": api_error, "start": start_iso}
+    _TL_CACHE["data"] = {"agents": result, "server_ts": now, "total_events": len(all_items), "api_error": api_error, "start": starts[0]}
     _TL_CACHE["ts"] = now
     log.info("[AGENT-TIMELINES] %d agents, %d events (error=%s)", len(result), len(all_items), api_error or "none")
     return _TL_CACHE["data"]
