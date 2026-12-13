@@ -3,6 +3,7 @@ const STALE_MS = 120_000; // 2 push sans nouvelle (PUSH_INTERVAL collector = 90 
 const KV_KEY = "vcc_state";
 const CMDS_KEY = "vcc_cmds";      // file des commandes skills du dashboard
 const OPS_KEY = "vcc_flash_ops";  // file des ops Flash QS / réglages
+const PLAN_KEY = "vcc_planning";  // fichiers xlsx du planning assiduité (mois courant)
 const RES_TTL = 60;               // durée de vie d'un résultat de commande (s)
 
 const CORS = {
@@ -85,8 +86,23 @@ export default {
       return json({ status: "timeout" }, 200, CORS);
     }
 
+    // ─── GET /planning (Dashboard : fichiers xlsx du planning poussés par le collector) ───
+    if (path === "/planning" && request.method === "GET") {
+      const raw = await env.STATE_KV.get(PLAN_KEY, "text");
+      if (!raw) return json({ error: "no_planning" }, 404, CORS);
+      return new Response(raw, { status: 200, headers: { "Content-Type": "application/json", ...CORS } });
+    }
+
     // ─── Endpoints collector (protégés par X-API-Key) ───
     if (request.headers.get("X-API-Key") === env.PUSH_API_KEY) {
+
+      // POST /planning : xlsx du planning (base64) téléchargés par le collector
+      if (path === "/planning" && request.method === "POST") {
+        const body = await request.json().catch(() => null);
+        if (!body || !body.month || !body.horaire || !body.horaire.b64) return json({ error: "bad body" }, 400, CORS);
+        await env.STATE_KV.put(PLAN_KEY, JSON.stringify(body));
+        return json({ ok: true, month: body.month, ts: Date.now() }, 200, CORS);
+      }
 
       // GET /pull : commandes + ops en attente (consommées par le collector)
       if (path === "/pull" && request.method === "GET") {
