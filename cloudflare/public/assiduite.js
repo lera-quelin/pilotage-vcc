@@ -1590,8 +1590,9 @@ function buildShell() {
 function bind() {
   const root = $('as-root');
   root.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-act],[data-view],[data-kpi],[data-facet],[data-day],[data-sort],[data-exp],[data-chip]');
+    const b = e.target.closest('[data-act],[data-view],[data-kpi],[data-facet],[data-day],[data-sort],[data-exp],[data-chip],[data-staff]');
     if (!b) return;
+    if (b.dataset.staff) return openStaffModal(b.dataset.staff);
     if (b.dataset.act) return action(b.dataset.act);
     if (b.dataset.view) { S.view = b.dataset.view; return render(); }
     if (b.dataset.kpi) { toggleSet(S.filters.fam, b.dataset.kpi); return render(); }
@@ -1607,6 +1608,7 @@ function bind() {
   $('as-from').addEventListener('change', (e) => { S.filters.from = e.target.value; render(); });
   $('as-to').addEventListener('change', (e) => { S.filters.to = e.target.value; render(); });
   $('as-flagged').addEventListener('change', (e) => { S.filters.flagged = e.target.checked; render(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeAsModal(); });
 }
 function toggleSet(set, v) { set.has(v) ? set.delete(v) : set.add(v); }
 function toast(m, t, d) { if (typeof window.toast === 'function') window.toast(m, t || 'info', d || 4000); else console.log(m); }
@@ -1764,16 +1766,47 @@ function paintStaffing(recs, iso) {
   prod.forEach(r => { const l = lotOf(r); (map.get(l) || map.set(l, []).get(l)).push(r); });
   const ORDER = ['LOT 1', 'LOT 1 & LOT 2', 'LOT 3 - Acte', 'LOT 3 - Heure', 'LOT 4', 'LOT UNIQUE', 'HELPER'];
   const keys = [...map.keys()].sort((a, b) => ((ORDER.indexOf(a) + 1 || 99) - (ORDER.indexOf(b) + 1 || 99)) || a.localeCompare(b));
-  const cell = (v, tot) => `<td>${v}</td>`;
-  const row = (label, s, cls) => `<tr${cls ? ` class="${cls}"` : ''}><th>${esc(label)}</th><td><b>${s.plan}</b></td><td>${s.pres}</td><td>${s.late}</td><td>${s.abs}</td></tr>`;
+  const cell = (lot, col, v, bold) => `<td${v > 0 ? ` data-staff="${esc(lot)}|${col}" title="Voir les agents"` : ''}>${bold ? `<b>${v}</b>` : v}</td>`;
+  const row = (label, s, cls) => `<tr${cls ? ` class="${cls}"` : ''}><th>${esc(label)}</th>${cell(label, 'plan', s.plan, true)}${cell(label, 'pres', s.pres)}${cell(label, 'late', s.late)}${cell(label, 'abs', s.abs)}</tr>`;
   const rows = keys.map(k => row(k, stat(map.get(k)))).join('');
   const g = stat(prod);
-  el.innerHTML = `<div class="as-h">État du staffing <span class="as-sub">· planifiés PROD par lot de compétences (Liste Active) · présents = à l'heure + déconnectés avant fin</span></div>
+  el.innerHTML = `<div class="as-h">État du staffing <span class="as-sub">· planifiés PROD par lot de compétences (Liste Active) · présents = à l'heure + déconnectés avant fin · cliquer sur une case pour lister les agents</span></div>
     <div class="overflow-auto as-scroll"><table class="as-staff">
       <thead><tr><th>Lot</th><th>Planifiés PROD</th><th>Présents</th><th>En retard</th><th>Absents</th></tr></thead>
       <tbody>${rows}</tbody>
-      <tfoot><tr><th>GLOBAL</th><td><b>${g.plan}</b></td><td><b>${g.pres}</b></td><td><b>${g.late}</b></td><td><b>${g.abs}</b></td></tr></tfoot>
+      <tfoot><tr><th>GLOBAL</th>${cell('GLOBAL', 'plan', g.plan, true)}${cell('GLOBAL', 'pres', g.pres, true)}${cell('GLOBAL', 'late', g.late, true)}${cell('GLOBAL', 'abs', g.abs, true)}</tr></tfoot>
     </table></div>`;
+}
+
+/* ── Modal détail staffing : agents derrière chaque case du tableau ── */
+let asModalBg = null;
+function openModalHtml(inner) {
+  if (!asModalBg) {
+    asModalBg = document.createElement('div');
+    asModalBg.id = 'as-modal'; asModalBg.className = 'as-modalbg';
+    (document.body || $('as-root')).appendChild(asModalBg);
+    asModalBg.addEventListener('click', (e) => { if (e.target === asModalBg) closeAsModal(); });
+  }
+  asModalBg.innerHTML = `<div class="as-modalbox"><div style="display:flex;justify-content:flex-end;margin:-6px -6px 8px 0"><button class="as-btn" data-as-close title="Fermer">✕</button></div>${inner}</div>`;
+  asModalBg.style.display = 'flex';
+  const c = asModalBg.querySelector('[data-as-close]'); if (c) c.onclick = closeAsModal;
+}
+function closeAsModal() { if (asModalBg) { asModalBg.style.display = 'none'; asModalBg.innerHTML = ''; } }
+function openStaffModal(key) {
+  const [lot, col] = String(key).split('|');
+  const prod = dayRecords(S.date).filter(r => r.fam === 'PROD' && r.planned);
+  const inLot = lot === 'GLOBAL' ? prod : prod.filter(r => lotOf(r) === lot);
+  const pick = { plan: () => true, pres: r => r.conn.k === 'ONTIME' || r.conn.k === 'EARLYOUT', late: r => r.conn.k === 'LATE', abs: r => r.conn.k === 'MISSING' }[col] || (() => true);
+  const arr = inLot.filter(pick).sort((a, b) => String(a.name || a.nice).localeCompare(String(b.name || b.nice)));
+  const colLabel = { plan: 'Planifiés PROD', pres: 'Présents', late: 'En retard', abs: 'Absents' }[col] || col;
+  const tz = tzName();
+  const lines = arr.map(r => {
+    const C = CONN[r.conn.k] || CONN.NA;
+    const first = r.conn.first != null ? new Date(r.conn.first).toLocaleTimeString('fr-FR', { timeZone: tz, hour: '2-digit', minute: '2-digit' }) : '';
+    return `<div class="as-mrow"><div class="as-mname"><b>${esc(r.name || r.nice)}</b> <span class="as-muted">WD ${esc(r.wd || '—')}${r.shiftS != null ? ` · shift ${fmtMin(r.shiftS)}→${fmtMin(r.shiftE)}` : ''}</span></div>
+      <span class="as-badge" style="background:${C.soft};color:${C.text};border-color:${C.color}66">${esc(C.label)}${r.conn.k === 'LATE' && r.conn.delta != null ? ` +${r.conn.delta} min` : ''}${first ? ` · 1ère co ${first}` : ''}</span></div>`;
+  }).join('');
+  openModalHtml(`<div class="as-h" style="margin:0 0 10px">${esc(colLabel)} <span class="as-sub">· ${esc(lot)} · ${arr.length} agent${arr.length > 1 ? 's' : ''}</span></div>${lines || '<div class="as-muted">Aucun agent</div>'}`);
 }
 
 /* ── Répartition (barre empilée) ── */
