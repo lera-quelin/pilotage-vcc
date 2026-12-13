@@ -2050,10 +2050,10 @@ function ganttNameWidth(labels) {
   try {
     const cv = document.createElement('canvas');
     const cx = cv.getContext && cv.getContext('2d');
-    if (cx) { cx.font = '600 10.5px system-ui, -apple-system, "Segoe UI", sans-serif'; w = Math.ceil(Math.max(...labels.map(t => cx.measureText(t).width))); }
+    if (cx) { cx.font = '700 10.5px system-ui, -apple-system, "Segoe UI", sans-serif'; w = Math.ceil(Math.max(...labels.map(t => cx.measureText(t).width))); }
   } catch (e) { /* canvas indisponible */ }
   if (!w) w = Math.ceil(Math.max(...labels.map(t => t.length)) * 6.2);
-  return Math.min(560, Math.max(250, w + 30));
+  return Math.min(560, Math.max(250, w + 34));
 }
 
 /* ── Vue DEJ PAR CRÉNEAU : planifiés PROD groupés par horaire de Lunch identique ── */
