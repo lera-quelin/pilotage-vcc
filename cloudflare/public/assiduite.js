@@ -1576,6 +1576,7 @@ function buildShell() {
         <button data-view="table">▤ Tableau</button>
         <button data-view="gantt">▭ Grille horaire</button>
         <button data-view="groups">▦ Par catégorie</button>
+        <button data-view="lunch">◷ Dej par créneau</button>
       </div>
       <div class="flex-1"></div>
       <span id="as-count" class="as-h2"></span>
@@ -1737,7 +1738,6 @@ function paintKpis(recs, iso) {
     <div class="as-kpis as-kpis-live">
       ${cardC('ONTIME', "À l'heure", c('ONTIME'), 'connectés à temps')}
       ${cardC('LATE', 'En retard', c('LATE'), delays.length ? `moy. +${avgLate} min · max +${Math.max(...delays)} min` : 'connectés après la tolérance')}
-      ${cardC('DUE', 'Attendus', c('DUE'), 'dans la tolérance')}
       ${cardC('UPCOMING', 'À venir', c('UPCOMING'), 'shift pas encore commencé')}
       ${cardC('EARLYOUT', 'Déconnectés avant fin', c('EARLYOUT'), 'départ anticipé constaté')}
       <div class="as-kpi" style="--c:#175b69"><span class="as-kpi-l">Taux d'assiduité</span><span class="as-kpi-v">${rate == null ? '—' : rate + '%'}</span><span class="as-kpi-s">${present}/${due} agents dont le shift a démarré</span></div>
@@ -1895,16 +1895,29 @@ function paintGantt(list, iso) {
   const nowM = today ? (now - toAbs(iso, 0, tz)) / 60000 : null;
   const nowLine = nowM != null && nowM >= lo && nowM <= hi ? `<div class="as-gnow" style="left:${(nowM - lo) * PX}px"></div>` : '';
   const rows = sortList(withSegs).map(r => {
-    const blocks = r.segs.filter(s => s.s != null).map(s => { const F = FAMILIES[s.fam]; return `<div class="as-gb" style="left:${(s.s - lo) * PX}px;width:${Math.max(2, (s.e - s.s) * PX - 1)}px;background:${F.color}" title="${esc(s.act)} · ${fmtMin(s.s)}–${fmtMin(s.e)} (${s.obs}/${s.com})"></div>`; }).join('');
+    const blocks = r.segs.filter(s => s.s != null).map(s => { const F = FAMILIES[s.fam]; const col = isLunch(s.act) ? '#f97316' : F.color; return `<div class="as-gb" style="left:${(s.s - lo) * PX}px;width:${Math.max(2, (s.e - s.s) * PX - 1)}px;background:${col}" title="${esc(s.act)} · ${fmtMin(s.s)}–${fmtMin(s.e)} (${s.obs}/${s.com})"></div>`; }).join('');
     let real = '';
     if (today && S.tl.ok) { const t = tlLookupForRec(r); if (t) { const base = toAbs(iso, 0, tz); real = t.ivs.map(iv => { const a = (iv[0] - base) / 60000, b = (iv[1] - base) / 60000; if (b < lo || a > hi) return ''; return `<div class="as-gr" style="left:${(Math.max(a, lo) - lo) * PX}px;width:${Math.max(1, (Math.min(b, hi) - Math.max(a, lo)) * PX)}px"></div>`; }).join(''); } }
     const ck = r.conn.k, late = ck === 'LATE' || ck === 'MISSING';
     return `<div class="as-grow"><div class="as-gname" title="${esc(r.name)} (${r.nice})"><span class="as-gdot" style="background:${(CONN[ck] || CONN.NA).color}"></span>${esc(r.name || r.nice)}${late ? ` <b style="color:#b91c1c">${ck === 'LATE' ? '+' + r.conn.delta + "'" : '∅'}</b>` : ''}</div>
       <div class="as-gtrack" style="width:${W}px">${grid}${blocks}${real ? `<div class="as-greal">${real}</div>` : ''}${nowLine}</div></div>`;
   }).join('');
-  const legend = Object.keys(FAMILIES).filter(f => withSegs.some(r => r.segs.some(s => s.fam === f))).map(f => `<span class="as-leg2"><i style="background:${FAMILIES[f].color}"></i>${FAMILIES[f].short}</span>`).join('') + (today && S.tl.ok ? '<span class="as-leg2"><i style="background:#0f766e;height:3px;margin-top:5px"></i>Connecté (Vonage)</span>' : '');
+  const segsAll = withSegs.flatMap(r => r.segs);
+  const hasLunch = segsAll.some(s => isLunch(s.act)), allLunch = segsAll.length && segsAll.every(s => isLunch(s.act));
+  const legend = Object.keys(FAMILIES).filter(f => !allLunch && withSegs.some(r => r.segs.some(s => s.fam === f))).map(f => `<span class="as-leg2"><i style="background:${FAMILIES[f].color}"></i>${FAMILIES[f].short}</span>`).join('')
+    + (hasLunch ? '<span class="as-leg2"><i style="background:#f97316"></i>Lunch / Déjeuner</span>' : '')
+    + (today && S.tl.ok ? '<span class="as-leg2"><i style="background:#0f766e;height:3px;margin-top:5px"></i>Connecté (Vonage)</span>' : '');
   return `<div class="as-legrow">${legend}</div><div class="overflow-auto as-scroll"><div style="min-width:${W + 190}px">
     <div class="as-grow as-ghead"><div class="as-gname">Agent <span class="as-muted">(trié : ${S.sort.k})</span></div><div class="as-gtrack" style="width:${W}px">${head}</div></div>${rows}</div></div>`;
+}
+const isLunch = (act) => /lunch|d[ée]jeuner/i.test(norm(act || ''));
+
+/* ── Vue DEJ PAR CRÉNEAU (grille horaire limitée aux Lunch) ── */
+function paintLunch(list, iso) {
+  const only = list.filter(r => r.segs.some(s => isLunch(s.act)))
+    .map(r => Object.assign({}, r, { segs: r.segs.filter(s => isLunch(s.act)) }));
+  if (!only.length) return `<div class="as-empty">Aucun Lunch planifié pour ces filtres</div>`;
+  return paintGantt(only, iso);
 }
 
 /* ── Vue PAR CATÉGORIE (listes de noms) ── */
@@ -1970,7 +1983,7 @@ function render(light) {
   const list = recs.filter(r => matches(r));
   paintCover(list, iso); paintQuick(recs);
   $('as-count').textContent = `${list.length} / ${recs.length} agents`;
-  main.innerHTML = S.view === 'gantt' ? paintGantt(list, iso) : S.view === 'groups' ? paintGroups(list) : paintTable(list, iso);
+  main.innerHTML = S.view === 'gantt' ? paintGantt(list, iso) : S.view === 'groups' ? paintGroups(list) : S.view === 'lunch' ? paintLunch(list, iso) : paintTable(list, iso);
   if (!recs.some(r => r.segs.length)) main.innerHTML = `<div class="as-empty"><b>Aucune ligne de planning pour le ${longDate(iso)}</b><div class="as-muted">Le fichier chargé couvre : ${[...plan.byDate.keys()].sort().slice(0, 1)} → ${[...plan.byDate.keys()].sort().slice(-1)}</div></div>` + main.innerHTML;
 }
 
