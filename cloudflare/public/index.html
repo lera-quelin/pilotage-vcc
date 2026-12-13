@@ -103,7 +103,7 @@
   .as-h{font-size:12px;font-weight:800;color:#0f172a}.as-h2{font-size:11px;font-weight:700;color:#475569}.as-sub{font-size:10px;font-weight:500;color:#94a3b8}.as-sec{margin:.3rem 0 .4rem}
   .as-kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:.55rem;margin-bottom:.75rem}
   .as-kpis-live{grid-template-columns:repeat(auto-fit,minmax(190px,1fr))}
-  .as-kpi{position:relative;text-align:left;display:flex;flex-direction:column;gap:1px;padding:.6rem .8rem;border-radius:.9rem;background:#fff;border:1px solid #e2e8f0;border-left:4px solid var(--c);cursor:pointer;transition:.15s}
+  .as-kpi{position:relative;min-width:0;text-align:left;display:flex;flex-direction:column;gap:1px;padding:.6rem .8rem;border-radius:.9rem;background:#fff;border:1px solid #e2e8f0;border-left:4px solid var(--c);cursor:pointer;transition:.15s}
   .as-kpi:hover{transform:translateY(-2px);box-shadow:0 6px 14px rgba(15,23,42,.08)}.as-kpi.active{background:color-mix(in srgb,var(--c) 10%,#fff);box-shadow:0 0 0 2px var(--c)}
   .as-kpi:not([data-kpi]):not([data-facet]){cursor:default}.as-kpi:not([data-kpi]):not([data-facet]):hover{transform:none;box-shadow:none}
   .as-kpi-l{font-size:9.5px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:#64748b}.as-kpi-v{font-size:26px;font-weight:800;color:#0f172a;line-height:1.15}.as-kpi-s{font-size:9.5px;color:#94a3b8;font-weight:600}.as-kpi-x{font-size:9px;color:#b45309;font-weight:700}
@@ -2548,6 +2548,6 @@ alertsLoad();
 setInterval(alertsTick, 5000);
 
 </script>
-<script src="assiduite.js?v=13"></script>
+<script src="assiduite.js?v=15"></script>
 </body>
 </html>

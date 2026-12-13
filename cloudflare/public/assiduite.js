@@ -127,6 +127,8 @@ const norm = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g,
 const pad = (n) => String(n).padStart(2, '0');
 const fmtMin = (m) => (m == null || isNaN(m)) ? '—' : `${pad(Math.floor(((m % 1440) + 1440) % 1440 / 60))}:${pad(Math.round(((m % 1440) + 1440) % 1440 % 60))}`;
 const fmtDur = (m) => { if (m == null || isNaN(m)) return '—'; const a = Math.abs(Math.round(m)); const h = Math.floor(a / 60), r = a % 60; return h ? `${h}h${r ? pad(r) : ''}` : `${r} min`; };
+/* Écart en HH:MM signé : 1 → '+00:01', 75 → '+01:15', -3 → '-00:03' */
+const fmtDelta = (min) => { if (min == null || isNaN(min)) return ''; const s = min < 0 ? '-' : '+'; const a = Math.abs(Math.round(min)); return `${s}${pad(Math.floor(a / 60))}:${pad(a % 60)}`; };
 const MONTHS_FR = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
 const DAYS_FR = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
 const DAYS_SHORT = ['Dim', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam'];
@@ -344,7 +346,7 @@ function finalizeDay(rec) {
 
 /* ───────────────────────── 6. ÉTAT & CONFIG ───────────────────────── */
 const CFG_KEY = 'assid_cfg_v1';
-const DEFAULT_CFG = { owner: '', repo: 'pilotage-vcc', branch: 'main', path: '', token: '', tz: 'paris', tol: 5 };
+const DEFAULT_CFG = { owner: '', repo: 'pilotage-vcc', branch: 'main', path: '', token: '', tz: 'mada', tol: 5 };
 function loadCfg() { try { return Object.assign({}, DEFAULT_CFG, JSON.parse(localStorage.getItem(CFG_KEY) || '{}')); } catch (e) { return Object.assign({}, DEFAULT_CFG); } }
 function saveCfg() { try { localStorage.setItem(CFG_KEY, JSON.stringify(S.cfg)); } catch (e) { /* stockage indisponible */ } }
 
@@ -1338,13 +1340,19 @@ function syncTimelines() {
   S.tl.age = stamp ? (Date.now() / 1000 - stamp) : null;
   if (S.tl.ts === stamp && S.tl.map.size) return false;
   S.tl.ts = stamp;
+  // Bornes du jour courant (fuseau du dashboard) : une timeline ne doit jamais
+  // mélanger des événements d'une autre date — un événement qui déborde de
+  // minuit est borné au jour affiché (l'agent était déjà connecté à 00:00).
+  const tz = tzName(), dISO = todayISO(tz);
+  const d0 = toAbs(dISO, 0, tz), d1 = toAbs(dISO, 1440, tz);
   const map = new Map();        // clé = agentId (agentNumber Vonage, ex. "20090")
   const wdMap = new Map();      // clé = Workday ID résolu via LISTE_ACTIVE_MATCHING (ex. "3083705")
   const nameMap = new Map();    // clé = prénom normalisé (fallback ultime si pas dans la liste)
   for (const a of T.agents) {
     const evs = (a.timeline || []).filter(e => !e.lo && e.s);
     if (!evs.length) continue;
-    const ivs = evs.map(e => { const s = Date.parse(e.s); return [s, s + (e.d || 0)]; }).filter(x => !isNaN(x[0]));
+    const ivsAll = evs.map(e => { const s = Date.parse(e.s); return [s, s + (e.d || 0)]; }).filter(x => !isNaN(x[0]));
+    const ivs = ivsAll.filter(x => x[1] > d0 && x[0] < d1).map(x => [Math.max(x[0], d0), Math.min(x[1], d1)]);
     if (!ivs.length) continue;
     ivs.sort((x, y) => x[0] - y[0]);
     const entry = { first: ivs[0][0], last: Math.max(...ivs.map(x => x[1])), ivs, sum: a.summary || {}, name: a.name };
@@ -1371,15 +1379,17 @@ function archiveToday(map) {
     const d = todayISO(tzName()); const key = ARC_PREFIX + d;
     const cur = JSON.parse(localStorage.getItem(key) || '{}');
     let ch = false;
-    // Archive par agentId (clé principale)
-    map.forEach((v, id) => { if (cur[id] == null || v.first < cur[id]) { cur[id] = v.first; ch = true; } });
-    // Archive aussi par WD résolu (clé 'wd:xxx') et par prénom (clé 'name:xxx')
-    // pour permettre le fallback quand agentNumber Vonage ≠ WD du planning XLSX
-    map.forEach((v, id) => {
+    const prevFirst = (x) => x == null ? Infinity : (typeof x === 'object' ? x.f : x);
+    // Archive enrichie {f: 1ère connexion, l: dernière activité} — permet de
+    // recalculer à l'heure / en retard / déconnecté avant fin sur les jours passés.
+    // Archive par agentId (clé principale) puis par WD résolu et prénom (fallbacks).
+    const put = (k, v) => { if (prevFirst(cur[k]) > v.first) { cur[k] = { f: v.first, l: v.last }; ch = true; } };
+    map.forEach((v, id) => put(id, v));
+    map.forEach((v) => {
       const wd = typeof resolveNiceId === 'function' ? resolveNiceId(v.name) : null;
-      if (wd) { const wk = 'wd:' + wd; if (cur[wk] == null || v.first < cur[wk]) { cur[wk] = v.first; ch = true; } }
+      if (wd) put('wd:' + wd, v);
       const fn = normName(stateFirstname(v.name || ''));
-      if (fn) { const nk = 'name:' + fn; if (cur[nk] == null || v.first < cur[nk]) { cur[nk] = v.first; ch = true; } }
+      if (fn) put('name:' + fn, v);
     });
     if (ch) localStorage.setItem(key, JSON.stringify(cur));
     // purge > 60 jours
@@ -1453,18 +1463,24 @@ function connStatus(rec, iso) {
   } else {
     const arc = archiveFor(iso);
     if (!arc) return { k: 'NA', startAbs, endAbs, noArchive: true };
-    first = arc[tlKey] ?? arc[String(rec.nice)] ?? null;
+    // Archive {f, l} (nouveau format) ou nombre (ancien format, 1ère connexion seule)
+    const pick = (x) => x == null ? null : (typeof x === 'object' ? x : { f: x, l: null });
+    let ae = pick(arc[tlKey] ?? arc[String(rec.nice)] ?? null), first = ae ? ae.f : null, last = ae ? ae.l : null;
     // Fallback par WD résolu, Liste Active et prénom pour les jours passés
     if (first == null) {
       const wd = typeof resolveNiceId === 'function' ? resolveNiceId(rec.name) : null;
-      if (wd) first = arc['wd:' + wd] ?? null;
+      if (wd) { ae = pick(arc['wd:' + wd] ?? null); if (ae) { first = ae.f; last = ae.l; } }
     }
-    if (first == null && laNice) first = arc[laNice] ?? arc['wd:' + laNice] ?? null;
+    if (first == null && laNice) { ae = pick(arc[laNice] ?? arc['wd:' + laNice] ?? null); if (ae) { first = ae.f; last = ae.l; } }
     if (first == null && rec.name) {
       const fn = normName(profilFirstname(rec.name));
-      if (fn) first = arc['name:' + fn] ?? null;
+      if (fn) { ae = pick(arc['name:' + fn] ?? null); if (ae) { first = ae.f; last = ae.l; } }
     }
     if (first == null) return { k: now > endAbs ? 'MISSING' : 'NA', startAbs, endAbs, archive: true };
+    const delta = Math.round((first - startAbs) / 60000);
+    let k = delta <= tol ? 'ONTIME' : 'LATE';
+    if (last != null && last < endAbs - tol * 60000) k = (k === 'LATE' ? 'LATE' : 'EARLYOUT');
+    return { k, delta, first, last, startAbs, endAbs };
   }
   if (first != null) {
     const delta = Math.round((first - startAbs) / 60000);
@@ -1733,10 +1749,10 @@ function paintKpis(recs, iso) {
     const delays = planned.filter(r => r.conn.k === 'LATE').map(r => r.conn.delta);
     const avgLate = delays.length ? Math.round(delays.reduce((a, b) => a + b, 0) / delays.length) : 0;
     const cardC = (k, label, v, sub) => `<button class="as-kpi ${S.filters.conn.has(k) ? 'active' : ''}" data-facet="conn" data-val="${k}" style="--c:${CONN[k].color}"><span class="as-kpi-l">${label}</span><span class="as-kpi-v">${v}</span><span class="as-kpi-s">${sub || ''}</span></button>`;
-    html += `<div class="as-h as-sec">Assiduité réelle vs planning <span class="as-sub">· 1ʳᵉ connexion Vonage ≤ début planifié + ${S.cfg.tol} min · non connectés comptés absents</span></div>
+    html += `<div class="as-h as-sec">Assiduité réelle vs planning <span class="as-sub">· 1ʳᵉ connexion Vonage ≤ début planifié ${fmtDelta(+S.cfg.tol || 0)} · non connectés comptés absents</span></div>
     <div class="as-kpis as-kpis-live">
       ${cardC('ONTIME', "À l'heure", c('ONTIME'), 'connectés à temps')}
-      ${cardC('LATE', 'En retard', c('LATE'), delays.length ? `moy. +${avgLate} min · max +${Math.max(...delays)} min` : 'connectés après la tolérance')}
+      ${cardC('LATE', 'En retard', c('LATE'), delays.length ? `moy. ${fmtDelta(avgLate)} · max ${fmtDelta(Math.max(...delays))}` : 'connectés après la tolérance')}
       ${cardC('UPCOMING', 'À venir', c('UPCOMING'), 'shift pas encore commencé')}
       ${cardC('EARLYOUT', 'Déconnectés avant fin de shift', c('EARLYOUT'), 'départ anticipé constaté')}
       <div class="as-kpi" style="--c:#175b69"><span class="as-kpi-l">Taux d'assiduité</span><span class="as-kpi-v">${rate == null ? '—' : rate + '%'}</span><span class="as-kpi-s">${present}/${due} agents dont le shift a démarré</span></div>
@@ -1770,7 +1786,7 @@ function paintStaffing(recs, iso) {
   const row = (label, s, cls) => `<tr${cls ? ` class="${cls}"` : ''}><th>${esc(label)}</th>${cell(label, 'plan', s.plan, true)}${cell(label, 'pres', s.pres)}${cell(label, 'late', s.late)}${cell(label, 'abs', s.abs)}</tr>`;
   const rows = keys.map(k => row(k, stat(map.get(k)))).join('');
   const g = stat(prod);
-  el.innerHTML = `<div class="as-h">État du staffing <span class="as-sub">· planifiés PROD par lot de compétences (Liste Active) · présents = à l'heure + déconnectés avant fin · cliquer sur une case pour lister les agents</span></div>
+  el.innerHTML = `<div class="as-h">État du staffing</div>
     <div class="overflow-auto as-scroll"><table class="as-staff">
       <thead><tr><th>Lot</th><th>Planifiés PROD</th><th>Présents</th><th>En retard</th><th>Absents</th></tr></thead>
       <tbody>${rows}</tbody>
@@ -1804,7 +1820,7 @@ function openStaffModal(key) {
     const C = CONN[r.conn.k] || CONN.NA;
     const first = r.conn.first != null ? new Date(r.conn.first).toLocaleTimeString('fr-FR', { timeZone: tz, hour: '2-digit', minute: '2-digit' }) : '';
     return `<div class="as-mrow"><div class="as-mname"><b>${esc(r.name || r.nice)}</b> <span class="as-muted">WD ${esc(r.wd || '—')}${r.shiftS != null ? ` · shift ${fmtMin(r.shiftS)}→${fmtMin(r.shiftE)}` : ''}</span></div>
-      <span class="as-badge" style="background:${C.soft};color:${C.text};border-color:${C.color}66">${esc(C.label)}${r.conn.k === 'LATE' && r.conn.delta != null ? ` +${r.conn.delta} min` : ''}${first ? ` · 1ère co ${first}` : ''}</span></div>`;
+      <span class="as-badge" style="background:${C.soft};color:${C.text};border-color:${C.color}66">${esc(C.label)}${r.conn.k === 'LATE' && r.conn.delta != null ? ` ${fmtDelta(r.conn.delta)}` : ''}${first ? ` · 1ère co ${first}` : ''}</span></div>`;
   }).join('');
   openModalHtml(`<div class="as-h" style="margin:0 0 10px">${esc(colLabel)} <span class="as-sub">· ${esc(lot)} · ${arr.length} agent${arr.length > 1 ? 's' : ''}</span></div>${lines || '<div class="as-muted">Aucun agent</div>'}`);
 }
@@ -1907,8 +1923,8 @@ function connCell(r) {
   const t = (ms) => new Date(ms).toLocaleTimeString('fr-FR', { timeZone: tz, hour: '2-digit', minute: '2-digit' });
   const first = c.first != null ? t(c.first) : '—';
   let ecart = '<span class="as-muted">—</span>';
-  if (c.delta != null) ecart = `<b style="color:${c.delta > (+S.cfg.tol) ? '#b91c1c' : c.delta < 0 ? '#0369a1' : '#047857'}">${c.delta > 0 ? '+' : ''}${c.delta} min</b>`;
-  else if (c.k === 'MISSING') ecart = `<b style="color:#9f1239">+${c.late} min…</b>`;
+  if (c.delta != null) ecart = `<b style="color:${c.delta > (+S.cfg.tol) ? '#b91c1c' : c.delta < 0 ? '#0369a1' : '#047857'}">${fmtDelta(c.delta)}</b>`;
+  else if (c.k === 'MISSING') ecart = `<b style="color:#9f1239">${fmtDelta(c.late)}…</b>`;
   else if (c.k === 'UPCOMING') ecart = `<span class="as-muted">dans ${fmtDur(c.wait)}</span>`;
   let live = '<span class="as-muted">—</span>';
   if (c.live) live = c.live.off ? '<span class="as-dot off"></span>Hors ligne' : `<span class="as-dot on"></span>${esc(c.live.state)}`;
@@ -1961,7 +1977,7 @@ function paintGantt(list, iso) {
     let real = '';
     if (today && S.tl.ok) { const t = tlLookupForRec(r); if (t) { const base = toAbs(iso, 0, tz); real = t.ivs.map(iv => { const a = (iv[0] - base) / 60000, b = (iv[1] - base) / 60000; if (b < lo || a > hi) return ''; return `<div class="as-gr" style="left:${(Math.max(a, lo) - lo) * PX}px;width:${Math.max(1, (Math.min(b, hi) - Math.max(a, lo)) * PX)}px"></div>`; }).join(''); } }
     const ck = r.conn.k, late = ck === 'LATE' || ck === 'MISSING';
-    return `<div class="as-grow"><div class="as-gname" title="${esc(r.name)} (${r.nice})"><span class="as-gdot" style="background:${(CONN[ck] || CONN.NA).color}"></span>${esc(r.name || r.nice)}${late ? ` <b style="color:#b91c1c">${ck === 'LATE' ? '+' + r.conn.delta + "'" : '∅'}</b>` : ''}</div>
+    return `<div class="as-grow"><div class="as-gname" title="${esc(r.name)} (${r.nice})"><span class="as-gdot" style="background:${(CONN[ck] || CONN.NA).color}"></span>${esc(r.name || r.nice)}${late ? ` <b style="color:#b91c1c">${ck === 'LATE' ? fmtDelta(r.conn.delta) : '∅'}</b>` : ''}</div>
       <div class="as-gtrack" style="width:${W}px">${grid}${blocks}${real ? `<div class="as-greal">${real}</div>` : ''}${nowLine}</div></div>`;
   }).join('');
   const segsAll = withSegs.flatMap(r => r.segs);
@@ -2009,7 +2025,7 @@ function paintGroups(list) {
     const sub = {}; arr.forEach(r => { const k = f === 'PROD' ? (r.conn.k !== 'NA' ? CONN[r.conn.k].label : 'Planifiés') : (r.com || '—'); (sub[k] = sub[k] || []).push(r); });
     const keys = Object.keys(sub).sort((a, b) => sub[b].length - sub[a].length);
     return `<div class="as-gcard" style="border-top:3px solid ${F.color}"><div class="as-gch"><span style="color:${F.text}">${F.label}</span><b style="background:${F.soft};color:${F.text}">${arr.length}</b></div>
-      ${keys.map(k => `<div class="as-gsub"><div class="as-gsubt">${esc(k)} <b>${sub[k].length}</b></div><div class="as-gnames">${sortList(sub[k]).map(r => `<span class="as-gn" title="${esc(r.nice)}${r.shiftS != null ? ' · ' + fmtMin(r.shiftS) + '→' + fmtMin(r.shiftE) : ''}${r.conn.delta != null ? ' · ' + (r.conn.delta > 0 ? '+' : '') + r.conn.delta + ' min' : ''}">${esc(r.name || r.nice)}${r.shiftS != null && f === 'PROD' ? ` <i>${fmtMin(r.shiftS)}</i>` : ''}${r.conn.k === 'LATE' ? ` <em>+${r.conn.delta}'</em>` : ''}</span>`).join('')}</div></div>`).join('')}</div>`;
+      ${keys.map(k => `<div class="as-gsub"><div class="as-gsubt">${esc(k)} <b>${sub[k].length}</b></div><div class="as-gnames">${sortList(sub[k]).map(r => `<span class="as-gn" title="${esc(r.nice)}${r.shiftS != null ? ' · ' + fmtMin(r.shiftS) + '→' + fmtMin(r.shiftE) : ''}${r.conn.delta != null ? ' · ' + fmtDelta(r.conn.delta) : ''}">${esc(r.name || r.nice)}${r.shiftS != null && f === 'PROD' ? ` <i>${fmtMin(r.shiftS)}</i>` : ''}${r.conn.k === 'LATE' ? ` <em>${fmtDelta(r.conn.delta)}</em>` : ''}</span>`).join('')}</div></div>`).join('')}</div>`;
   }).join('')}</div>`;
 }
 
@@ -2028,9 +2044,9 @@ function paintQuick(recs) {
 /* ── Export CSV ── */
 function exportCSV() {
   const recs = sortList(dayRecords(S.date).filter(r => matches(r)));
-  const head = ['Date', 'Nice ID', 'Workday ID', 'Agent', 'Projet', 'Statut', 'Tag OBS', 'Tag COM', 'Début shift', 'Fin shift', 'Activités', 'Connexion', '1ère connexion', 'Écart (min)'];
+  const head = ['Date', 'Nice ID', 'Workday ID', 'Agent', 'Projet', 'Statut', 'Tag OBS', 'Tag COM', 'Début shift', 'Fin shift', 'Activités', 'Connexion', '1ère connexion', 'Écart HH:MM'];
   const tz = tzName();
-  const lines = recs.map(r => [S.date, r.nice, r.wd || '', r.name || '', r.proj || '', FAMILIES[r.fam].label, r.obs, r.com, fmtMin(r.shiftS), fmtMin(r.shiftE), r.segs.map(s => `${s.act}${s.s != null ? ' ' + fmtMin(s.s) + '-' + fmtMin(s.e) : ''}`).join(' | '), r.conn.k === 'NA' ? '' : CONN[r.conn.k].label, r.conn.first != null ? new Date(r.conn.first).toLocaleTimeString('fr-FR', { timeZone: tz, hour: '2-digit', minute: '2-digit' }) : '', r.conn.delta ?? ''].map(v => `"${String(v).replace(/"/g, '""')}"`).join(';'));
+  const lines = recs.map(r => [S.date, r.nice, r.wd || '', r.name || '', r.proj || '', FAMILIES[r.fam].label, r.obs, r.com, fmtMin(r.shiftS), fmtMin(r.shiftE), r.segs.map(s => `${s.act}${s.s != null ? ' ' + fmtMin(s.s) + '-' + fmtMin(s.e) : ''}`).join(' | '), r.conn.k === 'NA' ? '' : CONN[r.conn.k].label, r.conn.first != null ? new Date(r.conn.first).toLocaleTimeString('fr-FR', { timeZone: tz, hour: '2-digit', minute: '2-digit' }) : '', r.conn.delta != null ? fmtDelta(r.conn.delta) : ''].map(v => `"${String(v).replace(/"/g, '""')}"`).join(';'));
   const blob = new Blob(['\ufeff' + [head.join(';'), ...lines].join('\r\n')], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `check_assiduite_${S.date}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
