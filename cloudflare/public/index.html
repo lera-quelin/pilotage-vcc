@@ -1363,6 +1363,15 @@ const TL_SPINNER = '<div class="flex items-center justify-center gap-2 py-6 text
 const TL_ARCH = new Map();        // jour Paris → agents[] (historique au-delà de la fenêtre live)
 const TL_ARCH_EMPTY = new Set();  // jours Paris consultés sans archive disponible
 const TL_ARCH_PENDING = new Set();
+const TL_EXPANDED = new Set();    // détails Timelines dépliés (préservés entre les re-rendus)
+
+function toggleTlDetail(h) {
+  const d = h.parentElement.querySelector('.tl-detail');
+  if (!d) return;
+  d.classList.toggle('hidden');
+  const k = h.dataset.agent || '';
+  if (d.classList.contains('hidden')) TL_EXPANDED.delete(k); else TL_EXPANDED.add(k);
+}
 
 function tlParisKeys(iso) {
   // Journée affichée (fuseau navigateur) → 1 ou 2 clés d'archive (journées Paris)
@@ -1608,7 +1617,7 @@ function renderTimelines(data) {
       </tr>`;
     }).join('');
     return `<div class="rounded-xl border ${noPause ? 'border-rose-200' : 'border-slate-200'} overflow-hidden">
-      <div class="px-3 py-1.5 flex items-center gap-2 cursor-pointer hover:bg-slate-50" onclick="this.parentElement.querySelector('.tl-detail').classList.toggle('hidden')">
+      <div class="px-3 py-1.5 flex items-center gap-2 cursor-pointer hover:bg-slate-50" data-agent="${esc(a.name)}" onclick="toggleTlDetail(this)">
         <span class="text-[11px] font-extrabold text-slate-800 flex-1">${a.name}</span>
         <span class="text-[9px]">${summaryHtml}</span>
         <div class="flex-1"></div>
@@ -1628,6 +1637,10 @@ function renderTimelines(data) {
     </div>`;
   }).join('');
   if (skipped > 0) el.innerHTML += `<div class="text-[10px] text-slate-400 py-1">${skipped} agent(s) sans événement pour cette date</div>`;
+  // Restaure les détails dépliés (les re-rendus automatiques ne referment pas ce qui était ouvert)
+  el.querySelectorAll('[data-agent]').forEach(h => {
+    if (TL_EXPANDED.has(h.dataset.agent)) { const d = h.parentElement.querySelector('.tl-detail'); if (d) d.classList.remove('hidden'); }
+  });
 }
 
 // Boutons et auto-load
@@ -1709,7 +1722,13 @@ async function fetchData(force = false) {
     if (s.flash_qs) STATE.flash_qs = s.flash_qs;
     if (s.flash_prev_capa) STATE.flash_prev_capa = s.flash_prev_capa;
     if (s.agent_perf) STATE.agent_perf = s.agent_perf;
-    if (s.agent_timelines) STATE.agent_timelines = s.agent_timelines;
+    if (s.agent_timelines) {
+      const changed = !STATE.agent_timelines || STATE.agent_timelines.server_ts !== s.agent_timelines.server_ts;
+      STATE.agent_timelines = s.agent_timelines;
+      // 🔥 Auto-chargement : re-render dès qu'une payload Timelines plus récente arrive (onglet visible)
+      const tlTab = document.getElementById('tab-timelines');
+      if (changed && tlTab && !tlTab.classList.contains('hidden')) loadTimelines();
+    }
     if (s.alerts) STATE.alerts = s.alerts;
     if (s.automation) STATE.automation = s.automation;
     if (!STATE.competency_skills || !Object.keys(STATE.competency_skills).length)
