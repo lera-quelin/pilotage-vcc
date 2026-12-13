@@ -1548,8 +1548,6 @@ function buildShell() {
       <div class="flex-1"></div>
       <label class="as-lbl">Fuseau du planning
         <select id="as-tz" class="as-input"><option value="paris">Paris</option><option value="mada">Madagascar</option></select></label>
-      <label class="as-lbl">Tolérance retard
-        <select id="as-tol" class="as-input">${[0, 1, 2, 3, 5, 10, 15].map(v => `<option value="${v}">${v} min</option>`).join('')}</select></label>
       <button class="as-btn" data-act="export">⬇ Export CSV</button>
     </div>
     <div id="as-strip" class="as-strip"></div>
@@ -1584,7 +1582,6 @@ function buildShell() {
     <div id="as-main"></div>
   </div>
   <div id="as-qa" class="as-card"></div>`;
-  $('as-date').value = S.date; $('as-tz').value = S.cfg.tz; $('as-tol').value = String(S.cfg.tol);
   bind();
   S.built = true;
 }
@@ -1605,7 +1602,6 @@ function bind() {
   });
   $('as-date').addEventListener('change', (e) => e.target.value && setDate(e.target.value));
   $('as-tz').addEventListener('change', (e) => { S.cfg.tz = e.target.value; saveCfg(); render(); });
-  $('as-tol').addEventListener('change', (e) => { S.cfg.tol = +e.target.value; saveCfg(); render(); });
   $('as-q').addEventListener('input', (e) => { S.filters.q = e.target.value; render(true); });
   $('as-from').addEventListener('change', (e) => { S.filters.from = e.target.value; render(); });
   $('as-to').addEventListener('change', (e) => { S.filters.to = e.target.value; render(); });
@@ -1912,12 +1908,29 @@ function paintGantt(list, iso) {
 }
 const isLunch = (act) => /lunch|d[ée]jeuner/i.test(norm(act || ''));
 
-/* ── Vue DEJ PAR CRÉNEAU (grille horaire limitée aux Lunch) ── */
+/* ── Vue DEJ PAR CRÉNEAU : planifiés PROD groupés par horaire de Lunch identique ── */
 function paintLunch(list, iso) {
-  const only = list.filter(r => r.segs.some(s => isLunch(s.act)))
-    .map(r => Object.assign({}, r, { segs: r.segs.filter(s => isLunch(s.act)) }));
-  if (!only.length) return `<div class="as-empty">Aucun Lunch planifié pour ces filtres</div>`;
-  return paintGantt(only, iso);
+  const prod = list.filter(r => r.fam === 'PROD' && r.planned && r.segs.some(s => isLunch(s.act) && s.s != null));
+  if (!prod.length) return `<div class="as-empty">Aucun Lunch planifié pour ces filtres</div>`;
+  const slot = (r) => r.segs.filter(s => isLunch(s.act) && s.s != null).sort((a, b) => a.s - b.s)[0];
+  let lo = 1440, hi = 0; prod.forEach(r => { const s = slot(r); lo = Math.min(lo, s.s); hi = Math.max(hi, s.e); });
+  lo = Math.max(0, Math.floor(lo / 60) * 60); hi = Math.min(2880, Math.ceil(hi / 60) * 60);
+  const PX = 0.75, W = (hi - lo) * PX;              // 45 px / heure
+  const ticks = []; for (let m = lo; m <= hi; m += 60) ticks.push(m);
+  const head = ticks.map((m, i) => `<div class="as-gt" style="left:${(m - lo) * PX}px${i === 0 ? ';transform:translateX(3px)' : ''}">${pad((m / 60) % 24)}h</div>`).join('');
+  const grid = ticks.map(m => `<div class="as-gl" style="left:${(m - lo) * PX}px"></div>`).join('');
+  const groups = new Map();
+  prod.forEach(r => { const s = slot(r); const k = s.s + '-' + s.e; (groups.get(k) || groups.set(k, []).get(k)).push({ r, s }); });
+  const ordered = [...groups.entries()].map(([k, arr]) => ({ start: +k.split('-')[0], end: +k.split('-')[1], arr }))
+    .sort((a, b) => a.start - b.start || a.end - b.end);
+  const rows = ordered.map(g => {
+    const items = g.arr.sort((a, b) => String(a.r.name || a.r.nice).localeCompare(String(b.r.name || b.r.nice))).map(({ r, s }) =>
+      `<div class="as-grow"><div class="as-gname" title="${esc(r.name)} (${r.nice})">${esc(r.name || r.nice)}${r.shiftS != null ? ` <i class="as-muted">shift ${fmtMin(r.shiftS)}→${fmtMin(r.shiftE)}</i>` : ''}</div>
+        <div class="as-gtrack" style="width:${W}px">${grid}<div class="as-gb" style="left:${(s.s - lo) * PX}px;width:${Math.max(2, (s.e - s.s) * PX - 1)}px;background:#f97316" title="${esc(s.act)} · ${fmtMin(s.s)}–${fmtMin(s.e)}"></div></div></div>`).join('');
+    return `<div class="as-grow as-ghead"><div class="as-gname"><b style="color:#c2410c">${fmtMin(g.start)} → ${fmtMin(g.end)}</b> <span class="as-muted">· ${g.arr.length} agent${g.arr.length > 1 ? 's' : ''}</span></div><div class="as-gtrack" style="width:${W}px"></div></div>${items}`;
+  }).join('');
+  return `<div class="as-legrow"><span class="as-leg2"><i style="background:#f97316"></i>Lunch / Déjeuner</span><span class="as-muted">planifiés PROD uniquement · ${ordered.length} créneau${ordered.length > 1 ? 'x' : ''} · ${prod.length} agent${prod.length > 1 ? 's' : ''}</span></div><div class="overflow-auto as-scroll"><div style="min-width:${W + 190}px">
+    <div class="as-grow as-ghead"><div class="as-gname">Agent <span class="as-muted">(groupé par horaire de Lunch)</span></div><div class="as-gtrack" style="width:${W}px">${head}</div></div>${rows}</div></div>`;
 }
 
 /* ── Vue PAR CATÉGORIE (listes de noms) ── */
