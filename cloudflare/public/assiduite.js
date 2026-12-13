@@ -1510,7 +1510,10 @@ function dayRecords(iso) {
 function matches(r, skip) {
   const f = S.filters;
   if (skip !== 'q' && f.q) { const q = norm(f.q); if (!(norm(r.name).includes(q) || String(r.nice).includes(q) || String(r.wd || '').includes(q))) return false; }
-  if (skip !== 'fam' && f.fam.size && !f.fam.has(r.fam)) return false;
+  if (skip !== 'fam' && f.fam.size) {
+    const absSel = f.fam.has('ABS_J') || f.fam.has('ABS_NJ');
+    if (!f.fam.has(r.fam) && !(absSel && r.conn && r.conn.k === 'MISSING')) return false;
+  }
   if (skip !== 'act' && f.act.size && !r.segs.some(s => f.act.has(s.key)) ) return false;
   if (skip !== 'obs' && f.obs.size && !f.obs.has(r.obs)) return false;
   if (skip !== 'com' && f.com.size && !f.com.has(r.com)) return false;
@@ -1701,9 +1704,13 @@ function paintKpis(recs, iso) {
   const eff = recs.length, cnt = (f) => recs.filter(r => r.fam === f).length;
   const pct = (n) => eff ? `${Math.round(n / eff * 100)}% de l'effectif` : '';
   const prod = cnt('PROD'), form = cnt('FORM'), dof = cnt('DO'), conge = cnt('CONGE'), ferie = cnt('FERIE'), recup = cnt('RECUP');
-  const absj = cnt('ABS_J'), absnj = cnt('ABS_NJ'), ret = cnt('RETARD') + cnt('DEPART'), noplan = cnt('NOPLAN'), other = cnt('DEMISSION') + cnt('NONPLAN') + cnt('AUTRE');
+  const absj = cnt('ABS_J'), absnj = cnt('ABS_NJ'), noplan = cnt('NOPLAN'), other = cnt('DEMISSION') + cnt('NONPLAN') + cnt('AUTRE');
   const A = (k) => S.filters.fam.has(k);
   const flagsCount = recs.filter(r => r.fam === 'PROD' && r.flags.length).length;
+  // Planifié + aucune connexion à l'heure du début (tolérance incluse) = absent
+  const missingLive = recs.filter(r => r.planned && r.shiftS != null && r.conn.k === 'MISSING').length;
+  const absTotal = absj + absnj + missingLive;
+  const absSub = `${absj} justif. · ${absnj} non justif.` + (missingLive ? ` · ${missingLive} non connecté${missingLive > 1 ? 's' : ''}` : '');
   let html = `<div class="as-kpis">
     ${kpiCard('Effectif', eff, prof(iso) ? 'Profil Agent' : 'déduit du planning', '#175b69', null, false)}
     ${kpiCard('Planifiés PROD', prod, pct(prod), FAMILIES.PROD.color, 'PROD', A('PROD'), flagsCount ? `<span class="as-kpi-x">dont ${flagsCount} avec absence partielle</span>` : '')}
@@ -1711,8 +1718,7 @@ function paintKpis(recs, iso) {
     ${kpiCard('Day Off', dof, pct(dof), FAMILIES.DO.color, 'DO', A('DO'))}
     ${kpiCard('Congés', conge, pct(conge), FAMILIES.CONGE.color, 'CONGE', A('CONGE'))}
     ${kpiCard('Fériés / Récup', ferie + recup, `${ferie} férié · ${recup} récup`, FAMILIES.FERIE.color, 'FERIE', A('FERIE'))}
-    ${kpiCard('Absences', absj + absnj, `${absj} justif. · ${absnj} non justif.`, FAMILIES.ABS_NJ.color, 'ABS_NJ', A('ABS_NJ') || A('ABS_J'))}
-    ${kpiCard('Retards / Départs', ret, 'tags planning', FAMILIES.RETARD.color, 'RETARD', A('RETARD') || A('DEPART'))}
+    ${kpiCard('Absences', absTotal, absSub, FAMILIES.ABS_NJ.color, 'ABS_NJ', A('ABS_NJ') || A('ABS_J'))}
     ${kpiCard('Sans planning', noplan, 'dans Profil, pas dans Horaire', FAMILIES.NOPLAN.color, 'NOPLAN', A('NOPLAN'))}
     ${other ? kpiCard('Autres', other, 'démission / non planifié…', FAMILIES.AUTRE.color, 'AUTRE', A('AUTRE')) : ''}
   </div>`;
@@ -1724,17 +1730,12 @@ function paintKpis(recs, iso) {
     const due = planned.filter(r => ['ONTIME', 'LATE', 'MISSING', 'EARLYOUT'].includes(r.conn.k)).length;
     const present = c('ONTIME') + c('LATE') + c('EARLYOUT');
     const rate = due ? Math.round(present / due * 100) : null;
-    const delays = planned.filter(r => r.conn.k === 'LATE').map(r => r.conn.delta);
-    const avgLate = delays.length ? Math.round(delays.reduce((a, b) => a + b, 0) / delays.length) : 0;
     const cardC = (k, label, v, sub) => `<button class="as-kpi ${S.filters.conn.has(k) ? 'active' : ''}" data-facet="conn" data-val="${k}" style="--c:${CONN[k].color}"><span class="as-kpi-l">${label}</span><span class="as-kpi-v">${v}</span><span class="as-kpi-s">${sub || ''}</span></button>`;
-    html += `<div class="as-h as-sec">Assiduité réelle vs planning <span class="as-sub">· 1ʳᵉ connexion Vonage ≤ début planifié + ${S.cfg.tol} min</span></div>
-    <div class="as-kpis">
+    html += `<div class="as-h as-sec">Assiduité réelle vs planning <span class="as-sub">· 1ʳᵉ connexion Vonage ≤ début planifié + ${S.cfg.tol} min · retards et départs anticipés visibles sur chaque agent</span></div>
+    <div class="as-kpis as-kpis-live">
       ${cardC('ONTIME', "À l'heure", c('ONTIME'), 'connectés à temps')}
-      ${cardC('LATE', 'En retard', c('LATE'), delays.length ? `moy. +${avgLate} min · max +${Math.max(...delays)} min` : '')}
-      ${cardC('MISSING', 'Non connectés', c('MISSING'), 'début dépassé, aucune connexion')}
       ${cardC('DUE', 'Attendus', c('DUE'), 'dans la tolérance')}
       ${cardC('UPCOMING', 'À venir', c('UPCOMING'), 'shift pas encore commencé')}
-      ${cardC('EARLYOUT', 'Déconnectés avant fin', c('EARLYOUT'), 'départ anticipé constaté')}
       <div class="as-kpi" style="--c:#175b69"><span class="as-kpi-l">Taux d'assiduité</span><span class="as-kpi-v">${rate == null ? '—' : rate + '%'}</span><span class="as-kpi-s">${present}/${due} agents dont le shift a démarré</span></div>
     </div>`;
   }
