@@ -1770,7 +1770,7 @@ function paintStaffing(recs, iso) {
   const row = (label, s, cls) => `<tr${cls ? ` class="${cls}"` : ''}><th>${esc(label)}</th>${cell(label, 'plan', s.plan, true)}${cell(label, 'pres', s.pres)}${cell(label, 'late', s.late)}${cell(label, 'abs', s.abs)}</tr>`;
   const rows = keys.map(k => row(k, stat(map.get(k)))).join('');
   const g = stat(prod);
-  el.innerHTML = `<div class="as-h">État du staffing <span class="as-sub">· planifiés PROD par lot de compétences (Liste Active) · présents = à l'heure + déconnectés avant fin · cliquer sur une case pour lister les agents</span></div>
+  el.innerHTML = `<div class="as-h">État du staffing</div>
     <div class="overflow-auto as-scroll"><table class="as-staff">
       <thead><tr><th>Lot</th><th>Planifiés PROD</th><th>Présents</th><th>En retard</th><th>Absents</th></tr></thead>
       <tbody>${rows}</tbody>
