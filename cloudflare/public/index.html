@@ -455,6 +455,7 @@
         <h2 class="text-sm font-extrabold text-slate-900">Timelines agents</h2>
         <span class="text-[10px] font-medium text-slate-400">Chronologie de tous les agents · pauses en jaune · LoggedOut filtré sauf entre périodes de travail</span>
         <div class="flex-1"></div>
+        <input id="tl-date" type="date" class="text-[10px] font-bold px-2 py-1 rounded-lg border border-slate-200 bg-white text-slate-600">
         <button id="tl-refresh" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200">↻ Actualiser</button>
         <span id="tl-updated" class="text-[10px] font-bold px-2 py-1 rounded bg-slate-100 text-slate-500 border border-slate-200"></span>
       </div>
@@ -1357,6 +1358,7 @@ function copyBtn(tableId) {
 let PERF_DATA = null;
 let PERF_TIMER = null;
 let TL_DATA = null;
+let TL_DATE = null;   // jour affiché (sv-SE) · défaut : aujourd'hui
 let TL_TIMER = null;
 
 function fmtMs(ms) {
@@ -1502,14 +1504,37 @@ const TL_COLORS = {
 function renderTimelines(data) {
   const el = document.getElementById('tl-container');
   if (!el) return;
-  const agents = data.agents || [];
-  if (!agents.length) {
+  const agentsAll = data.agents || [];
+  if (!agentsAll.length) {
     el.innerHTML = '<div class="text-[11px] text-slate-400 py-4 text-center">Aucune timeline</div>';
     return;
   }
-  el.innerHTML = agents.map(a => {
-    const s = a.summary || {};
-    const tl = a.timeline || [];
+  // Jour affiché : défaut aujourd'hui (fuseau du navigateur) · bornes = jours présents dans le payload (2 jours)
+  if (!TL_DATE) TL_DATE = new Date().toLocaleDateString('sv-SE');
+  const days = new Set();
+  agentsAll.forEach(a => (a.timeline || []).forEach(ev => { if (ev.s) { try { days.add(new Date(ev.s).toLocaleDateString('sv-SE')); } catch(e) {} } }));
+  days.add(new Date().toLocaleDateString('sv-SE'));
+  const dIn = document.getElementById('tl-date');
+  if (dIn) { const arr = [...days].sort(); dIn.min = arr[0]; dIn.max = new Date().toLocaleDateString('sv-SE'); if (dIn.value !== TL_DATE) dIn.value = TL_DATE; }
+  const dayOf = (ev) => { try { return new Date(ev.s).toLocaleDateString('sv-SE'); } catch(e) { return ''; } };
+  const agents = agentsAll.map(a => ({ a, tl: (a.timeline || []).filter(ev => ev.s && dayOf(ev) === TL_DATE) })).filter(x => x.tl.length);
+  const skipped = agentsAll.length - agents.length;
+  if (!agents.length) {
+    el.innerHTML = `<div class="text-[11px] text-slate-400 py-4 text-center">Aucun événement pour le ${TL_DATE} · la fenêtre collectée couvre 2 jours (aujourd'hui + hier)</div>`;
+    return;
+  }
+  el.innerHTML = agents.map(({ a, tl }) => {
+    // Résumé recalculé sur le jour affiché (le summary du payload couvre toute la fenêtre collectée)
+    const s = { ready_ms:0, pause_ms:0, connected_ms:0, wrap_ms:0, connexion_ms:0, loggedout_ms:0, ringing_ms:0, pause_count:0, has_pause:false };
+    tl.forEach(ev => { const d = ev.d || 0;
+      if (ev.p) { s.pause_ms += d; s.pause_count++; s.has_pause = true; }
+      else if (ev.c === 'orange') s.connexion_ms += d;
+      else if (ev.w) s.ready_ms += d;
+      else if (ev.lo) s.loggedout_ms += d;
+      else if (ev.c === 'blue') s.connected_ms += d;
+      else if (ev.c === 'violet') s.wrap_ms += d;
+      else if (ev.c === 'cyan') s.ringing_ms += d;
+    });
     const pauseStr = s.has_pause ? `${fmtMs(s.pause_ms)} (${s.pause_count}x)` : 'AUCUNE';
     const pauseCls = s.has_pause ? (s.pause_ms > 1800000 ? 'text-rose-600' : 'text-amber-600') : 'text-rose-600 font-bold';
     const noPause = !s.has_pause;
@@ -1558,6 +1583,7 @@ function renderTimelines(data) {
       </div>
     </div>`;
   }).join('');
+  if (skipped > 0) el.innerHTML += `<div class="text-[10px] text-slate-400 py-1">${skipped} agent(s) sans événement pour cette date</div>`;
 }
 
 // Boutons et auto-load
@@ -1566,6 +1592,8 @@ document.addEventListener('DOMContentLoaded', () => {
   if (refBtn) refBtn.onclick = () => { PERF_DATA = null; loadAgentPerf(); };
   const tlRefBtn = document.getElementById('tl-refresh');
   if (tlRefBtn) tlRefBtn.onclick = () => { TL_DATA = null; loadTimelines(); };
+  const tlDateIn = document.getElementById('tl-date');
+  if (tlDateIn) tlDateIn.addEventListener('change', () => { TL_DATE = tlDateIn.value || null; if (TL_DATA) renderTimelines(TL_DATA); });
   // Sous-onglets Performance
   const subTab = document.getElementById('perf-sub-tab');
   const subRank = document.getElementById('perf-sub-ranking');
