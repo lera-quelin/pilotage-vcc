@@ -1363,6 +1363,15 @@ const TL_SPINNER = '<div class="flex items-center justify-center gap-2 py-6 text
 const TL_ARCH = new Map();        // jour Paris → agents[] (historique au-delà de la fenêtre live)
 const TL_ARCH_EMPTY = new Set();  // jours Paris consultés sans archive disponible
 const TL_ARCH_PENDING = new Set();
+const TL_EXPANDED = new Set();    // détails Timelines dépliés (préservés entre les re-rendus)
+
+function toggleTlDetail(h) {
+  const d = h.parentElement.querySelector('.tl-detail');
+  if (!d) return;
+  d.classList.toggle('hidden');
+  const k = h.dataset.agent || '';
+  if (d.classList.contains('hidden')) TL_EXPANDED.delete(k); else TL_EXPANDED.add(k);
+}
 
 function tlParisKeys(iso) {
   // Journée affichée (fuseau navigateur) → 1 ou 2 clés d'archive (journées Paris)
@@ -1497,12 +1506,20 @@ function renderAgentRanking(data) {
 }
 
 /* ─── Timelines ─── */
-async function loadTimelines() {
+function setTlBusy(on) {
+  const upd = document.getElementById('tl-updated');
+  if (!upd || !on) return;
+  upd.innerHTML = '<span class="inline-flex items-center gap-1.5"><span class="inline-block w-2.5 h-2.5 border-2 border-slate-300 border-t-slate-500 rounded-full animate-spin"></span>Actualisation…</span>';
+}
+async function loadTimelines(force = false) {
   const el = document.getElementById('tl-container');
   if (!el) return;
-  // 🔥 Ne pas effacer si données existantes déjà · spinner de chargement visible
-  if (!TL_DATA) el.innerHTML = TL_SPINNER + 'Chargement des timelines…</div>';
+  const tabVisible = !document.getElementById('tab-timelines').classList.contains('hidden');
+  // 🔥 Spinner pleine zone si aucune donnée · indicateur « Actualisation… » sinon
+  if (!TL_DATA) { if (tabVisible) el.innerHTML = TL_SPINNER + 'Chargement des timelines…</div>'; }
+  else setTlBusy(true);
   try {
+    if (force || !STATE.agent_timelines) await fetchData(true);   // fetch async réel → l'animation est peinte
     if (!STATE.agent_timelines) return;
     const data = STATE.agent_timelines;   // poussé par collector.py via le Worker (/state)
     if (data.error) { el.innerHTML = `<div class="text-[11px] text-rose-500 py-4">${data.error}</div>`; return; }
@@ -1512,6 +1529,7 @@ async function loadTimelines() {
     if (upd) upd.textContent = new Date().toLocaleTimeString('fr-FR');
   } catch(e) {
     if (!TL_DATA) el.innerHTML = `<div class="text-[11px] text-rose-500 py-4">Erreur: ${e.message}</div>`;
+    else { const upd = document.getElementById('tl-updated'); if (upd) upd.textContent = new Date().toLocaleTimeString('fr-FR'); }
   }
 }
 
@@ -1599,7 +1617,7 @@ function renderTimelines(data) {
       </tr>`;
     }).join('');
     return `<div class="rounded-xl border ${noPause ? 'border-rose-200' : 'border-slate-200'} overflow-hidden">
-      <div class="px-3 py-1.5 flex items-center gap-2 cursor-pointer hover:bg-slate-50" onclick="this.parentElement.querySelector('.tl-detail').classList.toggle('hidden')">
+      <div class="px-3 py-1.5 flex items-center gap-2 cursor-pointer hover:bg-slate-50" data-agent="${esc(a.name)}" onclick="toggleTlDetail(this)">
         <span class="text-[11px] font-extrabold text-slate-800 flex-1">${a.name}</span>
         <span class="text-[9px]">${summaryHtml}</span>
         <div class="flex-1"></div>
@@ -1619,6 +1637,10 @@ function renderTimelines(data) {
     </div>`;
   }).join('');
   if (skipped > 0) el.innerHTML += `<div class="text-[10px] text-slate-400 py-1">${skipped} agent(s) sans événement pour cette date</div>`;
+  // Restaure les détails dépliés (les re-rendus automatiques ne referment pas ce qui était ouvert)
+  el.querySelectorAll('[data-agent]').forEach(h => {
+    if (TL_EXPANDED.has(h.dataset.agent)) { const d = h.parentElement.querySelector('.tl-detail'); if (d) d.classList.remove('hidden'); }
+  });
 }
 
 // Boutons et auto-load
@@ -1626,7 +1648,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const refBtn = document.getElementById('perf-refresh');
   if (refBtn) refBtn.onclick = () => { PERF_DATA = null; loadAgentPerf(); };
   const tlRefBtn = document.getElementById('tl-refresh');
-  if (tlRefBtn) tlRefBtn.onclick = () => { TL_DATA = null; loadTimelines(); };
+  if (tlRefBtn) tlRefBtn.onclick = () => loadTimelines(true);
   const tlDateIn = document.getElementById('tl-date');
   if (tlDateIn) tlDateIn.addEventListener('change', () => { TL_DATE = tlDateIn.value || null; if (TL_DATA) renderTimelines(TL_DATA); });
   // Sous-onglets Performance
@@ -1666,6 +1688,7 @@ function showTab(name) {
   document.querySelectorAll(".tab-panel").forEach(p => p.classList.toggle("hidden", p.id !== "tab-" + name));
   try { history.replaceState(null, "", "#" + name); } catch (e) {}
   window.scrollTo({ top: 0 });
+  if (name === 'timelines') loadTimelines();   // rafraîchit à l'ouverture de l'onglet
 }
 document.querySelectorAll(".tab-btn").forEach(btn => { btn.onclick = () => showTab(btn.dataset.tab); });
 window.addEventListener("hashchange", () => showTab(location.hash.slice(1)));
@@ -1699,7 +1722,13 @@ async function fetchData(force = false) {
     if (s.flash_qs) STATE.flash_qs = s.flash_qs;
     if (s.flash_prev_capa) STATE.flash_prev_capa = s.flash_prev_capa;
     if (s.agent_perf) STATE.agent_perf = s.agent_perf;
-    if (s.agent_timelines) STATE.agent_timelines = s.agent_timelines;
+    if (s.agent_timelines) {
+      const changed = !STATE.agent_timelines || STATE.agent_timelines.server_ts !== s.agent_timelines.server_ts;
+      STATE.agent_timelines = s.agent_timelines;
+      // 🔥 Auto-chargement : re-render dès qu'une payload Timelines plus récente arrive (onglet visible)
+      const tlTab = document.getElementById('tab-timelines');
+      if (changed && tlTab && !tlTab.classList.contains('hidden')) loadTimelines();
+    }
     if (s.alerts) STATE.alerts = s.alerts;
     if (s.automation) STATE.automation = s.automation;
     if (!STATE.competency_skills || !Object.keys(STATE.competency_skills).length)
