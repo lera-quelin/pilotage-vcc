@@ -787,8 +787,116 @@ const LISTE_ACTIVE_MATCHING = {
 
 
 /* ──── Index Liste Active (généré depuis Liste_Active.xlsx) ────
-   Jointures fiables planning ↔ timelines quand le Nice ID du planning ne
-   correspond plus à l'ID Vonage actuel (comptes recréés, extractions anciennes). */
+   Liste Active = agents uniquement (jamais la liste de base : des agents partis
+   du projet y figurent encore). Sert au matching IDs/noms et à exclure les
+   managers des extractions (absents de la Liste Active). */
+const LISTE_ACTIVE_AGENTS = {
+  "3031509": {"n": "RAZAFIMINO Lalaina Faliana", "w": "102544852", "l": "Lalaina WEB_PST42_254"},
+  "3035987": {"n": "RAVELOMANANA SILVERE", "w": "102982447", "l": "Silvere WEB_PST42_239"},
+  "3037642": {"n": "NOMENTSITOHA JEIEL", "w": "103012646", "l": "Jeiel WEB_PST42_226"},
+  "3038054": {"n": "Jhonson Erica Randriananahary", "w": "102550241", "l": "Jhonson WEB_PST42_270"},
+  "3039397": {"n": "Marie Louise Odette Razanamiaja", "w": "102545640", "l": "MARIE LOUISE WEB_PST42_307"},
+  "3039484": {"n": "RAKOTOMAHEFARAIBE CHRISTIANA  Murielle", "w": "102555776", "l": "Murielle WEB_PST42_250"},
+  "3039572": {"n": "Gregoire Nelly Aline", "w": "102560090", "l": "Nelly WEB_PST42_248"},
+  "3039576": {"n": "LEKAMISY Nicolas", "w": "102553780", "l": "Nicolas WEB_PST42_245"},
+  "3039580": {"n": "Jeanne Harisoa Candhy Razafindrabe", "w": "102627123", "l": "Candhy WEB_PST42_243"},
+  "3039652": {"n": "Felantsoa Aimée Philippine Rabearisoa", "w": "102547323", "l": "Felantsoa WEB_PST42_252"},
+  "3039679": {"n": "RAMISY Yvette Francella", "w": "102545799", "l": "Yvette WEB_PST42_244"},
+  "3039770": {"n": "FANEVASOA Bakolimalala Elisa", "w": "102618417", "l": "Elisa WEB_PST42_251"},
+  "3039835": {"n": "Savavy Sorencine", "w": "103031058", "l": "Sorencine WEB_PST42_215"},
+  "3039848": {"n": "TOTO Fabricia Elodie", "w": "103031257", "l": "Elodie WEB_PST42_200"},
+  "3039944": {"n": "Zafinambinina Aimée Francisca", "w": "103031059", "l": "Aimée WEB_PST42_194"},
+  "3044913": {"n": "Léoncin Tsilahosana", "w": "103052783", "l": "Leoncin WEB_PST42_280"},
+  "3059116": {"n": "LEONARD Cledo Rica", "w": "103083172", "l": "Cledo WEB_PST42_199"},
+  "3062092": {"n": "RAJAONARIVO Andriamahery Zafindralambo", "w": "102565268", "l": "Andriamahery Zafindralambo WEB_PST42_123"},
+  "3062094": {"n": "TSIAMBANINA Dieu Donné Paul Rivaldo", "w": "102617405", "l": "Rivaldo WEB_PST42_168"},
+  "3062095": {"n": "RAZAFINDRAFARA  Marie Olivia", "w": "102615559", "l": "Olivia WEB_PST42_179"},
+  "3062096": {"n": "ANDRIAMIHAJA Andréa Lauriane", "w": "102547841", "l": "Andrea WEB_PST42_086"},
+  "3062097": {"n": "RANAIVOSON SAFIDINOMENA FITIA ESPÉRANCE", "w": "102561626", "l": "Esperance WEB_PST42_146"},
+  "3062099": {"n": "RAZAFINDRAMIADANA Marie Kenia", "w": "102545588", "l": "Marie WEB_PST42_097"},
+  "3062106": {"n": "RAZAFIARIMANITRA Minohasina Matha Mirantsoa", "w": "102549809", "l": "Matha WEB_PST42_139"},
+  "3062112": {"n": "MANUEL Harmely Francky", "w": "102572933", "l": "Francky WEB_PST42_074"},
+  "3062113": {"n": "RANDRIATSITOAINA AMBININTSOA CLAUDIO", "w": "102572433", "l": "Claudio WEB_PST42_153"},
+  "3062114": {"n": "SABE Marie Chrystelle", "w": "102617420", "l": "Chrystelle WEB_PST42_178"},
+  "3062115": {"n": "ANRIANOMENISOA Norette Alida", "w": "102617423", "l": "Alida WEB_PST42_177"},
+  "3062116": {"n": "RAHARISON Fanomezana Lalatiana", "w": "102572957", "l": "Lalatiana WEB_PST42_030"},
+  "3062118": {"n": "RASAMY Andréa Aline", "w": "102553739", "l": "Aline WEB_PST42_147"},
+  "3062119": {"n": "RAKOTONDRASOA  Zo Fanoela Novak", "w": "102617406", "l": "Zo WEB_PST42_170"},
+  "3062120": {"n": "MARINELY Adlonne Jessica", "w": "102549707", "l": "Adlonne WEB_PST42_162"},
+  "3062121": {"n": "HARINARIVO Anicia Brigitte", "w": "102568444", "l": "Anicia Brigitte WEB_PST42_080"},
+  "3062125": {"n": "NAMBININTSOA Jennia", "w": "102545589", "l": "Jennia WEB_PST42_098"},
+  "3062126": {"n": "Begue Xavier Alberto", "w": "102560990", "l": "Xavier WEB_PST42_150"},
+  "3062127": {"n": "RAKOTONDRASOA Harilalao", "w": "102569387", "l": "Harilalao WEB_PST42_094"},
+  "3062128": {"n": "RAVELONIAINA Sarobidy", "w": "102565468", "l": "Sarobidy WEB_PST42_025"},
+  "3062130": {"n": "GHIOUMA RINALDI", "w": "102557567", "l": "Rinaldi WEB_PST42_172"},
+  "3062131": {"n": "ANDOLALAINA KANTO NOMENJANAHARY", "w": "102553660", "l": "Kanto WEB_PST42_110"},
+  "3062132": {"n": "RANDRIANTSALAMA NIRINA MICHELLA", "w": "102545623", "l": "Nirina Michella WEB_PST42_111"},
+  "3062133": {"n": "RALIJAONA, HERINANDRASANA F. William", "w": "102572024", "l": "William WEB_PST42_145"},
+  "3062135": {"n": "NASSERDINNE MOHAMADY", "w": "102550054", "l": "Mohamady WEB_PST42_106"},
+  "3062136": {"n": "RAMANANANDROVOLA Briniellah Joseph", "w": "102617418", "l": "Briniellah WEB_PST42_180"},
+  "3062137": {"n": "RAVONIARISOA  Iratra Liantsoa", "w": "102617416", "l": "Iratra WEB_PST42_169"},
+  "3062139": {"n": "RANAIVOHARIVELO Rovaniaina", "w": "102553755", "l": "Rovaniaina WEB_PST42_119"},
+  "3062140": {"n": "RAZANATINA Henintsoa Sitraka Michaelah", "w": "102617391", "l": "Michaelah WEB_PST42_174"},
+  "3062142": {"n": "KOTO Shaiha", "w": "102617417", "l": "Shaiha WEB_PST42_167"},
+  "3062144": {"n": "RAZAFINANDRASANA Romina Anahi", "w": "102617386", "l": "Anahi WEB_PST42_175"},
+  "3062145": {"n": "LAU Henrielle Laurène Alexina", "w": "102551807", "l": "Henrielle WEB_PST42_154"},
+  "3062146": {"n": "ABDALLAH Kadafi", "w": "102573444", "l": "Kadafi WEB_PST42_148"},
+  "3062147": {"n": "MAROLAHY Lucie Leina Thomas", "w": "102547425", "l": "Lucie WEB_PST42_152"},
+  "3062150": {"n": "FIADANA Fanirisoa Louisa", "w": "102552673", "l": "Louisa WEB_PST42_087"},
+  "3062151": {"n": "LENKANA Carimmy Ernest", "w": "102552385", "l": "Ernest WEB_PST42_143"},
+  "3062153": {"n": "VELO GUILLAUME ERIC", "w": "102561331", "l": "Guillaume WEB_PST42_105"},
+  "3062156": {"n": "RAKOTOARISON Mihajasoa Parida Mirindra", "w": "102545591", "l": "Mirinda WEB_PST42_100"},
+  "3062679": {"n": "TAKIDY Kevin", "w": "102888024", "l": "Kevin WEB_PST42_187"},
+  "3063920": {"n": "RASOAMALALA Carine Edmina Minogie", "w": "102555846", "l": "Minogie WEB_PST42_256"},
+  "3083705": {"n": "TIANJARASOA Nadine Emma", "w": "103238933", "l": "Emma WEB_PST42_203"},
+  "3086232": {"n": "Nantenaina Herikanto Olivia RAZAFIARISOA", "w": "102949511", "l": "Olivia WEB_PST42_267"},
+  "3090275": {"n": "BAYANT YASMINE", "w": "103282921", "l": "Yasmine WEB_PST42_228"},
+  "3096375": {"n": "Razafimanantsoa Anjara Tojoniaina", "w": "103326320", "l": "Anjara WEB_PST42_213"},
+  "3096421": {"n": "Bako Harinirina Creticia Frindie", "w": "103326309", "l": "Creticia WEB_PST42_212"},
+  "3097848": {"n": "RALAIVOAVY O'SHÉA", "w": "103336079", "l": "O shea WEB_PST42_234"},
+  "3109651": {"n": "Hanosca Huguette Rakotondrazaka", "w": "103414366", "l": "Hanosca WEB_PST42_260"},
+  "3109654": {"n": "Marius Andrianantenaina", "w": "103414381", "l": "MARIUS WEB_PST42_297"},
+  "3110909": {"n": "VOUAVE Jerico Elio Carlos", "w": "103421206", "l": "Carlos WEB_PST42_255"},
+  "3110915": {"n": "Ertha Miandra", "w": "103421222", "l": "ERTHA WEB_PST42_305"},
+  "3111600": {"n": "Sanrine Kalovao", "w": "103425224", "l": "SANDRINE WEB_PST42_298"},
+  "3111612": {"n": "Stacy Jennia Rahelisoa", "w": "103424295", "l": "Stacy WEB_PST42_269"},
+  "3114479": {"n": "Michel Kenny Urshel", "w": "103437229", "l": "Kenny WEB_PST42_266"},
+  "3123451": {"n": "Hermannie Claudia RahJaoarisoa", "w": "103704152", "l": "CLAUDIA WEB_PST42_306"},
+  "3126953": {"n": "Laibetandra Francio", "w": "103727003", "l": "Francio WEB_PST42_262"},
+  "3126954": {"n": "Lucie Ella TOTOFENO RASOANANDRASANA", "w": "102950598", "l": "Lucie WEB_PST42_268"},
+  "3126955": {"n": "Randrianirina Marcelline", "w": "103727016", "l": "Marcelline WEB_PST42_263"},
+  "3126956": {"n": "Tovasika Rosette Sorayah", "w": "103726959", "l": "Sorayah WEB_PST42_264"},
+  "3127356": {"n": "Juliana Wendy Bemanjakasoa", "w": "103073223", "l": "Wendy WEB_PST42_261"},
+  "3127957": {"n": "Harena Nomenjanahary Rajaonarivelo", "w": "103733447", "l": "Harena WEB_PST42_276"},
+  "3127958": {"n": "Jeannine Harisoa Remonde Lalatiana", "w": "103733421", "l": "Lalatina WEB_PST42_279"},
+  "3127959": {"n": "Tidahy Philippe Nicolas", "w": "103733364", "l": "Nicolas WEB_PST42_277"},
+  "3127960": {"n": "Chan Way Nambinintsoa Ashley", "w": "103733459", "l": "Ashley WEB_PST42_281"},
+  "3127961": {"n": "Andriamirify Bevelo Raphael Josué", "w": "103733480", "l": "Raphael WEB_PST42_275"},
+  "3127962": {"n": "Zefania Pamela Rafanomezantsoa", "w": "103733343", "l": "Zefania WEB_PST42_278"},
+  "3127963": {"n": "Monja Ashley Johan", "w": "103733397", "l": "Johan WEB_PST42_283"},
+  "3128094": {"n": "Ibrahim Saida", "w": "103734132", "l": "Saida WEB_PST42_265"},
+  "3128095": {"n": "Djemine Fong Lianah Rafanomezantsoa", "w": "103734107", "l": "Lianah WEB_PST42_284"},
+  "3128096": {"n": "Randriatsimiavona Celestin Sylvandric", "w": "103734099", "l": "Sylvandric WEB_PST42_282"},
+  "3128097": {"n": "Rasoanjanahary Guilory Chancia", "w": "103734158", "l": "Chancia WEB_PST42_259"},
+  "3128099": {"n": "Botou Ella Augustus", "w": "103734105", "l": "Ella WEB_PST42_286"},
+  "3128100": {"n": "Razafindranala Bency Ornella", "w": "103734110", "l": "Ornella WEB_PST42_285"},
+  "3128101": {"n": "Mahilo Jeanny Clarkson", "w": "103734125", "l": "Jeanny WEB_PST42_274"},
+  "3128465": {"n": "Juliano Chariffe Abdoul", "w": "103736280", "l": "Juliano WEB_PST42_288"},
+  "3128466": {"n": "Annie Fabricia HERINIAINA", "w": "103736270", "l": "Annie WEB_PST42_289"},
+  "3128467": {"n": "Madiomanana Mc Baldwing", "w": "103736251", "l": "Baldwing WEB_PST42_287"},
+  "3128813": {"n": "Lai-Waindi Dornellas Ravoniarisoa", "w": "103737028", "l": "Waindi WEB_PST42_291"},
+  "3128814": {"n": "Randriambololona Rado Famonjena", "w": "103737042", "l": "Rado WEB_PST42_290"},
+  "3134086": {"n": "Fils Rivaldo Steph Rajaona", "w": "103766419", "l": "RIVALDO WEB_PST42_300"},
+  "3134087": {"n": "Njariny Yoann Rabenasolo", "w": "103766882", "l": "YOANN WEB_PST42_293"},
+  "3134089": {"n": "Rakoto Harison Fiaroaina Efraima", "w": "103766427", "l": "EFRAIMA WEB_PST42_299"},
+  "3134090": {"n": "Jessica Ny Harena", "w": "103766887", "l": "JESSICA WEB_PST42_294"},
+  "3134091": {"n": "Siou Lane Davina Mong", "w": "103766440", "l": "DAVINA WEB_PST42_303"},
+  "3134092": {"n": "Jaoriziky Juani Rostow Lagera", "w": "103766434", "l": "JUANI WEB_PST42_302"},
+  "3134094": {"n": "Ariniaina Arimanana Manovosoa", "w": "103766932", "l": "ARINIAINA WEB_PST42_304"},
+  "3134095": {"n": "Celah Baseline Ranaivoarison", "w": "103767220", "l": "CELAH WEB_PST42_295"},
+  "3134096": {"n": "Rakotomahazo Valitia Oras", "w": "103766411", "l": "ORAS WEB_PST42_301"},
+  "3134097": {"n": "Anjaratiana Sariaka Randriamalala", "w": "103766941", "l": "SARIAKA WEB_PST42_296"}
+};
 const LISTE_ACTIVE_BY_WD = {
   "102544852": "3031509",
   "102545588": "3062099",
@@ -1109,21 +1217,52 @@ const LISTE_ACTIVE_BY_LAST = {
   "zefania": "3127962"
 };
 
-/* Résout le Nice ID actuel d'un enregistrement planning via la Liste Active :
-   1. Workday ID (stable même si le Nice ID du planning est obsolète)
-   2. Nom civil complet normalisé
-   3. Nom de famille (si unique dans la Liste Active) */
+/* Résout le Nice ID actuel d'un enregistrement planning via la Liste Active.
+   Priorité aux clés stables : 1. Workday ID, 2. nom civil complet, 3. Nice ID
+   (recyclé lors des recréations de comptes), 4. nom de famille unique avec
+   garde sur l'initiale du prénom (évite les faux positifs managers). */
 function niceFromListeActive(rec) {
   const wd = String((rec && rec.wd) || '').trim();
   if (wd && LISTE_ACTIVE_BY_WD[wd]) return LISTE_ACTIVE_BY_WD[wd];
   const full = normName(String((rec && rec.name) || ''));
   if (full && LISTE_ACTIVE_BY_CIVIL[full]) return LISTE_ACTIVE_BY_CIVIL[full];
-  const lastRaw = norm(String((rec && rec.name) || '').split(',')[0] || '');
-  const last = lastRaw.replace(/\s+/g, '');
-  if (last && LISTE_ACTIVE_BY_LAST[last]) return LISTE_ACTIVE_BY_LAST[last];
+  const nice = String((rec && rec.nice) || '');
+  if (nice && LISTE_ACTIVE_AGENTS[nice]) {
+    // Garde anti-ID-recyclé : si le nom du planning contredit l'entrée Liste Active
+    // (nom de famille différent ET initiale de prénom différente), ce Nice ID a
+    // été réattribué à quelqu'un d'autre → on continue sur les autres clés.
+    const entry = LISTE_ACTIVE_AGENTS[nice];
+    const raw = norm(String((rec && rec.name) || ''));
+    const ci = raw.indexOf(',');
+    const recLast = ci >= 0 ? raw.slice(0, ci).replace(/\s+/g, '') : '';
+    const entryLast = norm(entry.n).split(/\s+/)[0] || '';
+    if (!raw || !recLast || recLast === entryLast) return nice;
+    const recFirst = ci >= 0 ? raw.slice(ci + 1).trim() : '';
+    const entryFirst = norm(entry.n).split(/\s+/)[1] || '';
+    if (recFirst && entryFirst && recFirst[0] === entryFirst[0]) return nice;
+  }
+  const raw = norm(String((rec && rec.name) || ''));
+  const ci = raw.indexOf(',');
+  if (ci >= 0) {
+    const last = raw.slice(0, ci).replace(/\s+/g, '');
+    const recFirst = raw.slice(ci + 1).trim();
+    const cand = LISTE_ACTIVE_BY_LAST[last];
+    if (cand) {
+      const firstTok = (norm(LISTE_ACTIVE_AGENTS[cand].n).split(/\s+/)[1]) || '';
+      if (!firstTok || !recFirst || recFirst[0] === firstTok[0]) return cand;
+    }
+  }
   return null;
 }
 
+/* Entrée Liste Active d'un enregistrement planning, ou null si manager.
+   Base de vérification = planning (horaire/profil) ; la Liste Active ne sert
+   qu'au matching (WD / nom civil / Nice ID / nom de famille). */
+function listeActiveEntry(rec) {
+  if (!rec) return null;
+  const la = niceFromListeActive(rec);
+  return (la && LISTE_ACTIVE_AGENTS[la]) ? Object.assign({ nice: la }, LISTE_ACTIVE_AGENTS[la]) : null;
+}
 /* ──────────── Résolution NICE ID à partir du nom Vonage ──────────── */
 function resolveNiceId(vonageName) {
     if (!vonageName) return null;
@@ -1331,8 +1470,24 @@ function dayRecords(iso) {
   const dm = plan ? plan.byDate.get(iso) : null;
   const out = [];
   const used = new Set();
-  if (dm) dm.forEach(rec => { used.add(rec.nice); out.push(Object.assign({}, rec, { inProfil: prof ? prof.has(rec.nice) : null, wd: prof && prof.get(rec.nice) ? prof.get(rec.nice).wd : '', name: (prof && prof.get(rec.nice) && prof.get(rec.nice).name) || rec.name })); });
-  if (prof) prof.forEach(p => { if (!used.has(p.nice)) out.push({ nice: p.nice, name: p.name, wd: p.wd, proj: null, date: iso, shiftS: null, shiftE: null, segs: [], fam: 'NOPLAN', flags: [], obs: '—', com: '—', actMain: '', planned: false, inProfil: true, prodMin: 0 }); });
+  // Base de vérification = planning (horaire) ; la Liste Active ne sert qu'au
+  // matching : nom complet à afficher et exclusion des managers (absents de la liste)
+  if (dm) dm.forEach(rec => {
+    const la = listeActiveEntry(rec);
+    if (!la) return;                                                   // pas dans la Liste Active → manager, exclu
+    if (used.has(la.nice)) return;                                     // déjà couvert (doublon d'ID obsolète + actuel)
+    used.add(rec.nice); used.add(la.nice);                             // dédoublonnage même si le Nice ID planning est obsolète
+    const p = prof ? prof.get(rec.nice) : null;
+    out.push(Object.assign({}, rec, { inProfil: prof ? (prof.has(rec.nice) || prof.has(la.nice)) : null, wd: (p && p.wd) || la.w || '', name: la.n, laNice: la.nice }));
+  });
+  if (prof) prof.forEach(p => {
+    if (used.has(p.nice)) return;
+    const la = listeActiveEntry(p);
+    if (!la) return;                                                   // manager → exclu
+    if (used.has(la.nice)) return;                                     // déjà couvert par une ligne planning sous un autre ID
+    used.add(p.nice); used.add(la.nice);
+    out.push({ nice: p.nice, name: la.n, wd: p.wd || la.w || '', proj: null, date: iso, shiftS: null, shiftE: null, segs: [], fam: 'NOPLAN', flags: [], obs: '—', com: '—', actMain: '', planned: false, inProfil: true, prodMin: 0, laNice: la.nice });
+  });
   out.forEach(r => { r.conn = connStatus(r, iso); });
   return out;
 }
