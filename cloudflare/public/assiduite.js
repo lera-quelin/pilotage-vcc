@@ -1221,36 +1221,50 @@ const LISTE_ACTIVE_BY_LAST = {
    Priorité aux clés stables : 1. Workday ID, 2. nom civil complet, 3. Nice ID
    (recyclé lors des recréations de comptes), 4. nom de famille unique avec
    garde sur l'initiale du prénom (évite les faux positifs managers). */
+/* Tokens alphanumériques d'un nom : gère « Nom, Prénom » (planning Workday,
+   souvent tronqué : « AndreaL ») comme « Prénom Nom » (Liste Active), les
+   apostrophes, tirets et majuscules collées. */
+function laToks(s) {
+  return norm(s).split(/[^a-z0-9]+/).filter(Boolean);
+}
+function laLcp(a, b) { let i = 0; while (i < a.length && i < b.length && a[i] === b[i]) i++; return i; }
+function laSubseq(a, b) { let i = 0; for (const ch of b) { if (ch === a[i]) i++; if (i >= a.length) return true; } return i >= a.length; }
+/* Cohérence nom planning ↔ entrée Liste Active : le nom de famille du planning
+   (parfois composé : « Bayantmadagascar ») doit recouper un token de l'entrée,
+   et le reste du nom la troncature/sous-séquence du reste (Workday tronque et
+   colle : « AndreaL », typos « HnintsoaS » / « Henintsoa »). */
+function laCoheres(entryName, recName) {
+  const toks = laToks(entryName);
+  if (!toks.length) return true;
+  const parts = norm(recName).split(',');
+  const recLast = laToks(parts[0] || '').join('');
+  if (!recLast) return true;
+  const hit = toks.findIndex(t => t === recLast
+    || (t.length >= 4 && recLast.startsWith(t))
+    || (recLast.length >= 4 && t.startsWith(recLast)));
+  if (hit < 0) return false;
+  const rest = toks.filter((t, i) => i !== hit).join('');
+  const recFirst = laToks(parts.slice(1).join(' ')).join('');
+  if (!recFirst || !rest) return true;
+  return rest.startsWith(recFirst) || recFirst.startsWith(rest)
+    || toks.some((t, i) => i !== hit && (t.startsWith(recFirst) || recFirst.startsWith(t)))
+    || laLcp(recFirst, rest) >= 3
+    || laSubseq(recFirst, rest) || laSubseq(rest, recFirst);
+}
 function niceFromListeActive(rec) {
   const wd = String((rec && rec.wd) || '').trim();
   if (wd && LISTE_ACTIVE_BY_WD[wd]) return LISTE_ACTIVE_BY_WD[wd];
   const full = normName(String((rec && rec.name) || ''));
   if (full && LISTE_ACTIVE_BY_CIVIL[full]) return LISTE_ACTIVE_BY_CIVIL[full];
   const nice = String((rec && rec.nice) || '');
-  if (nice && LISTE_ACTIVE_AGENTS[nice]) {
-    // Garde anti-ID-recyclé : si le nom du planning contredit l'entrée Liste Active
-    // (nom de famille différent ET initiale de prénom différente), ce Nice ID a
-    // été réattribué à quelqu'un d'autre → on continue sur les autres clés.
-    const entry = LISTE_ACTIVE_AGENTS[nice];
-    const raw = norm(String((rec && rec.name) || ''));
-    const ci = raw.indexOf(',');
-    const recLast = ci >= 0 ? raw.slice(0, ci).replace(/\s+/g, '') : '';
-    const entryLast = norm(entry.n).split(/\s+/)[0] || '';
-    if (!raw || !recLast || recLast === entryLast) return nice;
-    const recFirst = ci >= 0 ? raw.slice(ci + 1).trim() : '';
-    const entryFirst = norm(entry.n).split(/\s+/)[1] || '';
-    if (recFirst && entryFirst && recFirst[0] === entryFirst[0]) return nice;
-  }
-  const raw = norm(String((rec && rec.name) || ''));
-  const ci = raw.indexOf(',');
-  if (ci >= 0) {
-    const last = raw.slice(0, ci).replace(/\s+/g, '');
-    const recFirst = raw.slice(ci + 1).trim();
-    const cand = LISTE_ACTIVE_BY_LAST[last];
-    if (cand) {
-      const firstTok = (norm(LISTE_ACTIVE_AGENTS[cand].n).split(/\s+/)[1]) || '';
-      if (!firstTok || !recFirst || recFirst[0] === firstTok[0]) return cand;
-    }
+  // Garde anti-ID-recyclé : si le nom du planning contredit l'entrée Liste
+  // Active, ce Nice ID a été réattribué → on continue sur les autres clés.
+  if (nice && LISTE_ACTIVE_AGENTS[nice] && laCoheres(LISTE_ACTIVE_AGENTS[nice].n, String((rec && rec.name) || ''))) return nice;
+  const parts = norm(String((rec && rec.name) || '')).split(',');
+  if (parts.length > 1) {
+    const last = laToks(parts[0]).join('');
+    const cand = last && LISTE_ACTIVE_BY_LAST[last];
+    if (cand && laCoheres(LISTE_ACTIVE_AGENTS[cand].n, String((rec && rec.name) || ''))) return cand;
   }
   return null;
 }
