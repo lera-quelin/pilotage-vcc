@@ -1463,7 +1463,9 @@ _PERF_CACHE: dict[str, Any] = {"data": {}, "ts": 0.0}
 _PERF_TTL = 30.0
 _TL_CACHE: dict[str, Any] = {"data": {}, "ts": 0.0}
 _TL_TTL = 60.0
-_TL_YDAY: dict[str, Any] = {"date": "", "items": [], "ok": False}   # journée D-1 terminée → immuable, cache 1 fetch/jour
+_TL_PAST: dict[str, dict[str, Any]] = {}   # jours terminés (immuables) : clé = start ISO du jour → {items, ok}
+ARCH_BACK_DAYS = 60                        # profondeur d'historique Timelines archivé (journées ≤ D-3 Paris)
+_TL_ARCH: dict[str, Any] = {"loaded": False, "dates": set()}
 
 def _fmt_duration(secs: int) -> str:
     """Formate des secondes en 'Xh Ym Zs' ou 'Ym Zs' ou 'Zs' (identique pilot.py)."""
@@ -1527,40 +1529,133 @@ async def fetch_agent_perf(page):
 def _new_stats():
     return {"call_offered":0,"call_answered":0,"call_talk_ms":0,"call_wrap_ms":0,"mail_offered":0,"mail_answered":0,"mail_talk_ms":0,"mail_wrap_ms":0,"outbound_calls":0}
 
+async def _tl_fetch_day(page, start_d: str) -> tuple[list, str]:
+    """Requête paginée /stats/agent-activities pour une journée (16 pages max = 80k événements)."""
+    items_d: list = []; err = ""
+    for pg in range(1, 17):
+        try:
+            r = await _api_fetch(page, f"/stats/agent-activities?include=Processed&start={start_d}&limit=5000&page={pg}", "GET", None, timeout=15, extra_headers=STATS_HEADERS)
+        except Exception as e:
+            err = f"fetch exc: {str(e)[:60]}"; break
+        if not r.get("ok") or not isinstance(r.get("data"), dict):
+            err = ("HTTP " + str(r.get("status"))) if not r.get("ok") else ""
+            break
+        items_d.extend(r["data"].get("items") or []); meta = r["data"].get("meta") or {}
+        if pg >= int(meta.get("pageCount", 1) or 1): break
+    return items_d, err
+
+def _tl_events_for(items, today_prefix=None):
+    """items triés par start → (events, summary). LoggedOut filtré sauf entre périodes de travail.
+    Summary cumulé sur les événements >= today_prefix (None → summary vide, utilisé par l'archive)."""
+    first_work = last_work = None
+    for i, it in enumerate(items):
+        if it.get("type") == "Workload": continue
+        if (it.get("category") or "") == "LoggedOut": continue
+        if first_work is None: first_work = i
+        last_work = i
+    tl = []; sm = {"ready_ms":0,"pause_ms":0,"connected_ms":0,"wrap_ms":0,"connexion_ms":0,"chat_ms":0,"loggedout_ms":0,"ringing_ms":0,"pause_count":0,"has_pause":False}
+    for i, it in enumerate(items):
+        typ, cat, name, dur = it.get("type") or "", it.get("category") or "", it.get("name") or "", it.get("duration") or 0
+        if typ == "Workload": continue
+        is_lo = cat == "LoggedOut"
+        if is_lo:
+            if first_work is not None and last_work is not None:
+                if i < first_work or i > last_work: continue
+            else: continue
+        is_pause = typ == "Presence" and cat in PAUSE_CATEGORIES and name not in PAUSE_NAMES_SKIP
+        is_work = typ == "Presence" and cat in WORK_CATEGORIES
+        is_conn = typ == "Presence" and cat == "Away" and name == "Connexion"
+        label = (name or cat) if typ == "Presence" else ({"Ringing":"Sonnerie","Connected":"En appel","Wrap":"Wrap-up","Unexpected":"Non répondu"}.get(cat, cat) if typ == "Interaction" else (cat or typ))
+        color = "gray" if is_lo else "amber" if is_pause else "green" if is_work else "blue" if cat=="Connected" else "violet" if cat=="Wrap" else "cyan" if cat=="Ringing" else "rose" if cat=="Unexpected" else "orange" if is_conn else "slate"
+        tl.append({"s":it.get("start") or "","l":label,"d":int(dur),"p":is_pause,"w":is_work,"lo":is_lo,"c":color,"m":(it.get("interaction") or {}).get("medium"),"dir":(it.get("interaction") or {}).get("direction")})
+        if today_prefix is None: continue
+        in_today = str(it.get("start") or "")[:19] >= today_prefix
+        if is_pause:
+            if in_today: sm["pause_ms"] += int(dur); sm["pause_count"] += 1; sm["has_pause"] = True
+        elif is_conn:
+            if in_today: sm["connexion_ms"] += int(dur)
+        elif is_work:
+            if in_today: sm["ready_ms"] += int(dur)
+        elif is_lo:
+            if in_today: sm["loggedout_ms"] += int(dur)
+        elif typ == "Interaction" and in_today:
+            if cat == "Connected": sm["connected_ms"] += int(dur)
+            elif cat == "Wrap": sm["wrap_ms"] += int(dur)
+            elif cat == "Ringing": sm["ringing_ms"] += int(dur)
+    return tl, sm
+
+async def archive_past_days(page):
+    """Historise les journées terminées hors fenêtre live (≤ D-3 minuit Paris) dans le Worker (KV tl_arch:<jour>).
+    Journées immuables → un seul fetch + POST par jour et par run ; 2 jours max par appel pour étaler la charge."""
+    now_p = datetime.now(PARIS_TZ)
+    if not _TL_ARCH["loaded"]:
+        try:
+            async with httpx.AsyncClient(timeout=15) as c:
+                r = await c.get(f"{WORKER_URL}/tl_arch_list")
+                if r.status_code == 200:
+                    _TL_ARCH["dates"] = set(r.json().get("dates") or [])
+                    _TL_ARCH["loaded"] = True
+        except Exception:
+            return
+    missing = []
+    for i in range(3, ARCH_BACK_DAYS + 1):
+        d = (now_p - timedelta(days=i)).strftime("%Y-%m-%d")
+        if d not in _TL_ARCH["dates"]: missing.append(d)
+    for d in missing[:2]:
+        sdt = datetime.strptime(d, "%Y-%m-%d").replace(tzinfo=PARIS_TZ)
+        lo = sdt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")[:19]
+        hi = (sdt + timedelta(days=1)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")[:19]
+        items, err = await _tl_fetch_day(page, lo)
+        if err: continue
+        by_agent = {}
+        for it in items:
+            st = str(it.get("start") or "")[:19]
+            if not (lo <= st < hi): continue
+            aid = str(it.get("agentId") or "")
+            if aid: by_agent.setdefault(aid, []).append(it)
+        name_map = {str(a.get("agentNumber")): a.get("name", "") for a in STATE.get("agents", [])}
+        agents = []
+        for aid, its in by_agent.items():
+            its.sort(key=lambda x: x.get("start") or "")
+            tl, _ = _tl_events_for(its)
+            if tl: agents.append({"agentId": aid, "name": name_map.get(aid, aid), "timeline": tl})
+        try:
+            async with httpx.AsyncClient(timeout=30) as c:
+                r = await c.post(f"{WORKER_URL}/tl_arch", json={"date": d, "agents": agents}, headers={"Content-Type": "application/json", "X-API-Key": PUSH_KEY})
+            if r.status_code == 200: _TL_ARCH["dates"].add(d)
+        except Exception:
+            pass
+
 async def fetch_timelines(page):
     """Identique pilot.py /agent_timelines : chronologies de TOUS les agents du dashboard.
     Filtre LoggedOut sauf entre périodes de travail · pauses (Away ≠ Connexion) en jaune."""
     now = time.time()
     if now - _TL_CACHE["ts"] < _TL_TTL:
         return _TL_CACHE["data"]
-    start_iso = _start_of_day_utc_iso(1)          # D-1 minuit Paris → 2 jours couverts : l'archive de D-1 est réparée avec les vraies données
-    today_iso = _start_of_day_utc_iso()
-    today_prefix = today_iso[:19]                 # le summary (KPI "Aujourd'hui") reste borné à aujourd'hui
-    # 🔥 Requête par jour séparé : l'API trie du plus ancien au plus récent et plafonne par requête ;
-    #    en une seule requête sur 2 jours, les événements du jour courant étaient entièrement tronqués.
-    #    Journée très chargée ≈ 50k événements → 16 pages (80k) par passe ; D-1 (immuable) mis en cache.
-    async def _fetch_day(start_d: str) -> tuple[list, str]:
-        items_d: list = []; err = ""
-        for pg in range(1, 17):
-            try:
-                r = await _api_fetch(page, f"/stats/agent-activities?include=Processed&start={start_d}&limit=5000&page={pg}", "GET", None, timeout=15, extra_headers=STATS_HEADERS)
-            except Exception as e:
-                err = f"fetch exc: {str(e)[:60]}"; break
-            if not r.get("ok") or not isinstance(r.get("data"), dict):
-                err = ("HTTP " + str(r.get("status"))) if not r.get("ok") else ""
-                break
-            items_d.extend(r["data"].get("items") or []); meta = r["data"].get("meta") or {}
-            if pg >= int(meta.get("pageCount", 1) or 1): break
-        return items_d, err
-    if _TL_YDAY.get("date") == start_iso and _TL_YDAY.get("ok"):
-        y_items = _TL_YDAY["items"]; api_error = ""
-    else:
-        y_items, api_error = await _fetch_day(start_iso)
-        if not api_error:
-            _TL_YDAY.clear(); _TL_YDAY.update({"date": start_iso, "items": y_items, "ok": True})
-    t_items, err2 = await _fetch_day(today_iso)
+    starts = [_start_of_day_utc_iso(2), _start_of_day_utc_iso(1), _start_of_day_utc_iso()]
+    today_prefix = starts[-1][:19]                # le summary (KPI "Aujourd'hui") reste borné à aujourd'hui
+    # 🔥 Requête par jour séparé (3 jours : D-2 + D-1 + aujourd'hui) : l'API trie du plus ancien au plus
+    #    récent et plafonne par requête ; en une seule requête multi-jours, les jours les plus récents
+    #    étaient entièrement tronqués. Journée chargée ≈ 50k événements → 16 pages (80k) par passe ;
+    #    les jours terminés (immuables) ne sont fetched qu'une fois par jour Paris (cache _TL_PAST).
+    #    Au-delà de D-2 : historique illimité via archive_past_days (KV Worker, lu par le dashboard).
+    all_items = []; api_error = ""
+    for i, si in enumerate(starts[:-1]):
+        lo, hi = si[:19], starts[i + 1][:19]
+        c = _TL_PAST.get(si)
+        if c and c.get("ok"):
+            items_d = c["items"]
+        else:
+            items_d, err = await _tl_fetch_day(page, si)
+            if err:
+                if not api_error: api_error = err
+            else:
+                _TL_PAST[si] = {"items": items_d, "ok": True}
+                for k in [k for k in _TL_PAST if k < si]: del _TL_PAST[k]
+        all_items.extend(it for it in items_d if lo <= str(it.get("start") or "")[:19] < hi)
+    t_items, err2 = await _tl_fetch_day(page, starts[-1])
     if err2 and not api_error: api_error = err2
-    all_items = [it for it in y_items if str(it.get("start") or "")[:19] < today_prefix] + t_items
+    all_items += t_items
     by_agent = {}
     for it in all_items:
         aid = str(it.get("agentId") or "")
@@ -1572,43 +1667,10 @@ async def fetch_timelines(page):
         items = by_agent.get(aid, [])
         if not items: continue
         items.sort(key=lambda x: x.get("start") or "")
-        first_work = last_work = None
-        for i, it in enumerate(items):
-            if it.get("type") == "Workload": continue
-            if (it.get("category") or "") == "LoggedOut": continue
-            if first_work is None: first_work = i
-            last_work = i
-        tl = []; sm = {"ready_ms":0,"pause_ms":0,"connected_ms":0,"wrap_ms":0,"connexion_ms":0,"chat_ms":0,"loggedout_ms":0,"ringing_ms":0,"pause_count":0,"has_pause":False}
-        for i, it in enumerate(items):
-            typ, cat, name, dur = it.get("type") or "", it.get("category") or "", it.get("name") or "", it.get("duration") or 0
-            if typ == "Workload": continue
-            is_lo = cat == "LoggedOut"
-            if is_lo:
-                if first_work is not None and last_work is not None:
-                    if i < first_work or i > last_work: continue
-                else: continue
-            is_pause = typ == "Presence" and cat in PAUSE_CATEGORIES and name not in PAUSE_NAMES_SKIP
-            is_work = typ == "Presence" and cat in WORK_CATEGORIES
-            is_conn = typ == "Presence" and cat == "Away" and name == "Connexion"
-            label = (name or cat) if typ == "Presence" else ({"Ringing":"Sonnerie","Connected":"En appel","Wrap":"Wrap-up","Unexpected":"Non répondu"}.get(cat, cat) if typ == "Interaction" else (cat or typ))
-            color = "gray" if is_lo else "amber" if is_pause else "green" if is_work else "blue" if cat=="Connected" else "violet" if cat=="Wrap" else "cyan" if cat=="Ringing" else "rose" if cat=="Unexpected" else "orange" if is_conn else "slate"
-            tl.append({"s":it.get("start") or "","l":label,"d":int(dur),"p":is_pause,"w":is_work,"lo":is_lo,"c":color,"m":(it.get("interaction") or {}).get("medium"),"dir":(it.get("interaction") or {}).get("direction")})
-            in_today = str(it.get("start") or "")[:19] >= today_prefix
-            if is_pause:
-                if in_today: sm["pause_ms"] += int(dur); sm["pause_count"] += 1; sm["has_pause"] = True
-            elif is_conn:
-                if in_today: sm["connexion_ms"] += int(dur)
-            elif is_work:
-                if in_today: sm["ready_ms"] += int(dur)
-            elif is_lo:
-                if in_today: sm["loggedout_ms"] += int(dur)
-            elif typ == "Interaction" and in_today:
-                if cat == "Connected": sm["connected_ms"] += int(dur)
-                elif cat == "Wrap": sm["wrap_ms"] += int(dur)
-                elif cat == "Ringing": sm["ringing_ms"] += int(dur)
+        tl, sm = _tl_events_for(items, today_prefix)
         result.append({"agentId":aid,"name":name_map.get(aid, aid),"timeline":tl,"summary":sm})
     result.sort(key=lambda x: x["name"])
-    _TL_CACHE["data"] = {"agents": result, "server_ts": now, "total_events": len(all_items), "api_error": api_error, "start": start_iso}
+    _TL_CACHE["data"] = {"agents": result, "server_ts": now, "total_events": len(all_items), "api_error": api_error, "start": starts[0]}
     _TL_CACHE["ts"] = now
     log.info("[AGENT-TIMELINES] %d agents, %d events (error=%s)", len(result), len(all_items), api_error or "none")
     return _TL_CACHE["data"]
@@ -2016,7 +2078,9 @@ async def run_session(start_time: float, restore: bool = True):
                         }
                         if await push_to_worker(push_data):
                             last_push_time = time.time()
-                            log.info(f"✅ Push KV réussi (Tick #{tick_count})") 
+                            log.info(f"✅ Push KV réussi (Tick #{tick_count})")
+                            try: await archive_past_days(c_team)
+                            except Exception as e: log.error(f"❌ tl_archive: {str(e)[:80]}")
                 except SessionDead:
                     raise
                 except Exception as e:

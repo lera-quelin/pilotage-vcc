@@ -54,6 +54,52 @@ export default {
       }
     }
 
+    // ─── POST /tl_arch (Collector : archive d'une journée terminée de Timelines) ───
+    if (path === "/tl_arch" && request.method === "POST") {
+      if (request.headers.get("X-API-Key") !== env.PUSH_API_KEY) {
+        return json({ error: "unauthorized" }, 401, CORS);
+      }
+      try {
+        const body = await request.json();
+        const d = String(body.date || "");
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return json({ error: "bad_date" }, 400, CORS);
+        await env.STATE_KV.put("tl_arch:" + d, JSON.stringify({ date: d, agents: body.agents || [] }));
+        return json({ ok: true }, 200, CORS);
+      } catch (e) {
+        return json({ error: "kv_error", message: String(e) }, 500, CORS);
+      }
+    }
+
+    // ─── GET /tl_arch?dates=2026-12-11,2026-12-12 (Dashboard : archives Timelines) ───
+    if (path === "/tl_arch" && request.method === "GET") {
+      const dates = (url.searchParams.get("dates") || "")
+        .split(",").map(s => s.trim()).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).slice(0, 5);
+      const days = {};
+      for (const d of dates) {
+        try {
+          const raw = await env.STATE_KV.get("tl_arch:" + d, "text");
+          if (raw) days[d] = JSON.parse(raw);
+        } catch (e) { /* journée ignorée */ }
+      }
+      return json({ days }, 200, CORS);
+    }
+
+    // ─── GET /tl_arch_list (Collector : jours déjà archivés, pour ne pas re-fetcher) ───
+    if (path === "/tl_arch_list" && request.method === "GET") {
+      const out = [];
+      let cursor = undefined;
+      try {
+        do {
+          const page = await env.STATE_KV.list({ prefix: "tl_arch:", cursor });
+          for (const k of page.keys) out.push(k.name.slice("tl_arch:".length));
+          cursor = page.list_complete ? undefined : page.cursor;
+        } while (cursor);
+      } catch (e) {
+        return json({ error: "kv_error", message: String(e) }, 500, CORS);
+      }
+      return json({ dates: out.sort() }, 200, CORS);
+    }
+
     // ─── POST /action_batch (Dashboard : commande de modification de skills) ───
     if (path === "/action_batch" && request.method === "POST") {
       try {

@@ -1359,6 +1359,33 @@ let PERF_DATA = null;
 let PERF_TIMER = null;
 let TL_DATA = null;
 let TL_DATE = null;   // jour affiché (sv-SE) · défaut : aujourd'hui
+const TL_SPINNER = '<div class="flex items-center justify-center gap-2 py-6 text-[11px] text-slate-400"><span class="inline-block w-4 h-4 border-2 border-slate-300 border-t-slate-500 rounded-full animate-spin"></span>';
+const TL_ARCH = new Map();        // jour Paris → agents[] (historique au-delà de la fenêtre live)
+const TL_ARCH_EMPTY = new Set();  // jours Paris consultés sans archive disponible
+const TL_ARCH_PENDING = new Set();
+
+function tlParisKeys(iso) {
+  // Journée affichée (fuseau navigateur) → 1 ou 2 clés d'archive (journées Paris)
+  const d0 = new Date(iso + 'T00:00:00');
+  const d1 = new Date(d0.getTime() + 86400000 - 60000);
+  const pk = (t) => { try { return new Date(t).toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' }); } catch(e) { return ''; } };
+  return [...new Set([pk(d0), pk(d1)].filter(Boolean))];
+}
+function tlMissingArch(iso) {
+  return tlParisKeys(iso).filter(k => !TL_ARCH.has(k) && !TL_ARCH_EMPTY.has(k) && !TL_ARCH_PENDING.has(k));
+}
+async function loadTlArch(iso) {
+  const need = tlMissingArch(iso);
+  if (!need.length) { if (TL_DATA) renderTimelines(TL_DATA); return; }
+  need.forEach(k => TL_ARCH_PENDING.add(k));
+  try {
+    const res = await fetch(API_BASE + '/tl_arch?dates=' + encodeURIComponent(need.join(',')));
+    const j = await res.json();
+    Object.entries((j && j.days) || {}).forEach(([k, v]) => { TL_ARCH.set(k, (v && v.agents) || []); TL_ARCH_PENDING.delete(k); });
+    need.forEach(k => { if (!TL_ARCH.has(k)) { TL_ARCH_EMPTY.add(k); TL_ARCH_PENDING.delete(k); } });
+  } catch (e) { need.forEach(k => TL_ARCH_PENDING.delete(k)); }
+  if (TL_DATA) renderTimelines(TL_DATA);
+}
 let TL_TIMER = null;
 
 function fmtMs(ms) {
@@ -1473,8 +1500,8 @@ function renderAgentRanking(data) {
 async function loadTimelines() {
   const el = document.getElementById('tl-container');
   if (!el) return;
-  // 🔥 Ne pas effacer si données existantes déjà
-  if (!TL_DATA) el.innerHTML = '<div class="text-[11px] text-slate-400 py-4 text-center">Chargement…</div>';
+  // 🔥 Ne pas effacer si données existantes déjà · spinner de chargement visible
+  if (!TL_DATA) el.innerHTML = TL_SPINNER + 'Chargement des timelines…</div>';
   try {
     if (!STATE.agent_timelines) return;
     const data = STATE.agent_timelines;   // poussé par collector.py via le Worker (/state)
@@ -1504,23 +1531,31 @@ const TL_COLORS = {
 function renderTimelines(data) {
   const el = document.getElementById('tl-container');
   if (!el) return;
-  const agentsAll = data.agents || [];
+  const agentsAll = (data.agents || []).slice();
+  TL_ARCH.forEach(ag => agentsAll.push(...ag));
   if (!agentsAll.length) {
     el.innerHTML = '<div class="text-[11px] text-slate-400 py-4 text-center">Aucune timeline</div>';
     return;
   }
-  // Jour affiché : défaut aujourd'hui (fuseau du navigateur) · bornes = jours présents dans le payload (2 jours)
+  // Jour affiché : défaut aujourd'hui (fuseau du navigateur) · live = 3 jours · historique = archives 60 jours
   if (!TL_DATE) TL_DATE = new Date().toLocaleDateString('sv-SE');
-  const days = new Set();
-  agentsAll.forEach(a => (a.timeline || []).forEach(ev => { if (ev.s) { try { days.add(new Date(ev.s).toLocaleDateString('sv-SE')); } catch(e) {} } }));
-  days.add(new Date().toLocaleDateString('sv-SE'));
   const dIn = document.getElementById('tl-date');
-  if (dIn) { const arr = [...days].sort(); dIn.min = arr[0]; dIn.max = new Date().toLocaleDateString('sv-SE'); if (dIn.value !== TL_DATE) dIn.value = TL_DATE; }
+  if (dIn) {
+    const minD = new Date(); minD.setDate(minD.getDate() - 60);
+    dIn.min = minD.toLocaleDateString('sv-SE'); dIn.max = new Date().toLocaleDateString('sv-SE');
+    if (dIn.value !== TL_DATE) dIn.value = TL_DATE;
+  }
   const dayOf = (ev) => { try { return new Date(ev.s).toLocaleDateString('sv-SE'); } catch(e) { return ''; } };
   const agents = agentsAll.map(a => ({ a, tl: (a.timeline || []).filter(ev => ev.s && dayOf(ev) === TL_DATE) })).filter(x => x.tl.length);
   const skipped = agentsAll.length - agents.length;
   if (!agents.length) {
-    el.innerHTML = `<div class="text-[11px] text-slate-400 py-4 text-center">Aucun événement pour le ${TL_DATE} · la fenêtre collectée couvre 2 jours (aujourd'hui + hier)</div>`;
+    const todayStr = new Date().toLocaleDateString('sv-SE');
+    if (TL_DATE < todayStr && tlMissingArch(TL_DATE).length) {
+      el.innerHTML = TL_SPINNER + 'Recherche dans l\u2019historique…</div>';
+      loadTlArch(TL_DATE);
+      return;
+    }
+    el.innerHTML = `<div class="text-[11px] text-slate-400 py-4 text-center">Aucun événement pour le ${TL_DATE} · fenêtre live 3 jours · historique 60 jours consulté</div>`;
     return;
   }
   el.innerHTML = agents.map(({ a, tl }) => {
