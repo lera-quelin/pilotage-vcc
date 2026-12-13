@@ -791,111 +791,111 @@ const LISTE_ACTIVE_MATCHING = {
    du projet y figurent encore). Sert au matching IDs/noms et à exclure les
    managers des extractions (absents de la Liste Active). */
 const LISTE_ACTIVE_AGENTS = {
-  "3031509": {"n": "RAZAFIMINO Lalaina Faliana", "w": "102544852", "l": "Lalaina WEB_PST42_254"},
-  "3035987": {"n": "RAVELOMANANA SILVERE", "w": "102982447", "l": "Silvere WEB_PST42_239"},
-  "3037642": {"n": "NOMENTSITOHA JEIEL", "w": "103012646", "l": "Jeiel WEB_PST42_226"},
-  "3038054": {"n": "Jhonson Erica Randriananahary", "w": "102550241", "l": "Jhonson WEB_PST42_270"},
-  "3039397": {"n": "Marie Louise Odette Razanamiaja", "w": "102545640", "l": "MARIE LOUISE WEB_PST42_307"},
-  "3039484": {"n": "RAKOTOMAHEFARAIBE CHRISTIANA  Murielle", "w": "102555776", "l": "Murielle WEB_PST42_250"},
-  "3039572": {"n": "Gregoire Nelly Aline", "w": "102560090", "l": "Nelly WEB_PST42_248"},
-  "3039576": {"n": "LEKAMISY Nicolas", "w": "102553780", "l": "Nicolas WEB_PST42_245"},
-  "3039580": {"n": "Jeanne Harisoa Candhy Razafindrabe", "w": "102627123", "l": "Candhy WEB_PST42_243"},
-  "3039652": {"n": "Felantsoa Aimée Philippine Rabearisoa", "w": "102547323", "l": "Felantsoa WEB_PST42_252"},
-  "3039679": {"n": "RAMISY Yvette Francella", "w": "102545799", "l": "Yvette WEB_PST42_244"},
-  "3039770": {"n": "FANEVASOA Bakolimalala Elisa", "w": "102618417", "l": "Elisa WEB_PST42_251"},
-  "3039835": {"n": "Savavy Sorencine", "w": "103031058", "l": "Sorencine WEB_PST42_215"},
-  "3039848": {"n": "TOTO Fabricia Elodie", "w": "103031257", "l": "Elodie WEB_PST42_200"},
-  "3039944": {"n": "Zafinambinina Aimée Francisca", "w": "103031059", "l": "Aimée WEB_PST42_194"},
-  "3044913": {"n": "Léoncin Tsilahosana", "w": "103052783", "l": "Leoncin WEB_PST42_280"},
-  "3059116": {"n": "LEONARD Cledo Rica", "w": "103083172", "l": "Cledo WEB_PST42_199"},
-  "3062092": {"n": "RAJAONARIVO Andriamahery Zafindralambo", "w": "102565268", "l": "Andriamahery Zafindralambo WEB_PST42_123"},
-  "3062094": {"n": "TSIAMBANINA Dieu Donné Paul Rivaldo", "w": "102617405", "l": "Rivaldo WEB_PST42_168"},
-  "3062095": {"n": "RAZAFINDRAFARA  Marie Olivia", "w": "102615559", "l": "Olivia WEB_PST42_179"},
-  "3062096": {"n": "ANDRIAMIHAJA Andréa Lauriane", "w": "102547841", "l": "Andrea WEB_PST42_086"},
-  "3062097": {"n": "RANAIVOSON SAFIDINOMENA FITIA ESPÉRANCE", "w": "102561626", "l": "Esperance WEB_PST42_146"},
-  "3062099": {"n": "RAZAFINDRAMIADANA Marie Kenia", "w": "102545588", "l": "Marie WEB_PST42_097"},
-  "3062106": {"n": "RAZAFIARIMANITRA Minohasina Matha Mirantsoa", "w": "102549809", "l": "Matha WEB_PST42_139"},
-  "3062112": {"n": "MANUEL Harmely Francky", "w": "102572933", "l": "Francky WEB_PST42_074"},
-  "3062113": {"n": "RANDRIATSITOAINA AMBININTSOA CLAUDIO", "w": "102572433", "l": "Claudio WEB_PST42_153"},
-  "3062114": {"n": "SABE Marie Chrystelle", "w": "102617420", "l": "Chrystelle WEB_PST42_178"},
-  "3062115": {"n": "ANRIANOMENISOA Norette Alida", "w": "102617423", "l": "Alida WEB_PST42_177"},
-  "3062116": {"n": "RAHARISON Fanomezana Lalatiana", "w": "102572957", "l": "Lalatiana WEB_PST42_030"},
-  "3062118": {"n": "RASAMY Andréa Aline", "w": "102553739", "l": "Aline WEB_PST42_147"},
-  "3062119": {"n": "RAKOTONDRASOA  Zo Fanoela Novak", "w": "102617406", "l": "Zo WEB_PST42_170"},
-  "3062120": {"n": "MARINELY Adlonne Jessica", "w": "102549707", "l": "Adlonne WEB_PST42_162"},
-  "3062121": {"n": "HARINARIVO Anicia Brigitte", "w": "102568444", "l": "Anicia Brigitte WEB_PST42_080"},
-  "3062125": {"n": "NAMBININTSOA Jennia", "w": "102545589", "l": "Jennia WEB_PST42_098"},
-  "3062126": {"n": "Begue Xavier Alberto", "w": "102560990", "l": "Xavier WEB_PST42_150"},
-  "3062127": {"n": "RAKOTONDRASOA Harilalao", "w": "102569387", "l": "Harilalao WEB_PST42_094"},
-  "3062128": {"n": "RAVELONIAINA Sarobidy", "w": "102565468", "l": "Sarobidy WEB_PST42_025"},
-  "3062130": {"n": "GHIOUMA RINALDI", "w": "102557567", "l": "Rinaldi WEB_PST42_172"},
-  "3062131": {"n": "ANDOLALAINA KANTO NOMENJANAHARY", "w": "102553660", "l": "Kanto WEB_PST42_110"},
-  "3062132": {"n": "RANDRIANTSALAMA NIRINA MICHELLA", "w": "102545623", "l": "Nirina Michella WEB_PST42_111"},
-  "3062133": {"n": "RALIJAONA, HERINANDRASANA F. William", "w": "102572024", "l": "William WEB_PST42_145"},
-  "3062135": {"n": "NASSERDINNE MOHAMADY", "w": "102550054", "l": "Mohamady WEB_PST42_106"},
-  "3062136": {"n": "RAMANANANDROVOLA Briniellah Joseph", "w": "102617418", "l": "Briniellah WEB_PST42_180"},
-  "3062137": {"n": "RAVONIARISOA  Iratra Liantsoa", "w": "102617416", "l": "Iratra WEB_PST42_169"},
-  "3062139": {"n": "RANAIVOHARIVELO Rovaniaina", "w": "102553755", "l": "Rovaniaina WEB_PST42_119"},
-  "3062140": {"n": "RAZANATINA Henintsoa Sitraka Michaelah", "w": "102617391", "l": "Michaelah WEB_PST42_174"},
-  "3062142": {"n": "KOTO Shaiha", "w": "102617417", "l": "Shaiha WEB_PST42_167"},
-  "3062144": {"n": "RAZAFINANDRASANA Romina Anahi", "w": "102617386", "l": "Anahi WEB_PST42_175"},
-  "3062145": {"n": "LAU Henrielle Laurène Alexina", "w": "102551807", "l": "Henrielle WEB_PST42_154"},
-  "3062146": {"n": "ABDALLAH Kadafi", "w": "102573444", "l": "Kadafi WEB_PST42_148"},
-  "3062147": {"n": "MAROLAHY Lucie Leina Thomas", "w": "102547425", "l": "Lucie WEB_PST42_152"},
-  "3062150": {"n": "FIADANA Fanirisoa Louisa", "w": "102552673", "l": "Louisa WEB_PST42_087"},
-  "3062151": {"n": "LENKANA Carimmy Ernest", "w": "102552385", "l": "Ernest WEB_PST42_143"},
-  "3062153": {"n": "VELO GUILLAUME ERIC", "w": "102561331", "l": "Guillaume WEB_PST42_105"},
-  "3062156": {"n": "RAKOTOARISON Mihajasoa Parida Mirindra", "w": "102545591", "l": "Mirinda WEB_PST42_100"},
-  "3062679": {"n": "TAKIDY Kevin", "w": "102888024", "l": "Kevin WEB_PST42_187"},
-  "3063920": {"n": "RASOAMALALA Carine Edmina Minogie", "w": "102555846", "l": "Minogie WEB_PST42_256"},
-  "3083705": {"n": "TIANJARASOA Nadine Emma", "w": "103238933", "l": "Emma WEB_PST42_203"},
-  "3086232": {"n": "Nantenaina Herikanto Olivia RAZAFIARISOA", "w": "102949511", "l": "Olivia WEB_PST42_267"},
-  "3090275": {"n": "BAYANT YASMINE", "w": "103282921", "l": "Yasmine WEB_PST42_228"},
-  "3096375": {"n": "Razafimanantsoa Anjara Tojoniaina", "w": "103326320", "l": "Anjara WEB_PST42_213"},
-  "3096421": {"n": "Bako Harinirina Creticia Frindie", "w": "103326309", "l": "Creticia WEB_PST42_212"},
-  "3097848": {"n": "RALAIVOAVY O'SHÉA", "w": "103336079", "l": "O shea WEB_PST42_234"},
-  "3109651": {"n": "Hanosca Huguette Rakotondrazaka", "w": "103414366", "l": "Hanosca WEB_PST42_260"},
-  "3109654": {"n": "Marius Andrianantenaina", "w": "103414381", "l": "MARIUS WEB_PST42_297"},
-  "3110909": {"n": "VOUAVE Jerico Elio Carlos", "w": "103421206", "l": "Carlos WEB_PST42_255"},
-  "3110915": {"n": "Ertha Miandra", "w": "103421222", "l": "ERTHA WEB_PST42_305"},
-  "3111600": {"n": "Sanrine Kalovao", "w": "103425224", "l": "SANDRINE WEB_PST42_298"},
-  "3111612": {"n": "Stacy Jennia Rahelisoa", "w": "103424295", "l": "Stacy WEB_PST42_269"},
-  "3114479": {"n": "Michel Kenny Urshel", "w": "103437229", "l": "Kenny WEB_PST42_266"},
-  "3123451": {"n": "Hermannie Claudia RahJaoarisoa", "w": "103704152", "l": "CLAUDIA WEB_PST42_306"},
-  "3126953": {"n": "Laibetandra Francio", "w": "103727003", "l": "Francio WEB_PST42_262"},
-  "3126954": {"n": "Lucie Ella TOTOFENO RASOANANDRASANA", "w": "102950598", "l": "Lucie WEB_PST42_268"},
-  "3126955": {"n": "Randrianirina Marcelline", "w": "103727016", "l": "Marcelline WEB_PST42_263"},
-  "3126956": {"n": "Tovasika Rosette Sorayah", "w": "103726959", "l": "Sorayah WEB_PST42_264"},
-  "3127356": {"n": "Juliana Wendy Bemanjakasoa", "w": "103073223", "l": "Wendy WEB_PST42_261"},
-  "3127957": {"n": "Harena Nomenjanahary Rajaonarivelo", "w": "103733447", "l": "Harena WEB_PST42_276"},
-  "3127958": {"n": "Jeannine Harisoa Remonde Lalatiana", "w": "103733421", "l": "Lalatina WEB_PST42_279"},
-  "3127959": {"n": "Tidahy Philippe Nicolas", "w": "103733364", "l": "Nicolas WEB_PST42_277"},
-  "3127960": {"n": "Chan Way Nambinintsoa Ashley", "w": "103733459", "l": "Ashley WEB_PST42_281"},
-  "3127961": {"n": "Andriamirify Bevelo Raphael Josué", "w": "103733480", "l": "Raphael WEB_PST42_275"},
-  "3127962": {"n": "Zefania Pamela Rafanomezantsoa", "w": "103733343", "l": "Zefania WEB_PST42_278"},
-  "3127963": {"n": "Monja Ashley Johan", "w": "103733397", "l": "Johan WEB_PST42_283"},
-  "3128094": {"n": "Ibrahim Saida", "w": "103734132", "l": "Saida WEB_PST42_265"},
-  "3128095": {"n": "Djemine Fong Lianah Rafanomezantsoa", "w": "103734107", "l": "Lianah WEB_PST42_284"},
-  "3128096": {"n": "Randriatsimiavona Celestin Sylvandric", "w": "103734099", "l": "Sylvandric WEB_PST42_282"},
-  "3128097": {"n": "Rasoanjanahary Guilory Chancia", "w": "103734158", "l": "Chancia WEB_PST42_259"},
-  "3128099": {"n": "Botou Ella Augustus", "w": "103734105", "l": "Ella WEB_PST42_286"},
-  "3128100": {"n": "Razafindranala Bency Ornella", "w": "103734110", "l": "Ornella WEB_PST42_285"},
-  "3128101": {"n": "Mahilo Jeanny Clarkson", "w": "103734125", "l": "Jeanny WEB_PST42_274"},
-  "3128465": {"n": "Juliano Chariffe Abdoul", "w": "103736280", "l": "Juliano WEB_PST42_288"},
-  "3128466": {"n": "Annie Fabricia HERINIAINA", "w": "103736270", "l": "Annie WEB_PST42_289"},
-  "3128467": {"n": "Madiomanana Mc Baldwing", "w": "103736251", "l": "Baldwing WEB_PST42_287"},
-  "3128813": {"n": "Lai-Waindi Dornellas Ravoniarisoa", "w": "103737028", "l": "Waindi WEB_PST42_291"},
-  "3128814": {"n": "Randriambololona Rado Famonjena", "w": "103737042", "l": "Rado WEB_PST42_290"},
-  "3134086": {"n": "Fils Rivaldo Steph Rajaona", "w": "103766419", "l": "RIVALDO WEB_PST42_300"},
-  "3134087": {"n": "Njariny Yoann Rabenasolo", "w": "103766882", "l": "YOANN WEB_PST42_293"},
-  "3134089": {"n": "Rakoto Harison Fiaroaina Efraima", "w": "103766427", "l": "EFRAIMA WEB_PST42_299"},
-  "3134090": {"n": "Jessica Ny Harena", "w": "103766887", "l": "JESSICA WEB_PST42_294"},
-  "3134091": {"n": "Siou Lane Davina Mong", "w": "103766440", "l": "DAVINA WEB_PST42_303"},
-  "3134092": {"n": "Jaoriziky Juani Rostow Lagera", "w": "103766434", "l": "JUANI WEB_PST42_302"},
-  "3134094": {"n": "Ariniaina Arimanana Manovosoa", "w": "103766932", "l": "ARINIAINA WEB_PST42_304"},
-  "3134095": {"n": "Celah Baseline Ranaivoarison", "w": "103767220", "l": "CELAH WEB_PST42_295"},
-  "3134096": {"n": "Rakotomahazo Valitia Oras", "w": "103766411", "l": "ORAS WEB_PST42_301"},
-  "3134097": {"n": "Anjaratiana Sariaka Randriamalala", "w": "103766941", "l": "SARIAKA WEB_PST42_296"}
+  "3031509": {"n": "RAZAFIMINO Lalaina Faliana", "w": "102544852", "l": "Lalaina WEB_PST42_254", "c": "LOT 1 & LOT 2"},
+  "3035987": {"n": "RAVELOMANANA SILVERE", "w": "102982447", "l": "Silvere WEB_PST42_239", "c": "LOT 3 - Acte"},
+  "3037642": {"n": "NOMENTSITOHA JEIEL", "w": "103012646", "l": "Jeiel WEB_PST42_226", "c": "LOT 3 - Acte"},
+  "3038054": {"n": "Jhonson Erica Randriananahary", "w": "102550241", "l": "Jhonson WEB_PST42_270", "c": "LOT 1"},
+  "3039397": {"n": "Marie Louise Odette Razanamiaja", "w": "102545640", "l": "MARIE LOUISE WEB_PST42_307", "c": "LOT 1"},
+  "3039484": {"n": "RAKOTOMAHEFARAIBE CHRISTIANA  Murielle", "w": "102555776", "l": "Murielle WEB_PST42_250", "c": "LOT 1 & LOT 2"},
+  "3039572": {"n": "Gregoire Nelly Aline", "w": "102560090", "l": "Nelly WEB_PST42_248", "c": "LOT 1 & LOT 2"},
+  "3039576": {"n": "LEKAMISY Nicolas", "w": "102553780", "l": "Nicolas WEB_PST42_245", "c": "LOT 1 & LOT 2"},
+  "3039580": {"n": "Jeanne Harisoa Candhy Razafindrabe", "w": "102627123", "l": "Candhy WEB_PST42_243", "c": "LOT 1 & LOT 2"},
+  "3039652": {"n": "Felantsoa Aimée Philippine Rabearisoa", "w": "102547323", "l": "Felantsoa WEB_PST42_252", "c": "LOT 1 & LOT 2"},
+  "3039679": {"n": "RAMISY Yvette Francella", "w": "102545799", "l": "Yvette WEB_PST42_244", "c": "LOT 1 & LOT 2"},
+  "3039770": {"n": "FANEVASOA Bakolimalala Elisa", "w": "102618417", "l": "Elisa WEB_PST42_251", "c": "LOT 1 & LOT 2"},
+  "3039835": {"n": "Savavy Sorencine", "w": "103031058", "l": "Sorencine WEB_PST42_215", "c": "LOT 3 - Acte"},
+  "3039848": {"n": "TOTO Fabricia Elodie", "w": "103031257", "l": "Elodie WEB_PST42_200", "c": "HELPER"},
+  "3039944": {"n": "Zafinambinina Aimée Francisca", "w": "103031059", "l": "Aimée WEB_PST42_194", "c": "LOT UNIQUE"},
+  "3044913": {"n": "Léoncin Tsilahosana", "w": "103052783", "l": "Leoncin WEB_PST42_280", "c": "LOT 1"},
+  "3059116": {"n": "LEONARD Cledo Rica", "w": "103083172", "l": "Cledo WEB_PST42_199", "c": "LOT UNIQUE"},
+  "3062092": {"n": "RAJAONARIVO Andriamahery Zafindralambo", "w": "102565268", "l": "Andriamahery Zafindralambo WEB_PST42_123", "c": "LOT 4"},
+  "3062094": {"n": "TSIAMBANINA Dieu Donné Paul Rivaldo", "w": "102617405", "l": "Rivaldo WEB_PST42_168", "c": "LOT UNIQUE"},
+  "3062095": {"n": "RAZAFINDRAFARA  Marie Olivia", "w": "102615559", "l": "Olivia WEB_PST42_179", "c": "LOT UNIQUE"},
+  "3062096": {"n": "ANDRIAMIHAJA Andréa Lauriane", "w": "102547841", "l": "Andrea WEB_PST42_086", "c": "LOT 1 & LOT 2"},
+  "3062097": {"n": "RANAIVOSON SAFIDINOMENA FITIA ESPÉRANCE", "w": "102561626", "l": "Esperance WEB_PST42_146", "c": "LOT UNIQUE"},
+  "3062099": {"n": "RAZAFINDRAMIADANA Marie Kenia", "w": "102545588", "l": "Marie WEB_PST42_097", "c": "LOT 4"},
+  "3062106": {"n": "RAZAFIARIMANITRA Minohasina Matha Mirantsoa", "w": "102549809", "l": "Matha WEB_PST42_139", "c": "LOT 3 - Acte"},
+  "3062112": {"n": "MANUEL Harmely Francky", "w": "102572933", "l": "Francky WEB_PST42_074", "c": "HELPER"},
+  "3062113": {"n": "RANDRIATSITOAINA AMBININTSOA CLAUDIO", "w": "102572433", "l": "Claudio WEB_PST42_153", "c": "LOT UNIQUE"},
+  "3062114": {"n": "SABE Marie Chrystelle", "w": "102617420", "l": "Chrystelle WEB_PST42_178", "c": "LOT 1 & LOT 2"},
+  "3062115": {"n": "ANRIANOMENISOA Norette Alida", "w": "102617423", "l": "Alida WEB_PST42_177", "c": "LOT UNIQUE"},
+  "3062116": {"n": "RAHARISON Fanomezana Lalatiana", "w": "102572957", "l": "Lalatiana WEB_PST42_030", "c": "LOT 4"},
+  "3062118": {"n": "RASAMY Andréa Aline", "w": "102553739", "l": "Aline WEB_PST42_147", "c": "LOT 1 & LOT 2"},
+  "3062119": {"n": "RAKOTONDRASOA  Zo Fanoela Novak", "w": "102617406", "l": "Zo WEB_PST42_170", "c": "LOT 3 - Acte"},
+  "3062120": {"n": "MARINELY Adlonne Jessica", "w": "102549707", "l": "Adlonne WEB_PST42_162", "c": "LOT 4"},
+  "3062121": {"n": "HARINARIVO Anicia Brigitte", "w": "102568444", "l": "Anicia Brigitte WEB_PST42_080", "c": "LOT 3 - Acte"},
+  "3062125": {"n": "NAMBININTSOA Jennia", "w": "102545589", "l": "Jennia WEB_PST42_098", "c": "LOT 4"},
+  "3062126": {"n": "Begue Xavier Alberto", "w": "102560990", "l": "Xavier WEB_PST42_150", "c": "LOT UNIQUE"},
+  "3062127": {"n": "RAKOTONDRASOA Harilalao", "w": "102569387", "l": "Harilalao WEB_PST42_094", "c": "HELPER"},
+  "3062128": {"n": "RAVELONIAINA Sarobidy", "w": "102565468", "l": "Sarobidy WEB_PST42_025", "c": "LOT 3 - Acte"},
+  "3062130": {"n": "GHIOUMA RINALDI", "w": "102557567", "l": "Rinaldi WEB_PST42_172", "c": "LOT 4"},
+  "3062131": {"n": "ANDOLALAINA KANTO NOMENJANAHARY", "w": "102553660", "l": "Kanto WEB_PST42_110", "c": "LOT 4"},
+  "3062132": {"n": "RANDRIANTSALAMA NIRINA MICHELLA", "w": "102545623", "l": "Nirina Michella WEB_PST42_111", "c": "LOT 4"},
+  "3062133": {"n": "RALIJAONA, HERINANDRASANA F. William", "w": "102572024", "l": "William WEB_PST42_145", "c": "LOT UNIQUE"},
+  "3062135": {"n": "NASSERDINNE MOHAMADY", "w": "102550054", "l": "Mohamady WEB_PST42_106", "c": "LOT 4"},
+  "3062136": {"n": "RAMANANANDROVOLA Briniellah Joseph", "w": "102617418", "l": "Briniellah WEB_PST42_180", "c": "LOT 4"},
+  "3062137": {"n": "RAVONIARISOA  Iratra Liantsoa", "w": "102617416", "l": "Iratra WEB_PST42_169", "c": "LOT 4"},
+  "3062139": {"n": "RANAIVOHARIVELO Rovaniaina", "w": "102553755", "l": "Rovaniaina WEB_PST42_119", "c": "LOT 4"},
+  "3062140": {"n": "RAZANATINA Henintsoa Sitraka Michaelah", "w": "102617391", "l": "Michaelah WEB_PST42_174", "c": "LOT 3 - Acte"},
+  "3062142": {"n": "KOTO Shaiha", "w": "102617417", "l": "Shaiha WEB_PST42_167", "c": "HELPER"},
+  "3062144": {"n": "RAZAFINANDRASANA Romina Anahi", "w": "102617386", "l": "Anahi WEB_PST42_175", "c": "LOT 4"},
+  "3062145": {"n": "LAU Henrielle Laurène Alexina", "w": "102551807", "l": "Henrielle WEB_PST42_154", "c": "LOT 3 - Acte"},
+  "3062146": {"n": "ABDALLAH Kadafi", "w": "102573444", "l": "Kadafi WEB_PST42_148", "c": "LOT UNIQUE"},
+  "3062147": {"n": "MAROLAHY Lucie Leina Thomas", "w": "102547425", "l": "Lucie WEB_PST42_152", "c": "LOT UNIQUE"},
+  "3062150": {"n": "FIADANA Fanirisoa Louisa", "w": "102552673", "l": "Louisa WEB_PST42_087", "c": "HELPER"},
+  "3062151": {"n": "LENKANA Carimmy Ernest", "w": "102552385", "l": "Ernest WEB_PST42_143", "c": "LOT UNIQUE"},
+  "3062153": {"n": "VELO GUILLAUME ERIC", "w": "102561331", "l": "Guillaume WEB_PST42_105", "c": "LOT UNIQUE"},
+  "3062156": {"n": "RAKOTOARISON Mihajasoa Parida Mirindra", "w": "102545591", "l": "Mirinda WEB_PST42_100", "c": "LOT 4"},
+  "3062679": {"n": "TAKIDY Kevin", "w": "102888024", "l": "Kevin WEB_PST42_187", "c": "LOT 3 - Acte"},
+  "3063920": {"n": "RASOAMALALA Carine Edmina Minogie", "w": "102555846", "l": "Minogie WEB_PST42_256", "c": "LOT 1 & LOT 2"},
+  "3083705": {"n": "TIANJARASOA Nadine Emma", "w": "103238933", "l": "Emma WEB_PST42_203", "c": "LOT 3 - Acte"},
+  "3086232": {"n": "Nantenaina Herikanto Olivia RAZAFIARISOA", "w": "102949511", "l": "Olivia WEB_PST42_267", "c": "LOT 1"},
+  "3090275": {"n": "BAYANT YASMINE", "w": "103282921", "l": "Yasmine WEB_PST42_228", "c": "LOT 1 & LOT 2"},
+  "3096375": {"n": "Razafimanantsoa Anjara Tojoniaina", "w": "103326320", "l": "Anjara WEB_PST42_213", "c": "LOT UNIQUE"},
+  "3096421": {"n": "Bako Harinirina Creticia Frindie", "w": "103326309", "l": "Creticia WEB_PST42_212", "c": "LOT 1 & LOT 2"},
+  "3097848": {"n": "RALAIVOAVY O'SHÉA", "w": "103336079", "l": "O shea WEB_PST42_234", "c": "HELPER"},
+  "3109651": {"n": "Hanosca Huguette Rakotondrazaka", "w": "103414366", "l": "Hanosca WEB_PST42_260", "c": "LOT 1"},
+  "3109654": {"n": "Marius Andrianantenaina", "w": "103414381", "l": "MARIUS WEB_PST42_297", "c": "LOT 1"},
+  "3110909": {"n": "VOUAVE Jerico Elio Carlos", "w": "103421206", "l": "Carlos WEB_PST42_255", "c": "LOT 1 & LOT 2"},
+  "3110915": {"n": "Ertha Miandra", "w": "103421222", "l": "ERTHA WEB_PST42_305", "c": "LOT 1"},
+  "3111600": {"n": "Sanrine Kalovao", "w": "103425224", "l": "SANDRINE WEB_PST42_298", "c": "LOT 1"},
+  "3111612": {"n": "Stacy Jennia Rahelisoa", "w": "103424295", "l": "Stacy WEB_PST42_269", "c": "LOT 1"},
+  "3114479": {"n": "Michel Kenny Urshel", "w": "103437229", "l": "Kenny WEB_PST42_266", "c": "LOT 1"},
+  "3123451": {"n": "Hermannie Claudia RahJaoarisoa", "w": "103704152", "l": "CLAUDIA WEB_PST42_306", "c": "LOT 1"},
+  "3126953": {"n": "Laibetandra Francio", "w": "103727003", "l": "Francio WEB_PST42_262", "c": "LOT 1"},
+  "3126954": {"n": "Lucie Ella TOTOFENO RASOANANDRASANA", "w": "102950598", "l": "Lucie WEB_PST42_268", "c": "LOT 1"},
+  "3126955": {"n": "Randrianirina Marcelline", "w": "103727016", "l": "Marcelline WEB_PST42_263", "c": "LOT 1"},
+  "3126956": {"n": "Tovasika Rosette Sorayah", "w": "103726959", "l": "Sorayah WEB_PST42_264", "c": "LOT 1"},
+  "3127356": {"n": "Juliana Wendy Bemanjakasoa", "w": "103073223", "l": "Wendy WEB_PST42_261", "c": "LOT 1"},
+  "3127957": {"n": "Harena Nomenjanahary Rajaonarivelo", "w": "103733447", "l": "Harena WEB_PST42_276", "c": "LOT 1"},
+  "3127958": {"n": "Jeannine Harisoa Remonde Lalatiana", "w": "103733421", "l": "Lalatina WEB_PST42_279", "c": "LOT 1"},
+  "3127959": {"n": "Tidahy Philippe Nicolas", "w": "103733364", "l": "Nicolas WEB_PST42_277", "c": "LOT 1"},
+  "3127960": {"n": "Chan Way Nambinintsoa Ashley", "w": "103733459", "l": "Ashley WEB_PST42_281", "c": "LOT 1"},
+  "3127961": {"n": "Andriamirify Bevelo Raphael Josué", "w": "103733480", "l": "Raphael WEB_PST42_275", "c": "LOT 1"},
+  "3127962": {"n": "Zefania Pamela Rafanomezantsoa", "w": "103733343", "l": "Zefania WEB_PST42_278", "c": "LOT 1"},
+  "3127963": {"n": "Monja Ashley Johan", "w": "103733397", "l": "Johan WEB_PST42_283", "c": "LOT 1"},
+  "3128094": {"n": "Ibrahim Saida", "w": "103734132", "l": "Saida WEB_PST42_265", "c": "LOT 1"},
+  "3128095": {"n": "Djemine Fong Lianah Rafanomezantsoa", "w": "103734107", "l": "Lianah WEB_PST42_284", "c": "LOT 1"},
+  "3128096": {"n": "Randriatsimiavona Celestin Sylvandric", "w": "103734099", "l": "Sylvandric WEB_PST42_282", "c": "LOT 1"},
+  "3128097": {"n": "Rasoanjanahary Guilory Chancia", "w": "103734158", "l": "Chancia WEB_PST42_259", "c": "LOT 1"},
+  "3128099": {"n": "Botou Ella Augustus", "w": "103734105", "l": "Ella WEB_PST42_286", "c": "LOT 1"},
+  "3128100": {"n": "Razafindranala Bency Ornella", "w": "103734110", "l": "Ornella WEB_PST42_285", "c": "LOT 1"},
+  "3128101": {"n": "Mahilo Jeanny Clarkson", "w": "103734125", "l": "Jeanny WEB_PST42_274", "c": "LOT 1"},
+  "3128465": {"n": "Juliano Chariffe Abdoul", "w": "103736280", "l": "Juliano WEB_PST42_288", "c": "LOT 1"},
+  "3128466": {"n": "Annie Fabricia HERINIAINA", "w": "103736270", "l": "Annie WEB_PST42_289", "c": "LOT 1"},
+  "3128467": {"n": "Madiomanana Mc Baldwing", "w": "103736251", "l": "Baldwing WEB_PST42_287", "c": "LOT 1"},
+  "3128813": {"n": "Lai-Waindi Dornellas Ravoniarisoa", "w": "103737028", "l": "Waindi WEB_PST42_291", "c": "LOT 1"},
+  "3128814": {"n": "Randriambololona Rado Famonjena", "w": "103737042", "l": "Rado WEB_PST42_290", "c": "LOT 1"},
+  "3134086": {"n": "Fils Rivaldo Steph Rajaona", "w": "103766419", "l": "RIVALDO WEB_PST42_300", "c": "LOT 1"},
+  "3134087": {"n": "Njariny Yoann Rabenasolo", "w": "103766882", "l": "YOANN WEB_PST42_293", "c": "LOT 1"},
+  "3134089": {"n": "Rakoto Harison Fiaroaina Efraima", "w": "103766427", "l": "EFRAIMA WEB_PST42_299", "c": "LOT 1"},
+  "3134090": {"n": "Jessica Ny Harena", "w": "103766887", "l": "JESSICA WEB_PST42_294", "c": "LOT 1"},
+  "3134091": {"n": "Siou Lane Davina Mong", "w": "103766440", "l": "DAVINA WEB_PST42_303", "c": "LOT 1"},
+  "3134092": {"n": "Jaoriziky Juani Rostow Lagera", "w": "103766434", "l": "JUANI WEB_PST42_302", "c": "LOT 1"},
+  "3134094": {"n": "Ariniaina Arimanana Manovosoa", "w": "103766932", "l": "ARINIAINA WEB_PST42_304", "c": "LOT 1"},
+  "3134095": {"n": "Celah Baseline Ranaivoarison", "w": "103767220", "l": "CELAH WEB_PST42_295", "c": "LOT 1"},
+  "3134096": {"n": "Rakotomahazo Valitia Oras", "w": "103766411", "l": "ORAS WEB_PST42_301", "c": "LOT 1"},
+  "3134097": {"n": "Anjaratiana Sariaka Randriamalala", "w": "103766941", "l": "SARIAKA WEB_PST42_296", "c": "LOT 1"},
 };
 const LISTE_ACTIVE_BY_WD = {
   "102544852": "3031509",
@@ -1555,6 +1555,7 @@ function buildShell() {
   </div>
   <div id="as-kpis"></div>
   <div id="as-dist" class="as-card"></div>
+  <div id="as-staffing" class="as-card"></div>
   <div class="as-card">
     <div class="as-filterhead">
       <div class="as-h">Filtres</div>
@@ -1743,6 +1744,38 @@ function paintKpis(recs, iso) {
 }
 const prof = (iso) => !!profilFor(monthKeyOf(iso));
 
+/* ── État du staffing : présence/absence global et par lot de compétences ── */
+function lotOf(r) {
+  const la = typeof listeActiveEntry === 'function' ? listeActiveEntry(r) : null;
+  const c = la ? String(la.c || '').trim() : '';
+  return c || '—';
+}
+function paintStaffing(recs, iso) {
+  const el = $('as-staffing'); if (!el) return;
+  const prod = recs.filter(r => r.fam === 'PROD' && r.planned);
+  if (!prod.length) { el.innerHTML = ''; return; }
+  const stat = (arr) => ({
+    plan: arr.length,
+    pres: arr.filter(r => r.conn.k === 'ONTIME' || r.conn.k === 'EARLYOUT').length,
+    late: arr.filter(r => r.conn.k === 'LATE').length,
+    abs: arr.filter(r => r.conn.k === 'MISSING').length
+  });
+  const map = new Map();
+  prod.forEach(r => { const l = lotOf(r); (map.get(l) || map.set(l, []).get(l)).push(r); });
+  const ORDER = ['LOT 1', 'LOT 1 & LOT 2', 'LOT 3 - Acte', 'LOT 3 - Heure', 'LOT 4', 'LOT UNIQUE', 'HELPER'];
+  const keys = [...map.keys()].sort((a, b) => ((ORDER.indexOf(a) + 1 || 99) - (ORDER.indexOf(b) + 1 || 99)) || a.localeCompare(b));
+  const cell = (v, tot) => `<td>${v}</td>`;
+  const row = (label, s, cls) => `<tr${cls ? ` class="${cls}"` : ''}><th>${esc(label)}</th><td><b>${s.plan}</b></td><td>${s.pres}</td><td>${s.late}</td><td>${s.abs}</td></tr>`;
+  const rows = keys.map(k => row(k, stat(map.get(k)))).join('');
+  const g = stat(prod);
+  el.innerHTML = `<div class="as-h">État du staffing <span class="as-sub">· planifiés PROD par lot de compétences (Liste Active) · présents = à l'heure + déconnectés avant fin</span></div>
+    <div class="overflow-auto as-scroll"><table class="as-staff">
+      <thead><tr><th>Lot</th><th>Planifiés PROD</th><th>Présents</th><th>En retard</th><th>Absents</th></tr></thead>
+      <tbody>${rows}</tbody>
+      <tfoot><tr><th>GLOBAL</th><td><b>${g.plan}</b></td><td><b>${g.pres}</b></td><td><b>${g.late}</b></td><td><b>${g.abs}</b></td></tr></tfoot>
+    </table></div>`;
+}
+
 /* ── Répartition (barre empilée) ── */
 function paintDist(recs) {
   const el = $('as-dist'); if (!el) return;
@@ -1903,7 +1936,7 @@ function paintGantt(list, iso) {
   const legend = Object.keys(FAMILIES).filter(f => !allLunch && withSegs.some(r => r.segs.some(s => s.fam === f))).map(f => `<span class="as-leg2"><i style="background:${FAMILIES[f].color}"></i>${FAMILIES[f].short}</span>`).join('')
     + (hasLunch ? '<span class="as-leg2"><i style="background:#f97316"></i>Lunch / Déjeuner</span>' : '')
     + (today && S.tl.ok ? '<span class="as-leg2"><i style="background:#0f766e;height:3px;margin-top:5px"></i>Connecté (Vonage)</span>' : '');
-  return `<div class="as-legrow">${legend}</div><div class="overflow-auto as-scroll"><div style="min-width:${W + 190}px">
+  return `<div class="as-legrow">${legend}</div><div class="overflow-auto as-scroll"><div style="min-width:${W + 250}px">
     <div class="as-grow as-ghead"><div class="as-gname">Agent <span class="as-muted">(trié : ${S.sort.k})</span></div><div class="as-gtrack" style="width:${W}px">${head}</div></div>${rows}</div></div>`;
 }
 const isLunch = (act) => /lunch|d[ée]jeuner/i.test(norm(act || ''));
@@ -1929,7 +1962,7 @@ function paintLunch(list, iso) {
         <div class="as-gtrack" style="width:${W}px">${grid}<div class="as-gb" style="left:${(s.s - lo) * PX}px;width:${Math.max(2, (s.e - s.s) * PX - 1)}px;background:#f97316" title="${esc(s.act)} · ${fmtMin(s.s)}–${fmtMin(s.e)}"></div></div></div>`).join('');
     return `<div class="as-grow as-ghead"><div class="as-gname"><b style="color:#c2410c">${fmtMin(g.start)} → ${fmtMin(g.end)}</b> <span class="as-muted">· ${g.arr.length} agent${g.arr.length > 1 ? 's' : ''}</span></div><div class="as-gtrack" style="width:${W}px"></div></div>${items}`;
   }).join('');
-  return `<div class="as-legrow"><span class="as-leg2"><i style="background:#f97316"></i>Lunch / Déjeuner</span><span class="as-muted">planifiés PROD uniquement · ${ordered.length} créneau${ordered.length > 1 ? 'x' : ''} · ${prod.length} agent${prod.length > 1 ? 's' : ''}</span></div><div class="overflow-auto as-scroll"><div style="min-width:${W + 190}px">
+  return `<div class="as-legrow"><span class="as-leg2"><i style="background:#f97316"></i>Lunch / Déjeuner</span><span class="as-muted">planifiés PROD uniquement · ${ordered.length} créneau${ordered.length > 1 ? 'x' : ''} · ${prod.length} agent${prod.length > 1 ? 's' : ''}</span></div><div class="overflow-auto as-scroll"><div style="min-width:${W + 250}px">
     <div class="as-grow as-ghead"><div class="as-gname">Agent <span class="as-muted">(groupé par horaire de Lunch)</span></div><div class="as-gtrack" style="width:${W}px">${head}</div></div>${rows}</div></div>`;
 }
 
@@ -1980,7 +2013,7 @@ function render(light) {
   const main = $('as-main');
   if (!plan) {
     const src = S.src.get(mk) || {};
-    $('as-kpis').innerHTML = ''; $('as-dist').innerHTML = ''; $('as-cover').innerHTML = ''; $('as-facets').innerHTML = ''; $('as-qa').innerHTML = '';
+    $('as-kpis').innerHTML = ''; $('as-dist').innerHTML = ''; $('as-staffing').innerHTML = ''; $('as-cover').innerHTML = ''; $('as-facets').innerHTML = ''; $('as-qa').innerHTML = '';
     main.innerHTML = `<div class="as-empty">
       <div style="font-size:26px"><span class="spin">↻</span></div>
       <b>${S.loading.has(mk) ? `Chargement du planning ${mk}…` : `Planning ${mk} en cours de récupération`}</b>
@@ -1991,7 +2024,7 @@ function render(light) {
     return;
   }
   const recs = dayRecords(iso);
-  paintKpis(recs, iso); paintDist(recs);
+  paintKpis(recs, iso); paintDist(recs); paintStaffing(recs, iso);
   if (!light) paintFacets(recs); else { /* recherche : facettes conservées, comptage mis à jour */ paintFacets(recs); }
   const list = recs.filter(r => matches(r));
   paintCover(list, iso); paintQuick(recs);
