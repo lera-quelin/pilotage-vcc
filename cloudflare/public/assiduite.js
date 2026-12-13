@@ -430,11 +430,32 @@ async function ghDownload(item) {
   if (!r.ok) throw new Error(`Téléchargement « ${item.name} » : HTTP ${r.status}`);
   return r.arrayBuffer();
 }
+async function workerPlanning(mk) {
+  const base = (typeof API_BASE !== 'undefined') ? API_BASE : (window.API_BASE || '');
+  if (!base) return null;
+  const r = await fetch(base + '/planning', { cache: 'no-store' });
+  if (!r.ok) return null;
+  const d = await r.json();
+  if (!d || d.month !== mk || !d.horaire || !d.horaire.b64) return null;
+  const toBuf = (b64) => Uint8Array.from(atob(b64), c => c.charCodeAt(0)).buffer;
+  return {
+    horaire: { name: d.horaire.name || 'horaire.xlsx', buf: toBuf(d.horaire.b64) },
+    profil: (d.profil && d.profil.b64) ? { name: d.profil.name || 'profil.xlsx', buf: toBuf(d.profil.b64) } : null
+  };
+}
 async function loadMonth(mk, force) {
   if (S.loading.has(mk)) return;
   if (!force && (S.plans.has(mk) || (S.src.get(mk) || {}).error)) return;
   S.loading.add(mk); paintStatus();
   try {
+    let wp = null;
+    try { wp = await workerPlanning(mk); } catch (e) { /* Worker indisponible → fallback GitHub */ }
+    if (wp) {
+      await ingestBuffer(wp.horaire.buf, wp.horaire.name, mk, 'Worker');
+      if (wp.profil) await ingestBuffer(wp.profil.buf, wp.profil.name, mk, 'Worker');
+      else { const o = S.src.get(mk) || {}; o.profilMissing = true; S.src.set(mk, o); }
+      return;
+    }
     const files = await ghList();
     const key = mk;
     const horaire = files.find(f => /horaire/i.test(f.name) && f.name.includes(key));
@@ -1130,7 +1151,7 @@ function openSettings() {
   m.className = 'as-modalbg';
   m.innerHTML = `<div class="as-modalbox">
     <div class="as-h" style="font-size:14px">⚙ Paramètres — sources des fichiers</div>
-    <p class="as-note">Les fichiers <b>Horaire Agent</b> et <b>Profil Agent</b> (.xlsx) sont lus dans le dossier indiqué du dépôt GitHub : le nom doit contenir <b>horaire</b> / <b>profil</b> et la clé du mois (ex. <code>122026</code>). Le fichier du mois affiché est chargé automatiquement.</p>
+    <p class="as-note">Chargement <b>automatique</b> : le collector télécharge les fichiers <b>Horaire Agent</b> et <b>Profil Agent</b> du mois courant (clé <code>MMYYYY</code>) dans <code>Planing_Extraction</code> du dépôt <code>data_extractions</code> et les sert via le Worker. Fallback : dossier GitHub ci-dessous (⚙) ou « ⬆ Importer xlsx ».</p>
     <div class="as-grid2">
       <label class="as-lbl">Propriétaire GitHub<input id="cfg-owner" class="as-input" value="${esc(S.cfg.owner)}" placeholder="ex. mon-compte"></label>
       <label class="as-lbl">Dépôt<input id="cfg-repo" class="as-input" value="${esc(S.cfg.repo)}"></label>

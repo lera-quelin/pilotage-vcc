@@ -5,7 +5,7 @@ Conserve : Flash QS complet, Automatisation avancée, DMT API, Warmup, Scraping.
 Auth : Fonction login robuste de collector.py original (Azure AD, AngularJS).
 """
 
-import asyncio, json, logging, re, sys, time, uuid, os, unicodedata, calendar
+import asyncio, base64, json, logging, re, sys, time, uuid, os, unicodedata, calendar
 from collections import deque
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -31,6 +31,11 @@ MAX_RUNTIME_S = int(os.environ.get("MAX_RUNTIME_S", "17400"))
 PUSH_INTERVAL = float(os.environ.get("PUSH_INTERVAL", "90.0"))
 # Tirage des commandes du dashboard (skills, réglages) : 10 s ≈ 26k lectures KV/jour
 PULL_INTERVAL = float(os.environ.get("PULL_INTERVAL", "10.0"))
+# Planning assiduité : xlsx téléchargés du dépôt de données et poussés au Worker
+PLANNING_REPO = os.environ.get("PLANNING_REPO") or "lera-quelin/data_extractions"
+PLANNING_PATH = os.environ.get("PLANNING_PATH") or "Planing_Extraction"
+PRIVATE_REPO_TOKEN = os.environ.get("PRIVATE_REPO_TOKEN") or ""
+PLANNING_INTERVAL = float(os.environ.get("PLANNING_INTERVAL", "1800"))
 
 if not all([VONAGE_USER, VONAGE_PASS, WORKER_URL, PUSH_KEY]):
     print("❌ Secrets manquants"); sys.exit(1)
@@ -1633,6 +1638,43 @@ async def push_to_worker(data):
             return r.status_code == 200
     except: return False
 
+async def push_planning_to_worker() -> bool:
+    """Télécharge les xlsx du planning (mois courant) depuis PLANNING_REPO et les pousse au Worker.
+    Le token GitHub reste côté collector : le dashboard lit ensuite GET /planning sans token."""
+    if not PRIVATE_REPO_TOKEN:
+        return False
+    mk = datetime.now(PARIS_TZ).strftime("%m%Y")
+    headers = {"Authorization": f"Bearer {PRIVATE_REPO_TOKEN}", "Accept": "application/vnd.github+json"}
+    try:
+        async with httpx.AsyncClient(timeout=60) as c:
+            r = await c.get(f"https://api.github.com/repos/{PLANNING_REPO}/contents/{PLANNING_PATH.strip('/')}",
+                            headers=headers, params={"ref": "main"})
+            if r.status_code != 200:
+                log.warning("[PLANNING] liste KO HTTP %s (%s/%s)", r.status_code, PLANNING_REPO, PLANNING_PATH); return False
+            files = [f for f in r.json() if isinstance(f, dict) and f.get("type") == "file"
+                     and str(f.get("name") or "").lower().endswith(".xlsx")]
+            horaire = next((f for f in files if re.search("horaire", f["name"], re.I) and mk in f["name"]), None)
+            profil = next((f for f in files if re.search("profil|profile", f["name"], re.I) and mk in f["name"]), None)
+            if not horaire:
+                log.warning("[PLANNING] aucun fichier « horaire » contenant la clé %s dans %s", mk, PLANNING_PATH); return False
+
+            async def dl(f):
+                rr = await c.get(f["url"], headers={**headers, "Accept": "application/vnd.github.raw+json"})
+                if rr.status_code != 200:
+                    raise RuntimeError(f"HTTP {rr.status_code} sur {f['name']}")
+                return {"name": f["name"], "b64": base64.b64encode(rr.content).decode()}
+
+            payload = {"month": mk, "horaire": await dl(horaire),
+                       "profil": await dl(profil) if profil else None, "ts": time.time()}
+            pr = await c.post(f"{WORKER_URL}/planning", json=payload,
+                              headers={"X-API-Key": PUSH_KEY, "Content-Type": "application/json"})
+            if pr.status_code != 200:
+                log.warning("[PLANNING] push KO HTTP %s", pr.status_code); return False
+            log.info("[PLANNING] ✅ %s poussé au Worker (profil: %s)", horaire["name"], (profil or {}).get("name", "absent"))
+            return True
+    except Exception as e:
+        log.warning("[PLANNING] échec: %s", str(e)[:120]); return False
+
 # ═══════════════ AUTHENTIFICATION (Fonction exacte de ton collector original) ═══════════════
 async def login(context):
     """Authentification Vonage VCC via Playwright.
@@ -1762,6 +1804,7 @@ async def login(context):
 
 async def run_session(start_time: float, restore: bool = True):
     last_push_time = 0.0; tick_count = 0; rta_fail = 0; last_pull_time = 0.0; had_cmd = False; had_flash = False; team_fails = 0
+    last_planning_time = 0.0
     
     # 🔥 Chargement initial de l'état (snapshots) depuis le Worker
     if restore:
@@ -1880,7 +1923,11 @@ async def run_session(start_time: float, restore: bool = True):
                     
                     FLASH_QS.update_from_queues(STATE["queues"])
                     await FLASH_QS.refresh_dmt_from_api(c_team)
-                    
+
+                    if time.time() - last_planning_time >= PLANNING_INTERVAL:
+                        last_planning_time = time.time()
+                        await push_planning_to_worker()
+
                     if tick_count % 5 == 1:
                         await refresh_interactions(c_team)
                         _attach_interactions(STATE["agents"])

@@ -36,6 +36,7 @@ jobs:
           VONAGE_PASS: ${{ vars.VONAGE_PASS || secrets.VONAGE_PASS }}
           CLOUDFLARE_API_URL: ${{ vars.CLOUDFLARE_API_URL || secrets.CLOUDFLARE_API_URL }}
           PUSH_API_KEY: ${{ vars.PUSH_API_KEY || secrets.PUSH_API_KEY }}
+          PRIVATE_REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
           TICK_INTERVAL: '1'
           MAX_RUNTIME_S: '17400'
         run: python cloudflare/collector.py
