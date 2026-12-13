@@ -1463,6 +1463,7 @@ _PERF_CACHE: dict[str, Any] = {"data": {}, "ts": 0.0}
 _PERF_TTL = 30.0
 _TL_CACHE: dict[str, Any] = {"data": {}, "ts": 0.0}
 _TL_TTL = 60.0
+_TL_YDAY: dict[str, Any] = {"date": "", "items": [], "ok": False}   # journée D-1 terminée → immuable, cache 1 fetch/jour
 
 def _fmt_duration(secs: int) -> str:
     """Formate des secondes en 'Xh Ym Zs' ou 'Ym Zs' ou 'Zs' (identique pilot.py)."""
@@ -1535,11 +1536,12 @@ async def fetch_timelines(page):
     start_iso = _start_of_day_utc_iso(1)          # D-1 minuit Paris → 2 jours couverts : l'archive de D-1 est réparée avec les vraies données
     today_iso = _start_of_day_utc_iso()
     today_prefix = today_iso[:19]                 # le summary (KPI "Aujourd'hui") reste borné à aujourd'hui
-    # 🔥 Requête par jour séparé : l'API trie du plus ancien au plus récent et plafonne à 8×5000 événements ;
+    # 🔥 Requête par jour séparé : l'API trie du plus ancien au plus récent et plafonne par requête ;
     #    en une seule requête sur 2 jours, les événements du jour courant étaient entièrement tronqués.
+    #    Journée très chargée ≈ 50k événements → 16 pages (80k) par passe ; D-1 (immuable) mis en cache.
     async def _fetch_day(start_d: str) -> tuple[list, str]:
         items_d: list = []; err = ""
-        for pg in range(1, 9):
+        for pg in range(1, 17):
             try:
                 r = await _api_fetch(page, f"/stats/agent-activities?include=Processed&start={start_d}&limit=5000&page={pg}", "GET", None, timeout=15, extra_headers=STATS_HEADERS)
             except Exception as e:
@@ -1550,7 +1552,12 @@ async def fetch_timelines(page):
             items_d.extend(r["data"].get("items") or []); meta = r["data"].get("meta") or {}
             if pg >= int(meta.get("pageCount", 1) or 1): break
         return items_d, err
-    y_items, api_error = await _fetch_day(start_iso)
+    if _TL_YDAY.get("date") == start_iso and _TL_YDAY.get("ok"):
+        y_items = _TL_YDAY["items"]; api_error = ""
+    else:
+        y_items, api_error = await _fetch_day(start_iso)
+        if not api_error:
+            _TL_YDAY.clear(); _TL_YDAY.update({"date": start_iso, "items": y_items, "ok": True})
     t_items, err2 = await _fetch_day(today_iso)
     if err2 and not api_error: api_error = err2
     all_items = [it for it in y_items if str(it.get("start") or "")[:19] < today_prefix] + t_items
