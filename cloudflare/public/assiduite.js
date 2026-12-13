@@ -1418,14 +1418,15 @@ function archiveDays(daysAgg, tz) {
         const v = agents.get(k);
         const p = val(cur[k]);
         const pollue = p && p.f != null && p.f < d0;
+        const now = Date.now();
         if (iso === today) {
-          if (v && (!p || p.f !== v.f || (p.l ?? 0) !== v.l)) { cur[k] = { f: v.f, l: v.l }; ch = true; }
+          if (v && (!p || p.f !== v.f || (p.l ?? 0) !== v.l || p.t == null)) { cur[k] = { f: v.f, l: v.l, t: now }; ch = true; }
         } else if (pollue) {
-          if (v) { cur[k] = { f: v.f, l: v.l }; ch = true; }             // valeur fraîche du payload pour CE jour
+          if (v) { cur[k] = { f: v.f, l: v.l, t: now }; ch = true; }     // valeur fraîche du payload pour CE jour
           else { delete cur[k]; ch = true; }                             // pollution non couverte → clé neutralisée
         } else if (v) {
           const nf = Math.min(p ? p.f : Infinity, v.f), nl = Math.max(p && p.l != null ? p.l : 0, v.l);
-          if (!p || nf !== p.f || nl !== (p.l ?? 0)) { cur[k] = { f: nf, l: nl }; ch = true; }
+          if (!p || nf !== p.f || nl !== (p.l ?? 0)) { cur[k] = { f: nf, l: nl, t: now }; ch = true; }
         }
       });
       if (ch) localStorage.setItem(key, JSON.stringify(cur));
@@ -1486,6 +1487,10 @@ function connStatus(rec, iso) {
   if (!rec.planned || rec.shiftS == null) return { k: 'NA' };
   const tz = tzName(), tol = +S.cfg.tol || 0;
   const startAbs = toAbs(iso, rec.shiftS, tz), endAbs = rec.shiftE != null ? toAbs(iso, rec.shiftE, tz) : startAbs + 8 * 3600e3;
+  // Référence "départ anticipé" = fin du dernier segment PROD planifié (une
+  // absence planifiée en fin de shift n'est pas un départ anticipé)
+  const prodEnds = (rec.segs || []).filter(s => s.fam === 'PROD' && s.e != null).map(s => toAbs(iso, s.e, tz));
+  const refEnd = prodEnds.length ? Math.max(...prodEnds) : endAbs;
   const today = iso === todayISO(tz), now = Date.now();
   let first = null, last = null, live = null;
   const tlKey = String(rec.wd || rec.nice);
@@ -1518,17 +1523,17 @@ function connStatus(rec, iso) {
     }
     if (!cand.length) return { k: now > endAbs ? 'MISSING' : 'NA', startAbs, endAbs, archive: true };
     first = cand[0].f; last = cand[0].l;
-    // l hérité de l'ancien archivage était figé au 1er scrap ayant enregistré la
-    // 1ère connexion (≈ f + quelques minutes) : si dernière activité ≈ 1ère co,
-    // la valeur n'est pas fiable → ignorée (pas de faux "déconnecté avant fin")
-    if (last != null && last - first < 20 * 60000) last = null;
+    // l n'est fiable que si l'archive a été écrite après la fin de shift (t) :
+    // un l hérité d'un scrap en cours de journée ne peut que sous-estimer la
+    // dernière activité → ignoré (pas de faux "déconnecté avant fin de shift")
+    if (last != null && !(cand[0].t != null && cand[0].t >= refEnd)) last = null;
   }
   if (first != null) {
     const delta = Math.round((first - startAbs) / 1000);               // secondes : écart exact affiché HH:MM:SS (tolérance 0)
     let k = delta <= tol * 60 ? 'ONTIME' : 'LATE';
-    if (last != null && last < endAbs - tol * 60000) {
+    if (last != null && last < refEnd - tol * 60000) {
       if (!today) k = (k === 'LATE' ? 'LATE' : 'EARLYOUT');
-      else if (live && live.off && now < endAbs - tol * 60000 && last < now - 60000) k = (k === 'LATE' ? 'LATE' : 'EARLYOUT');
+      else if (live && live.off && now < refEnd - tol * 60000 && last < now - 60000) k = (k === 'LATE' ? 'LATE' : 'EARLYOUT');
     }
     return { k, delta, first, last, startAbs, endAbs, live };
   }
