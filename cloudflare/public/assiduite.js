@@ -786,6 +786,344 @@ const LISTE_ACTIVE_MATCHING = {
 };
 
 
+/* ──── Index Liste Active (généré depuis Liste_Active.xlsx) ────
+   Jointures fiables planning ↔ timelines quand le Nice ID du planning ne
+   correspond plus à l'ID Vonage actuel (comptes recréés, extractions anciennes). */
+const LISTE_ACTIVE_BY_WD = {
+  "102544852": "3031509",
+  "102545588": "3062099",
+  "102545589": "3062125",
+  "102545591": "3062156",
+  "102545623": "3062132",
+  "102545640": "3039397",
+  "102545799": "3039679",
+  "102547323": "3039652",
+  "102547425": "3062147",
+  "102547841": "3062096",
+  "102549707": "3062120",
+  "102549809": "3062106",
+  "102550054": "3062135",
+  "102550241": "3038054",
+  "102551807": "3062145",
+  "102552385": "3062151",
+  "102552673": "3062150",
+  "102553660": "3062131",
+  "102553739": "3062118",
+  "102553755": "3062139",
+  "102553780": "3039576",
+  "102555776": "3039484",
+  "102555846": "3063920",
+  "102557567": "3062130",
+  "102560090": "3039572",
+  "102560990": "3062126",
+  "102561331": "3062153",
+  "102561626": "3062097",
+  "102565268": "3062092",
+  "102565468": "3062128",
+  "102568444": "3062121",
+  "102569387": "3062127",
+  "102572024": "3062133",
+  "102572433": "3062113",
+  "102572933": "3062112",
+  "102572957": "3062116",
+  "102573444": "3062146",
+  "102615559": "3062095",
+  "102617386": "3062144",
+  "102617391": "3062140",
+  "102617405": "3062094",
+  "102617406": "3062119",
+  "102617416": "3062137",
+  "102617417": "3062142",
+  "102617418": "3062136",
+  "102617420": "3062114",
+  "102617423": "3062115",
+  "102618417": "3039770",
+  "102627123": "3039580",
+  "102888024": "3062679",
+  "102949511": "3086232",
+  "102950598": "3126954",
+  "102982447": "3035987",
+  "103012646": "3037642",
+  "103031058": "3039835",
+  "103031059": "3039944",
+  "103031257": "3039848",
+  "103052783": "3044913",
+  "103073223": "3127356",
+  "103083172": "3059116",
+  "103238933": "3083705",
+  "103282921": "3090275",
+  "103326309": "3096421",
+  "103326320": "3096375",
+  "103336079": "3097848",
+  "103414366": "3109651",
+  "103414381": "3109654",
+  "103421206": "3110909",
+  "103421222": "3110915",
+  "103424295": "3111612",
+  "103425224": "3111600",
+  "103437229": "3114479",
+  "103704152": "3123451",
+  "103726959": "3126956",
+  "103727003": "3126953",
+  "103727016": "3126955",
+  "103733343": "3127962",
+  "103733364": "3127959",
+  "103733397": "3127963",
+  "103733421": "3127958",
+  "103733447": "3127957",
+  "103733459": "3127960",
+  "103733480": "3127961",
+  "103734099": "3128096",
+  "103734105": "3128099",
+  "103734107": "3128095",
+  "103734110": "3128100",
+  "103734125": "3128101",
+  "103734132": "3128094",
+  "103734158": "3128097",
+  "103736251": "3128467",
+  "103736270": "3128466",
+  "103736280": "3128465",
+  "103737028": "3128813",
+  "103737042": "3128814",
+  "103766411": "3134096",
+  "103766419": "3134086",
+  "103766427": "3134089",
+  "103766434": "3134092",
+  "103766440": "3134091",
+  "103766882": "3134087",
+  "103766887": "3134090",
+  "103766932": "3134094",
+  "103766941": "3134097",
+  "103767220": "3134095"
+};
+const LISTE_ACTIVE_BY_CIVIL = {
+  "abdallahkadafi": "3062146",
+  "andolalainakantonomenjanahary": "3062131",
+  "andriamihajaandrealauriane": "3062096",
+  "andriamirifybeveloraphaeljosue": "3127961",
+  "anjaratianasariakarandriamalala": "3134097",
+  "anniefabriciaheriniaina": "3128466",
+  "anrianomenisoanorettealida": "3062115",
+  "ariniainaarimananamanovosoa": "3134094",
+  "bakoharinirinacreticiafrindie": "3096421",
+  "bayantyasmine": "3090275",
+  "beguexavieralberto": "3062126",
+  "botouellaaugustus": "3128099",
+  "celahbaselineranaivoarison": "3134095",
+  "chanwaynambinintsoaashley": "3127960",
+  "djeminefonglianahrafanomezantsoa": "3128095",
+  "erthamiandra": "3110915",
+  "fanevasoabakolimalalaelisa": "3039770",
+  "felantsoaaimeephilippinerabearisoa": "3039652",
+  "fiadanafanirisoalouisa": "3062150",
+  "filsrivaldostephrajaona": "3134086",
+  "ghioumarinaldi": "3062130",
+  "gregoirenellyaline": "3039572",
+  "hanoscahuguetterakotondrazaka": "3109651",
+  "harenanomenjanaharyrajaonarivelo": "3127957",
+  "harinarivoaniciabrigitte": "3062121",
+  "hermannieclaudiarahjaoarisoa": "3123451",
+  "ibrahimsaida": "3128094",
+  "jaorizikyjuanirostowlagera": "3134092",
+  "jeanneharisoacandhyrazafindrabe": "3039580",
+  "jeannineharisoaremondelalatiana": "3127958",
+  "jessicanyharena": "3134090",
+  "jhonsonericarandriananahary": "3038054",
+  "julianawendybemanjakasoa": "3127356",
+  "julianochariffeabdoul": "3128465",
+  "kotoshaiha": "3062142",
+  "laibetandrafrancio": "3126953",
+  "laiwaindidornellasravoniarisoa": "3128813",
+  "lauhenriellelaurenealexina": "3062145",
+  "lekamisynicolas": "3039576",
+  "lenkanacarimmyernest": "3062151",
+  "leonardcledorica": "3059116",
+  "leoncintsilahosana": "3044913",
+  "lucieellatotofenorasoanandrasana": "3126954",
+  "madiomananamcbaldwing": "3128467",
+  "mahilojeannyclarkson": "3128101",
+  "manuelharmelyfrancky": "3062112",
+  "marielouiseodetterazanamiaja": "3039397",
+  "marinelyadlonnejessica": "3062120",
+  "mariusandrianantenaina": "3109654",
+  "marolahylucieleinathomas": "3062147",
+  "michelkennyurshel": "3114479",
+  "monjaashleyjohan": "3127963",
+  "nambinintsoajennia": "3062125",
+  "nantenainaherikantooliviarazafiarisoa": "3086232",
+  "nasserdinnemohamady": "3062135",
+  "njarinyyoannrabenasolo": "3134087",
+  "nomentsitohajeiel": "3037642",
+  "raharisonfanomezanalalatiana": "3062116",
+  "rajaonarivoandriamaheryzafindralambo": "3062092",
+  "rakotoarisonmihajasoaparidamirindra": "3062156",
+  "rakotoharisonfiaroainaefraima": "3134089",
+  "rakotomahazovalitiaoras": "3134096",
+  "rakotomahefaraibechristianamurielle": "3039484",
+  "rakotondrasoaharilalao": "3062127",
+  "rakotondrasoazofanoelanovak": "3062119",
+  "ralaivoavyoshea": "3097848",
+  "ralijaonaherinandrasanafwilliam": "3062133",
+  "ramananandrovolabriniellahjoseph": "3062136",
+  "ramisyyvettefrancella": "3039679",
+  "ranaivoharivelorovaniaina": "3062139",
+  "ranaivosonsafidinomenafitiaesperance": "3062097",
+  "randriambololonaradofamonjena": "3128814",
+  "randrianirinamarcelline": "3126955",
+  "randriantsalamanirinamichella": "3062132",
+  "randriatsimiavonacelestinsylvandric": "3128096",
+  "randriatsitoainaambinintsoaclaudio": "3062113",
+  "rasamyandreaaline": "3062118",
+  "rasoamalalacarineedminaminogie": "3063920",
+  "rasoanjanaharyguilorychancia": "3128097",
+  "ravelomananasilvere": "3035987",
+  "raveloniainasarobidy": "3062128",
+  "ravoniarisoairatraliantsoa": "3062137",
+  "razafiarimanitraminohasinamathamirantsoa": "3062106",
+  "razafimanantsoaanjaratojoniaina": "3096375",
+  "razafiminolalainafaliana": "3031509",
+  "razafinandrasanarominaanahi": "3062144",
+  "razafindrafaramarieolivia": "3062095",
+  "razafindramiadanamariekenia": "3062099",
+  "razafindranalabencyornella": "3128100",
+  "razanatinahenintsoasitrakamichaelah": "3062140",
+  "sabemariechrystelle": "3062114",
+  "sanrinekalovao": "3111600",
+  "savavysorencine": "3039835",
+  "sioulanedavinamong": "3134091",
+  "stacyjenniarahelisoa": "3111612",
+  "takidykevin": "3062679",
+  "tianjarasoanadineemma": "3083705",
+  "tidahyphilippenicolas": "3127959",
+  "totofabriciaelodie": "3039848",
+  "tovasikarosettesorayah": "3126956",
+  "tsiambaninadieudonnepaulrivaldo": "3062094",
+  "veloguillaumeeric": "3062153",
+  "vouavejericoeliocarlos": "3110909",
+  "zafinambininaaimeefrancisca": "3039944",
+  "zefaniapamelarafanomezantsoa": "3127962"
+};
+const LISTE_ACTIVE_BY_LAST = {
+  "abdallah": "3062146",
+  "andolalaina": "3062131",
+  "andriamihaja": "3062096",
+  "andriamirify": "3127961",
+  "anjaratiana": "3134097",
+  "annie": "3128466",
+  "anrianomenisoa": "3062115",
+  "ariniaina": "3134094",
+  "bako": "3096421",
+  "bayant": "3090275",
+  "begue": "3062126",
+  "botou": "3128099",
+  "celah": "3134095",
+  "chan": "3127960",
+  "djemine": "3128095",
+  "ertha": "3110915",
+  "fanevasoa": "3039770",
+  "felantsoa": "3039652",
+  "fiadana": "3062150",
+  "fils": "3134086",
+  "ghiouma": "3062130",
+  "gregoire": "3039572",
+  "hanosca": "3109651",
+  "harena": "3127957",
+  "harinarivo": "3062121",
+  "hermannie": "3123451",
+  "ibrahim": "3128094",
+  "jaoriziky": "3134092",
+  "jeanne": "3039580",
+  "jeannine": "3127958",
+  "jessica": "3134090",
+  "jhonson": "3038054",
+  "juliana": "3127356",
+  "juliano": "3128465",
+  "koto": "3062142",
+  "lai-waindi": "3128813",
+  "laibetandra": "3126953",
+  "lau": "3062145",
+  "lekamisy": "3039576",
+  "lenkana": "3062151",
+  "leonard": "3059116",
+  "leoncin": "3044913",
+  "lucie": "3126954",
+  "madiomanana": "3128467",
+  "mahilo": "3128101",
+  "manuel": "3062112",
+  "marie": "3039397",
+  "marinely": "3062120",
+  "marius": "3109654",
+  "marolahy": "3062147",
+  "michel": "3114479",
+  "monja": "3127963",
+  "nambinintsoa": "3062125",
+  "nantenaina": "3086232",
+  "nasserdinne": "3062135",
+  "njariny": "3134087",
+  "nomentsitoha": "3037642",
+  "raharison": "3062116",
+  "rajaonarivo": "3062092",
+  "rakoto": "3134089",
+  "rakotoarison": "3062156",
+  "rakotomahazo": "3134096",
+  "rakotomahefaraibe": "3039484",
+  "ralaivoavy": "3097848",
+  "ralijaona,": "3062133",
+  "ramananandrovola": "3062136",
+  "ramisy": "3039679",
+  "ranaivoharivelo": "3062139",
+  "ranaivoson": "3062097",
+  "randriambololona": "3128814",
+  "randrianirina": "3126955",
+  "randriantsalama": "3062132",
+  "randriatsimiavona": "3128096",
+  "randriatsitoaina": "3062113",
+  "rasamy": "3062118",
+  "rasoamalala": "3063920",
+  "rasoanjanahary": "3128097",
+  "ravelomanana": "3035987",
+  "raveloniaina": "3062128",
+  "ravoniarisoa": "3062137",
+  "razafiarimanitra": "3062106",
+  "razafimanantsoa": "3096375",
+  "razafimino": "3031509",
+  "razafinandrasana": "3062144",
+  "razafindrafara": "3062095",
+  "razafindramiadana": "3062099",
+  "razafindranala": "3128100",
+  "razanatina": "3062140",
+  "sabe": "3062114",
+  "sanrine": "3111600",
+  "savavy": "3039835",
+  "siou": "3134091",
+  "stacy": "3111612",
+  "takidy": "3062679",
+  "tianjarasoa": "3083705",
+  "tidahy": "3127959",
+  "toto": "3039848",
+  "tovasika": "3126956",
+  "tsiambanina": "3062094",
+  "velo": "3062153",
+  "vouave": "3110909",
+  "zafinambinina": "3039944",
+  "zefania": "3127962"
+};
+
+/* Résout le Nice ID actuel d'un enregistrement planning via la Liste Active :
+   1. Workday ID (stable même si le Nice ID du planning est obsolète)
+   2. Nom civil complet normalisé
+   3. Nom de famille (si unique dans la Liste Active) */
+function niceFromListeActive(rec) {
+  const wd = String((rec && rec.wd) || '').trim();
+  if (wd && LISTE_ACTIVE_BY_WD[wd]) return LISTE_ACTIVE_BY_WD[wd];
+  const full = normName(String((rec && rec.name) || ''));
+  if (full && LISTE_ACTIVE_BY_CIVIL[full]) return LISTE_ACTIVE_BY_CIVIL[full];
+  const lastRaw = norm(String((rec && rec.name) || '').split(',')[0] || '');
+  const last = lastRaw.replace(/\s+/g, '');
+  if (last && LISTE_ACTIVE_BY_LAST[last]) return LISTE_ACTIVE_BY_LAST[last];
+  return null;
+}
+
 /* ──────────── Résolution NICE ID à partir du nom Vonage ──────────── */
 function resolveNiceId(vonageName) {
     if (!vonageName) return null;
@@ -907,6 +1245,13 @@ function tlLookupForRec(rec) {
   const idKey = String(rec.wd || rec.nice || '');
   if (idKey && S.tl.map.has(idKey)) return S.tl.map.get(idKey);
   if (idKey && S.tl.wdMap && S.tl.wdMap.has(idKey)) return S.tl.wdMap.get(idKey);
+  // Résolution via la Liste Active : le Nice ID du planning peut être obsolète
+  // (compte recréé, extraction ancienne) alors que le Workday/nom restent justes
+  const la = typeof niceFromListeActive === 'function' ? niceFromListeActive(rec) : null;
+  if (la) {
+    if (S.tl.map.has(la)) return S.tl.map.get(la);
+    if (S.tl.wdMap && S.tl.wdMap.has(la)) return S.tl.wdMap.get(la);
+  }
   const fn = normName(profilFirstname(rec.name || ''));
   if (fn && S.tl.nameMap && S.tl.nameMap.has(fn)) return S.tl.nameMap.get(fn);
   return null;
@@ -944,22 +1289,24 @@ function connStatus(rec, iso) {
   const today = iso === todayISO(tz), now = Date.now();
   let first = null, last = null, live = null;
   const tlKey = String(rec.wd || rec.nice);
+  const laNice = typeof niceFromListeActive === 'function' ? niceFromListeActive(rec) : null;
   if (today) {
     if (!S.tl.ok) return { k: 'NODATA', startAbs, endAbs };
     // Map vide (api_error ou journée sans connexion) → NODATA, pas MISSING
     if (S.tl.map.size === 0) return { k: 'NODATA', startAbs, endAbs, err: S.tl.err };
-    // Lookup robuste : ID d'abord, puis WD résolu, puis prénom
+    // Lookup robuste : ID d'abord, puis WD résolu, puis Liste Active, puis prénom
     const t = tlLookupForRec(rec); if (t) { first = t.first; last = t.last; }
-    live = liveState(tlKey, rec.name);
+    live = liveState(laNice || tlKey, rec.name);
   } else {
     const arc = archiveFor(iso);
     if (!arc) return { k: 'NA', startAbs, endAbs, noArchive: true };
     first = arc[tlKey] ?? arc[String(rec.nice)] ?? null;
-    // Fallback par WD résolu et prénom pour les jours passés
+    // Fallback par WD résolu, Liste Active et prénom pour les jours passés
     if (first == null) {
       const wd = typeof resolveNiceId === 'function' ? resolveNiceId(rec.name) : null;
       if (wd) first = arc['wd:' + wd] ?? null;
     }
+    if (first == null && laNice) first = arc[laNice] ?? arc['wd:' + laNice] ?? null;
     if (first == null && rec.name) {
       const fn = normName(profilFirstname(rec.name));
       if (fn) first = arc['name:' + fn] ?? null;
