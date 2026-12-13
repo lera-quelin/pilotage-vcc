@@ -75,9 +75,9 @@ def _dur_s(txt) -> int | None:
     mult = {"d": 86400, "h": 3600, "m": 60, "s": 1}
     return sum(int(n) * mult[u] for n, u in m)
 
-def _start_of_day_utc_iso():
+def _start_of_day_utc_iso(days_back: int = 0):
     n = datetime.now(PARIS_TZ)
-    s = n.replace(hour=0, minute=0, second=0, microsecond=0)
+    s = (n - timedelta(days=days_back)).replace(hour=0, minute=0, second=0, microsecond=0)
     return s.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -1532,8 +1532,10 @@ async def fetch_timelines(page):
     now = time.time()
     if now - _TL_CACHE["ts"] < _TL_TTL:
         return _TL_CACHE["data"]
-    start_iso = _start_of_day_utc_iso(); all_items = []; api_error = ""
-    for pg in range(1, 4):
+    start_iso = _start_of_day_utc_iso(1)          # D-1 minuit Paris → 2 jours couverts : l'archive de D-1 est réparée avec les vraies données
+    today_prefix = _start_of_day_utc_iso()[:19]   # le summary (KPI "Aujourd'hui") reste borné à aujourd'hui
+    all_items = []; api_error = ""
+    for pg in range(1, 9):
         try:
             r = await _api_fetch(page, f"/stats/agent-activities?include=Processed&start={start_iso}&limit=5000&page={pg}", "GET", None, timeout=15, extra_headers=STATS_HEADERS)
         except Exception as e:
@@ -1575,11 +1577,16 @@ async def fetch_timelines(page):
             label = (name or cat) if typ == "Presence" else ({"Ringing":"Sonnerie","Connected":"En appel","Wrap":"Wrap-up","Unexpected":"Non répondu"}.get(cat, cat) if typ == "Interaction" else (cat or typ))
             color = "gray" if is_lo else "amber" if is_pause else "green" if is_work else "blue" if cat=="Connected" else "violet" if cat=="Wrap" else "cyan" if cat=="Ringing" else "rose" if cat=="Unexpected" else "orange" if is_conn else "slate"
             tl.append({"s":it.get("start") or "","l":label,"d":int(dur),"p":is_pause,"w":is_work,"lo":is_lo,"c":color,"m":(it.get("interaction") or {}).get("medium"),"dir":(it.get("interaction") or {}).get("direction")})
-            if is_pause: sm["pause_ms"] += int(dur); sm["pause_count"] += 1; sm["has_pause"] = True
-            elif is_conn: sm["connexion_ms"] += int(dur)
-            elif is_work: sm["ready_ms"] += int(dur)
-            elif is_lo: sm["loggedout_ms"] += int(dur)
-            elif typ == "Interaction":
+            in_today = str(it.get("start") or "")[:19] >= today_prefix
+            if is_pause:
+                if in_today: sm["pause_ms"] += int(dur); sm["pause_count"] += 1; sm["has_pause"] = True
+            elif is_conn:
+                if in_today: sm["connexion_ms"] += int(dur)
+            elif is_work:
+                if in_today: sm["ready_ms"] += int(dur)
+            elif is_lo:
+                if in_today: sm["loggedout_ms"] += int(dur)
+            elif typ == "Interaction" and in_today:
                 if cat == "Connected": sm["connected_ms"] += int(dur)
                 elif cat == "Wrap": sm["wrap_ms"] += int(dur)
                 elif cat == "Ringing": sm["ringing_ms"] += int(dur)

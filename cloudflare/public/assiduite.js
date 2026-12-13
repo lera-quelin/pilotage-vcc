@@ -1518,6 +1518,10 @@ function connStatus(rec, iso) {
     }
     if (!cand.length) return { k: now > endAbs ? 'MISSING' : 'NA', startAbs, endAbs, archive: true };
     first = cand[0].f; last = cand[0].l;
+    // l hérité de l'ancien archivage était figé au 1er scrap ayant enregistré la
+    // 1ère connexion (≈ f + quelques minutes) : si dernière activité ≈ 1ère co,
+    // la valeur n'est pas fiable → ignorée (pas de faux "déconnecté avant fin")
+    if (last != null && last - first < 20 * 60000) last = null;
   }
   if (first != null) {
     const delta = Math.round((first - startAbs) / 60000);
