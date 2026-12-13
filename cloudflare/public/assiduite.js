@@ -115,7 +115,7 @@ const CONN = {
   MISSING:  { label: 'Non connecté',    color: '#be123c', soft: '#ffe4e6', text: '#9f1239' },
   DUE:      { label: 'Attendu',         color: '#f59e0b', soft: '#fef3c7', text: '#b45309' },
   UPCOMING: { label: 'À venir',         color: '#38bdf8', soft: '#e0f2fe', text: '#0369a1' },
-  EARLYOUT: { label: 'Déconnecté avant fin', color: '#d946ef', soft: '#fae8ff', text: '#a21caf' },
+  EARLYOUT: { label: 'Déconnecté avant fin de shift', color: '#d946ef', soft: '#fae8ff', text: '#a21caf' },
   NODATA:   { label: 'Timeline indispo', color: '#94a3b8', soft: '#f1f5f9', text: '#475569' },
   NA:       { label: '—',               color: '#cbd5e1', soft: '#f8fafc', text: '#94a3b8' }
 };
@@ -1739,7 +1739,7 @@ function paintKpis(recs, iso) {
       ${cardC('ONTIME', "À l'heure", c('ONTIME'), 'connectés à temps')}
       ${cardC('LATE', 'En retard', c('LATE'), delays.length ? `moy. +${avgLate} min · max +${Math.max(...delays)} min` : 'connectés après la tolérance')}
       ${cardC('UPCOMING', 'À venir', c('UPCOMING'), 'shift pas encore commencé')}
-      ${cardC('EARLYOUT', 'Déconnectés avant fin', c('EARLYOUT'), 'départ anticipé constaté')}
+      ${cardC('EARLYOUT', 'Déconnectés avant fin de shift', c('EARLYOUT'), 'départ anticipé constaté')}
       <div class="as-kpi" style="--c:#175b69"><span class="as-kpi-l">Taux d'assiduité</span><span class="as-kpi-v">${rate == null ? '—' : rate + '%'}</span><span class="as-kpi-s">${present}/${due} agents dont le shift a démarré</span></div>
     </div>`;
   }
