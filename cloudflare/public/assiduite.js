@@ -358,7 +358,7 @@ const S = {
   loading: new Set(),
   filters: { q: '', fam: new Set(), act: new Set(), obs: new Set(), com: new Set(), proj: new Set(), conn: new Set(), from: '', to: '', flagged: false },
   view: 'table', sort: { k: 'start', d: 1 }, expanded: new Set(),
-  tl: { ts: null, map: new Map(), ok: false, age: null, err: '' },
+  tl: { ts: null, map: new Map(), wdMap: new Map(), nameMap: new Map(), ok: false, age: null, err: '' },
   built: false, lastRenderKey: ''
 };
 const tzName = () => TZ[S.cfg.tz] || TZ.paris;
@@ -790,24 +790,67 @@ function resolveNiceId(vonageName) {
 
 /* ───────────────────────── 8. TIMELINES VONAGE (jour courant) + ARCHIVE LOCALE ───────────────────────── */
 const ARC_PREFIX = 'assid_arr_';
+
+/* Extrait le prénom d'un nom STATE Vonage : 'EMMA WEB_PST42_203' → 'EMMA',
+   'ANICIA BRIGITTE WEB_PST42_080' → 'ANICIA BRIGITTE'.
+   Le suffixe WEB_PST42_XXX est un ID interne Vonage, pas utile pour le matching. */
+function stateFirstname(name) {
+  const s = String(name || '');
+  const m = s.match(/^(.+?)\s+WEB_PST42_\d+/);
+  return m ? m[1].trim() : s.split(/\s+/)[0];
+}
+
+/* Extrait le prénom d'un nom PROFIL/horaires : 'Andolalaina, KantoNom' → 'KantoNom',
+   'Andriamihaja, AndreaL' → 'AndreaL'. Si pas de virgule, prend le 1er token. */
+function profilFirstname(name) {
+  const s = String(name || '');
+  if (s.includes(',')) return s.split(',', 2)[1].trim();
+  return s.split(/\s+/)[0];
+}
+
+/* Normalisation aggressive pour le matching : minuscules, sans accents, sans espaces.
+   'KantoNom' → 'kantonom', 'ANICIA BRIGITTE' → 'aniciciabrigitte' */
+const normName = (s) => norm(s).replace(/\s+/g, '');
+
 function syncTimelines() {
   const T = (typeof STATE !== 'undefined') ? STATE.agent_timelines : null;
-  if (!T || !Array.isArray(T.agents)) { S.tl.ok = false; S.tl.err = T && T.error ? T.error : 'Timelines non reçues du collector'; return false; }
+  // Correction : le collector pousse api_error (pas error). On l'accepte comme
+  // erreur valide, sinon on garde le message par défaut.
+  if (!T || !Array.isArray(T.agents)) {
+    S.tl.ok = false;
+    S.tl.err = (T && (T.api_error || T.error)) ? (T.api_error || T.error) : 'Timelines non reçues du collector';
+    return false;
+  }
   const stamp = T.server_ts || 0;
   S.tl.ok = true; S.tl.err = T.api_error || '';
   S.tl.age = stamp ? (Date.now() / 1000 - stamp) : null;
   if (S.tl.ts === stamp && S.tl.map.size) return false;
   S.tl.ts = stamp;
-  const map = new Map();
+  const map = new Map();        // clé = agentId (agentNumber Vonage, ex. "20090")
+  const wdMap = new Map();      // clé = Workday ID résolu via LISTE_ACTIVE_MATCHING (ex. "3083705")
+  const nameMap = new Map();    // clé = prénom normalisé (fallback ultime si pas dans la liste)
   for (const a of T.agents) {
     const evs = (a.timeline || []).filter(e => !e.lo && e.s);
     if (!evs.length) continue;
     const ivs = evs.map(e => { const s = Date.parse(e.s); return [s, s + (e.d || 0)]; }).filter(x => !isNaN(x[0]));
     if (!ivs.length) continue;
     ivs.sort((x, y) => x[0] - y[0]);
-    map.set(String(a.agentId), { first: ivs[0][0], last: Math.max(...ivs.map(x => x[1])), ivs, sum: a.summary || {}, name: a.name });
+    const entry = { first: ivs[0][0], last: Math.max(...ivs.map(x => x[1])), ivs, sum: a.summary || {}, name: a.name };
+    map.set(String(a.agentId), entry);
+    // Index secondaire : résoudre le WD depuis le nom Vonage via LISTE_ACTIVE_MATCHING
+    // C'est nécessaire car agentNumber Vonage (20090) ≠ WD du PROFIL_AGENT (3083705)
+    const wd = typeof resolveNiceId === 'function' ? resolveNiceId(a.name) : null;
+    if (wd && !wdMap.has(String(wd))) wdMap.set(String(wd), entry);
+    // Index tertiaire : prénom normalisé (ex. "emma") pour fallback
+    const fn = normName(stateFirstname(a.name || ''));
+    if (fn && !nameMap.has(fn)) nameMap.set(fn, entry);
   }
   S.tl.map = map;
+  S.tl.wdMap = wdMap;
+  S.tl.nameMap = nameMap;
+  // Correction : si api_error est set ET la map est vide → ok=false pour
+  // que connStatus retourne NODATA au lieu de MISSING pour tous les agents.
+  if (map.size === 0 && S.tl.err) S.tl.ok = false;
   archiveToday(map);
   return true;
 }
@@ -816,7 +859,16 @@ function archiveToday(map) {
     const d = todayISO(tzName()); const key = ARC_PREFIX + d;
     const cur = JSON.parse(localStorage.getItem(key) || '{}');
     let ch = false;
-    map.forEach((v, id) => { if (cur[id] == null || v.first < cur[id]) { cur[id] = v.first; ch = true; } });   // 1ère connexion conservée
+    // Archive par agentId (clé principale)
+    map.forEach((v, id) => { if (cur[id] == null || v.first < cur[id]) { cur[id] = v.first; ch = true; } });
+    // Archive aussi par WD résolu (clé 'wd:xxx') et par prénom (clé 'name:xxx')
+    // pour permettre le fallback quand agentNumber Vonage ≠ WD du planning XLSX
+    map.forEach((v, id) => {
+      const wd = typeof resolveNiceId === 'function' ? resolveNiceId(v.name) : null;
+      if (wd) { const wk = 'wd:' + wd; if (cur[wk] == null || v.first < cur[wk]) { cur[wk] = v.first; ch = true; } }
+      const fn = normName(stateFirstname(v.name || ''));
+      if (fn) { const nk = 'name:' + fn; if (cur[nk] == null || v.first < cur[nk]) { cur[nk] = v.first; ch = true; } }
+    });
     if (ch) localStorage.setItem(key, JSON.stringify(cur));
     // purge > 60 jours
     const lim = addDays(d, -60);
@@ -824,6 +876,20 @@ function archiveToday(map) {
   } catch (e) { /* quota / stockage désactivé */ }
 }
 function archiveFor(iso) { try { const v = localStorage.getItem(ARC_PREFIX + iso); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
+
+/* Recherche robuste d'une entrée timeline pour un rec planning.
+   Stratégie en 3 étapes :
+   1. Lookup direct par agentNumber Vonage (agentNumber = WD si collector scrape la bonne équipe)
+   2. Lookup par WD résolu via LISTE_ACTIVE_MATCHING (rec.nice = WD du planning XLSX)
+   3. Lookup par prénom normalisé (fallback ultime si pas dans la liste) */
+function tlLookupForRec(rec) {
+  const idKey = String(rec.wd || rec.nice || '');
+  if (idKey && S.tl.map.has(idKey)) return S.tl.map.get(idKey);
+  if (idKey && S.tl.wdMap && S.tl.wdMap.has(idKey)) return S.tl.wdMap.get(idKey);
+  const fn = normName(profilFirstname(rec.name || ''));
+  if (fn && S.tl.nameMap && S.tl.nameMap.has(fn)) return S.tl.nameMap.get(fn);
+  return null;
+}
 
 function liveState(nice) {
       // MODIFIÉ : chercher aussi via resolveNiceId (matching Liste_Active)
@@ -840,6 +906,11 @@ function liveState(nice) {
             }
         }
     }
+    // Fallback ultime par prénom normalisé
+    if (!a && arguments[1]) {
+      const fn = normName(profilFirstname(arguments[1]));
+      if (fn) a = (STATE.agents || []).find(x => normName(stateFirstname(x.name || '')) === fn);
+    }
   if (!a) return null;
   return { state: a.agentState || '', off: typeof isOffline === 'function' ? isOffline(a.agentState) : false };
 }
@@ -851,19 +922,27 @@ function connStatus(rec, iso) {
   const startAbs = toAbs(iso, rec.shiftS, tz), endAbs = rec.shiftE != null ? toAbs(iso, rec.shiftE, tz) : startAbs + 8 * 3600e3;
   const today = iso === todayISO(tz), now = Date.now();
   let first = null, last = null, live = null;
+  const tlKey = String(rec.wd || rec.nice);
   if (today) {
     if (!S.tl.ok) return { k: 'NODATA', startAbs, endAbs };
-        // MODIFIÉ : chercher aussi via resolveNiceId (matching Liste_Active)
-    let t = S.tl.map.get(String(rec.nice));
-    if (!t && rec.name) {
-        const resolvedNice = resolveNiceId(rec.name);
-        if (resolvedNice) t = S.tl.map.get(String(resolvedNice));
-    } if (t) { first = t.first; last = t.last; }
-    live = liveState(rec.nice);
+    // Map vide (api_error ou journée sans connexion) → NODATA, pas MISSING
+    if (S.tl.map.size === 0) return { k: 'NODATA', startAbs, endAbs, err: S.tl.err };
+    // Lookup robuste : ID d'abord, puis WD résolu, puis prénom
+    const t = tlLookupForRec(rec); if (t) { first = t.first; last = t.last; }
+    live = liveState(tlKey, rec.name);
   } else {
     const arc = archiveFor(iso);
     if (!arc) return { k: 'NA', startAbs, endAbs, noArchive: true };
-    first = arc[String(rec.nice)] ?? null;
+    first = arc[tlKey] ?? arc[String(rec.nice)] ?? null;
+    // Fallback par WD résolu et prénom pour les jours passés
+    if (first == null) {
+      const wd = typeof resolveNiceId === 'function' ? resolveNiceId(rec.name) : null;
+      if (wd) first = arc['wd:' + wd] ?? null;
+    }
+    if (first == null && rec.name) {
+      const fn = normName(profilFirstname(rec.name));
+      if (fn) first = arc['name:' + fn] ?? null;
+    }
     if (first == null) return { k: now > endAbs ? 'MISSING' : 'NA', startAbs, endAbs, archive: true };
   }
   if (first != null) {
@@ -1220,7 +1299,7 @@ function paintCover(list, iso) {
   const actual = slots.map(m => {
     const mid = toAbs(iso, m + 15, tz);
     if (!showAct || mid > now) return null;
-    let n = 0; S.tl.map.forEach((t, id) => { if (list.some(r => String(r.nice) === id) && t.ivs.some(iv => iv[0] <= mid && iv[1] > mid)) n++; });
+    let n = 0; S.tl.map.forEach((t, id) => { if (list.some(r => String(r.wd || r.nice) === id || (r.name && normName(profilFirstname(r.name)) === normName(stateFirstname(t.name || '')))) && t.ivs.some(iv => iv[0] <= mid && iv[1] > mid)) n++; });
     return n;
   });
   const max = Math.max(1, ...planned, ...actual.filter(x => x != null));
@@ -1297,7 +1376,7 @@ function paintTable(list, iso) {
   </tr></thead><tbody>${rows || `<tr><td colspan="9" class="as-empty">Aucun agent pour ces filtres</td></tr>`}</tbody></table></div>`;
 }
 function detailHtml(r) {
-  const t = S.tl.map.get(String(r.nice)), s = t ? t.sum : null;
+  const t = tlLookupForRec(r), s = t ? t.sum : null;
   const segs = r.segs.map(x => { const F = FAMILIES[x.fam]; return `<tr><td>${x.s != null ? fmtMin(x.s) + ' → ' + fmtMin(x.e) : '—'}</td><td>${esc(x.act)}</td><td>${badge(x.fam, x.obs)}</td><td>${esc(x.com)}</td></tr>`; }).join('');
   const live = (S.date === todayISO(tzName()) && s) ? `<div class="as-detail-live">⏱ Aujourd'hui (Vonage) : 1ʳᵉ connexion <b>${new Date(t.first).toLocaleTimeString('fr-FR', { timeZone: tzName(), hour: '2-digit', minute: '2-digit' })}</b> · Prêt ${fmtDur((s.ready_ms || 0) / 60000)} · Appel ${fmtDur((s.connected_ms || 0) / 60000)} · Wrap ${fmtDur((s.wrap_ms || 0) / 60000)} · Pause ${s.has_pause ? fmtDur((s.pause_ms || 0) / 60000) + ' (' + s.pause_count + 'x)' : 'aucune'}</div>` : '';
   return `<div class="as-detailbox"><table class="as-mini"><thead><tr><th>Créneau</th><th>Activité (planning)</th><th>Tag OBS</th><th>Tag COM</th></tr></thead><tbody>${segs || '<tr><td colspan="4" class="as-muted">Aucune activité planifiée</td></tr>'}</tbody></table>${live}</div>`;
@@ -1319,7 +1398,7 @@ function paintGantt(list, iso) {
   const rows = sortList(withSegs).map(r => {
     const blocks = r.segs.filter(s => s.s != null).map(s => { const F = FAMILIES[s.fam]; return `<div class="as-gb" style="left:${(s.s - lo) * PX}px;width:${Math.max(2, (s.e - s.s) * PX - 1)}px;background:${F.color}" title="${esc(s.act)} · ${fmtMin(s.s)}–${fmtMin(s.e)} (${s.obs}/${s.com})"></div>`; }).join('');
     let real = '';
-    if (today && S.tl.ok) { const t = S.tl.map.get(String(r.nice)); if (t) { const base = toAbs(iso, 0, tz); real = t.ivs.map(iv => { const a = (iv[0] - base) / 60000, b = (iv[1] - base) / 60000; if (b < lo || a > hi) return ''; return `<div class="as-gr" style="left:${(Math.max(a, lo) - lo) * PX}px;width:${Math.max(1, (Math.min(b, hi) - Math.max(a, lo)) * PX)}px"></div>`; }).join(''); } }
+    if (today && S.tl.ok) { const t = tlLookupForRec(r); if (t) { const base = toAbs(iso, 0, tz); real = t.ivs.map(iv => { const a = (iv[0] - base) / 60000, b = (iv[1] - base) / 60000; if (b < lo || a > hi) return ''; return `<div class="as-gr" style="left:${(Math.max(a, lo) - lo) * PX}px;width:${Math.max(1, (Math.min(b, hi) - Math.max(a, lo)) * PX)}px"></div>`; }).join(''); } }
     const ck = r.conn.k, late = ck === 'LATE' || ck === 'MISSING';
     return `<div class="as-grow"><div class="as-gname" title="${esc(r.name)} (${r.nice})"><span class="as-gdot" style="background:${(CONN[ck] || CONN.NA).color}"></span>${esc(r.name || r.nice)}${late ? ` <b style="color:#b91c1c">${ck === 'LATE' ? '+' + r.conn.delta + "'" : '∅'}</b>` : ''}</div>
       <div class="as-gtrack" style="width:${W}px">${grid}${blocks}${real ? `<div class="as-greal">${real}</div>` : ''}${nowLine}</div></div>`;
@@ -1413,4 +1492,4 @@ document.addEventListener('DOMContentLoaded', () => {
   if (location.hash.slice(1) === 'assiduite') init();
   setInterval(syncTimelines, 20000);                                      // archive silencieuse même si l'onglet n'est jamais ouvert
 });
-})();
+})(); 
