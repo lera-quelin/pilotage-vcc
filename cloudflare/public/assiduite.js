@@ -1730,12 +1730,16 @@ function paintKpis(recs, iso) {
     const due = planned.filter(r => ['ONTIME', 'LATE', 'MISSING', 'EARLYOUT'].includes(r.conn.k)).length;
     const present = c('ONTIME') + c('LATE') + c('EARLYOUT');
     const rate = due ? Math.round(present / due * 100) : null;
+    const delays = planned.filter(r => r.conn.k === 'LATE').map(r => r.conn.delta);
+    const avgLate = delays.length ? Math.round(delays.reduce((a, b) => a + b, 0) / delays.length) : 0;
     const cardC = (k, label, v, sub) => `<button class="as-kpi ${S.filters.conn.has(k) ? 'active' : ''}" data-facet="conn" data-val="${k}" style="--c:${CONN[k].color}"><span class="as-kpi-l">${label}</span><span class="as-kpi-v">${v}</span><span class="as-kpi-s">${sub || ''}</span></button>`;
-    html += `<div class="as-h as-sec">Assiduité réelle vs planning <span class="as-sub">· 1ʳᵉ connexion Vonage ≤ début planifié + ${S.cfg.tol} min · retards et départs anticipés visibles sur chaque agent</span></div>
+    html += `<div class="as-h as-sec">Assiduité réelle vs planning <span class="as-sub">· 1ʳᵉ connexion Vonage ≤ début planifié + ${S.cfg.tol} min · non connectés comptés absents</span></div>
     <div class="as-kpis as-kpis-live">
       ${cardC('ONTIME', "À l'heure", c('ONTIME'), 'connectés à temps')}
+      ${cardC('LATE', 'En retard', c('LATE'), delays.length ? `moy. +${avgLate} min · max +${Math.max(...delays)} min` : 'connectés après la tolérance')}
       ${cardC('DUE', 'Attendus', c('DUE'), 'dans la tolérance')}
       ${cardC('UPCOMING', 'À venir', c('UPCOMING'), 'shift pas encore commencé')}
+      ${cardC('EARLYOUT', 'Déconnectés avant fin', c('EARLYOUT'), 'départ anticipé constaté')}
       <div class="as-kpi" style="--c:#175b69"><span class="as-kpi-l">Taux d'assiduité</span><span class="as-kpi-v">${rate == null ? '—' : rate + '%'}</span><span class="as-kpi-s">${present}/${due} agents dont le shift a démarré</span></div>
     </div>`;
   }
