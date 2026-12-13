@@ -239,13 +239,13 @@ class FlashQS:
         daily_vol = self._get_daily_prev().get(comp, 0); slots = self._get_weight_slots()
         w1 = slots[creneau_idx * 2].get(comp, 0) if creneau_idx * 2 < len(slots) else 0
         w2 = slots[creneau_idx * 2 + 1].get(comp, 0) if creneau_idx * 2 + 1 < len(slots) else 0
-        return round(daily_vol * (w1 + w2))
+        return round((daily_vol or 0) * ((w1 or 0) + (w2 or 0)))
 
     def _compute_creneau_capa(self, comp: str, creneau_idx: int) -> int:
         capa_slots = self.prev.get("capacitaire_slots", [])
         c1 = capa_slots[creneau_idx * 2].get(comp, 0) if creneau_idx * 2 < len(capa_slots) else 0
         c2 = capa_slots[creneau_idx * 2 + 1].get(comp, 0) if creneau_idx * 2 + 1 < len(capa_slots) else 0
-        return c1 + c2
+        return (c1 or 0) + (c2 or 0)
 
     @property
     def previsions(self) -> dict[str, list[int]]:
