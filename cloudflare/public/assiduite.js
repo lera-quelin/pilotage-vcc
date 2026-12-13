@@ -1031,11 +1031,7 @@ function buildShell() {
         <select id="as-tz" class="as-input"><option value="paris">Paris</option><option value="mada">Madagascar</option></select></label>
       <label class="as-lbl">Tolérance retard
         <select id="as-tol" class="as-input">${[0, 1, 2, 3, 5, 10, 15].map(v => `<option value="${v}">${v} min</option>`).join('')}</select></label>
-      <button class="as-btn" data-act="import">⬆ Importer xlsx</button>
-      <button class="as-btn" data-act="reload" title="Recharger les fichiers depuis GitHub">↻ Fichiers</button>
       <button class="as-btn" data-act="export">⬇ Export CSV</button>
-      <button class="as-btn" data-act="settings">⚙</button>
-      <input id="as-file" type="file" accept=".xlsx,.xls" multiple class="hidden" />
     </div>
     <div id="as-strip" class="as-strip"></div>
     <div id="as-status" class="as-status"></div>
@@ -1067,8 +1063,7 @@ function buildShell() {
     </div>
     <div id="as-main"></div>
   </div>
-  <div id="as-qa" class="as-card"></div>
-  <div id="as-modal" class="hidden"></div>`;
+  <div id="as-qa" class="as-card"></div>`;
   $('as-date').value = S.date; $('as-tz').value = S.cfg.tz; $('as-tol').value = String(S.cfg.tol);
   bind();
   S.built = true;
@@ -1095,18 +1090,6 @@ function bind() {
   $('as-from').addEventListener('change', (e) => { S.filters.from = e.target.value; render(); });
   $('as-to').addEventListener('change', (e) => { S.filters.to = e.target.value; render(); });
   $('as-flagged').addEventListener('change', (e) => { S.filters.flagged = e.target.checked; render(); });
-  $('as-file').addEventListener('change', async (e) => {
-    const files = [...e.target.files]; e.target.value = '';
-    const msgs = [];
-    for (const f of files) {
-      try {
-        const r = await ingestBuffer(await f.arrayBuffer(), f.name, null, 'Import manuel');
-        msgs.push(`${f.name} → ${r.kind} (${r.n} lignes${r.key ? ', clé ' + r.key : ''})`);
-        if (r.kind === 'horaire' && r.key && !S.plans.has(monthKeyOf(S.date))) { const mk = r.key; const first = [...S.plans.get(mk).byDate.keys()].sort()[0]; if (first && monthKeyOf(S.date) !== mk) S.date = first; }
-      } catch (err) { msgs.push(`${f.name} : ${err.message}`); }
-    }
-    $('as-date').value = S.date; toast(msgs.join(' · '), 'info', 6000); render();
-  });
 }
 function toggleSet(set, v) { set.has(v) ? set.delete(v) : set.add(v); }
 function toast(m, t, d) { if (typeof window.toast === 'function') window.toast(m, t || 'info', d || 4000); else console.log(m); }
@@ -1116,16 +1099,8 @@ function action(a) {
   if (a === 'prev') return setDate(addDays(S.date, -1));
   if (a === 'next') return setDate(addDays(S.date, 1));
   if (a === 'today') return setDate(todayISO(tzName()));
-  if (a === 'import') return $('as-file').click();
-  if (a === 'reload') { S.plans.delete(monthKeyOf(S.date)); S.src.delete(monthKeyOf(S.date)); return loadMonth(monthKeyOf(S.date), true); }
   if (a === 'export') return exportCSV();
-  if (a === 'settings') return openSettings();
   if (a === 'clear') { Object.keys(S.filters).forEach(k => { const v = S.filters[k]; if (v instanceof Set) v.clear(); else if (typeof v === 'boolean') S.filters[k] = false; else S.filters[k] = ''; }); ['as-q', 'as-from', 'as-to'].forEach(i => $(i).value = ''); $('as-flagged').checked = false; return render(); }
-  if (a === 'closemodal') { $('as-modal').classList.add('hidden'); return; }
-  if (a === 'savecfg') {
-    ['owner', 'repo', 'branch', 'path', 'token'].forEach(k => { S.cfg[k] = ($('cfg-' + k).value || '').trim(); });
-    saveCfg(); $('as-modal').classList.add('hidden'); S.src.clear(); S.plans.clear(); S.profils.clear(); loadMonth(monthKeyOf(S.date), true); return;
-  }
 }
 function applyQuick(chip) {
   const f = S.filters;
@@ -1144,24 +1119,6 @@ function applyQuick(chip) {
     case 'anom': f.flagged = true; $('as-flagged').checked = true; break;
   }
   render();
-}
-
-function openSettings() {
-  const m = $('as-modal');
-  m.className = 'as-modalbg';
-  m.innerHTML = `<div class="as-modalbox">
-    <div class="as-h" style="font-size:14px">⚙ Paramètres — sources des fichiers</div>
-    <p class="as-note">Chargement <b>automatique</b> : le collector télécharge les fichiers <b>Horaire Agent</b> et <b>Profil Agent</b> du mois courant (clé <code>MMYYYY</code>) dans <code>Planing_Extraction</code> du dépôt <code>data_extractions</code> et les sert via le Worker. Fallback : dossier GitHub ci-dessous (⚙) ou « ⬆ Importer xlsx ».</p>
-    <div class="as-grid2">
-      <label class="as-lbl">Propriétaire GitHub<input id="cfg-owner" class="as-input" value="${esc(S.cfg.owner)}" placeholder="ex. mon-compte"></label>
-      <label class="as-lbl">Dépôt<input id="cfg-repo" class="as-input" value="${esc(S.cfg.repo)}"></label>
-      <label class="as-lbl">Branche<input id="cfg-branch" class="as-input" value="${esc(S.cfg.branch)}" placeholder="main"></label>
-      <label class="as-lbl">Dossier des fichiers (vide = racine)<input id="cfg-path" class="as-input" value="${esc(S.cfg.path)}" placeholder="ex. Planing_Extraction"></label>
-      <label class="as-lbl">Token GitHub (dépôt privé, lecture seule)<input id="cfg-token" type="password" class="as-input" value="${esc(S.cfg.token)}" placeholder="optionnel"></label>
-    </div>
-    <p class="as-note">Le token reste uniquement dans ce navigateur (localStorage). Sans token, le dépôt doit être public — sinon utilise « ⬆ Importer xlsx ».</p>
-    <div class="flex gap-2 justify-end mt-3"><button class="as-btn" data-act="closemodal">Annuler</button><button class="as-btn as-btn-dark" data-act="savecfg">Enregistrer & recharger</button></div>
-  </div>`;
 }
 
 /* ── Barre de statut & contrôles qualité ── */
@@ -1477,8 +1434,12 @@ function render(light) {
   if (!plan) {
     const src = S.src.get(mk) || {};
     $('as-kpis').innerHTML = ''; $('as-dist').innerHTML = ''; $('as-cover').innerHTML = ''; $('as-facets').innerHTML = ''; $('as-qa').innerHTML = '';
-    main.innerHTML = S.loading.has(mk) ? `<div class="as-empty"><span class="spin">↻</span> Chargement du planning ${mk}…</div>`
-      : `<div class="as-empty"><div style="font-size:30px">📂</div><b>Aucun planning chargé pour ${mk}</b><div class="as-muted" style="margin-top:4px">${esc(src.error || 'Configure le dépôt GitHub (⚙) ou importe les fichiers xlsx (⬆).')}</div></div>`;
+    main.innerHTML = `<div class="as-empty">
+      <div style="font-size:26px"><span class="spin">↻</span></div>
+      <b>${S.loading.has(mk) ? `Chargement du planning ${mk}…` : `Planning ${mk} en cours de récupération`}</b>
+      <div class="as-muted" style="margin-top:4px">Chargement automatique : les fichiers Horaire Agent / Profil Agent du mois sont récupérés par le collector et servis par le Worker — aucune action requise.</div>
+      ${src.error ? `<div class="as-muted" style="margin-top:6px; color:#b91c1c">⚠ ${esc(src.error)} — nouveau tentatif automatique dans quelques instants.</div>` : ''}
+    </div>`;
     $('as-count').textContent = '';
     return;
   }
@@ -1503,6 +1464,8 @@ function init() {
   timer = setInterval(() => {
     const tab = $('tab-assiduite');
     if (!tab || tab.classList.contains('hidden')) { syncTimelines(); return; }   // archive des connexions même hors onglet
+    const mk = monthKeyOf(S.date);
+    if (!S.plans.has(mk) && !S.loading.has(mk)) loadMonth(mk, true);             // réessai auto tant que le planning n'est pas arrivé
     if (S.date === todayISO(tzName())) render();
   }, 15000);
 }
