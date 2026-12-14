@@ -2002,12 +2002,12 @@ document.addEventListener('DOMContentLoaded', () => {
   const perfTab = document.querySelector('[data-tab="perf"]');
   if (perfTab) perfTab.addEventListener('click', () => {
     if (!PERF_DATA) loadAgentPerf();
-    if (!PERF_TIMER) PERF_TIMER = setInterval(() => { if (!document.getElementById('tab-perf').classList.contains('hidden')) loadAgentPerf(); }, 60000);
+    if (!PERF_TIMER) PERF_TIMER = setInterval(() => { if (!document.getElementById('tab-perf').classList.contains('hidden')) loadAgentPerf(); }, 15000);
   });
   const tlTab = document.querySelector('[data-tab="timelines"]');
   if (tlTab) tlTab.addEventListener('click', () => {
     if (!TL_DATA) loadTimelines();
-    if (!TL_TIMER) TL_TIMER = setInterval(() => { if (!document.getElementById('tab-timelines').classList.contains('hidden')) loadTimelines(); }, 120000);
+    if (!TL_TIMER) TL_TIMER = setInterval(() => { if (!document.getElementById('tab-timelines').classList.contains('hidden')) loadTimelines(); }, 30000);
   });
 });
 
@@ -2096,7 +2096,7 @@ setInterval(paintLive, 1000);
 
 // Polling du Worker (le KV est poussé par collector.py toutes les PUSH_INTERVAL secondes)
 fetchData();
-setInterval(fetchData, 5000);
+setInterval(fetchData, 1000);
 </script>
 
 <!-- ═══ Panneau d'automatisation des statuts ═══ -->
@@ -2234,7 +2234,7 @@ document.addEventListener("click", (e) => {
   const m = document.getElementById("auto-modal");
   if (m && !m.classList.contains("hidden") && m.contains(e.target)) _autoTouch = Date.now();
 }, true);
-autoLoad(); setInterval(autoLoad, 3000);
+autoLoad(); setInterval(autoLoad, 1000);
 
 /* ═══ Onglet Comp&eacute;tences : vue d'ensemble (sans clic) + traitement phone/mail ═══ */
 function agentsInTreatmentByKind(agents, kind) {
@@ -2880,7 +2880,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if(btn) btn.onclick=async()=>{btn.disabled=true;btn.textContent='…';try{await fetch(API_BASE + '/flash_qs/reload',{method:'POST'});}catch(e){console.warn(e);}await flashQsLoad();await prevLoad();btn.disabled=false;btn.textContent='↻ Prévisions';};
   bindPrevButtons(); bindClearManualButton(); bindResetAllButton();
 });
-flashQsLoad(); prevLoad(); setInterval(flashQsTick, 5000);
+flashQsLoad(); prevLoad(); setInterval(flashQsTick, 2000);
 document.addEventListener('DOMContentLoaded', () => { const pb=document.querySelector('[data-tab="prev"]'); if(pb) pb.addEventListener('click',()=>{if(!PREV_DATA)prevLoad();}); });
 
 /* ════════════════════════════════════════════════════════════════════
@@ -2971,9 +2971,9 @@ async function alertsTick() {
 }
 // Start alerts polling
 alertsLoad();
-setInterval(alertsTick, 5000);
+setInterval(alertsTick, 3000);
 
 </script>
-<script src="assiduite.js?v=27"></script>
+<script src="assiduite.js?v=28"></script>
 </body>
 </html>
