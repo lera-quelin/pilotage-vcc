@@ -223,8 +223,11 @@ export default {
       return json({ ok: true }, 200, CORS);
     }
 
-    // Tout le reste : assets statiques (le HTML)
-    return env.ASSETS.fetch(request);
+    // Tout le reste : assets statiques (le HTML) — revalidés à chaque visite (pas de cache navigateur/edge pérenne)
+    const res = await env.ASSETS.fetch(request);
+    const headers = new Headers(res.headers);
+    headers.set("Cache-Control", "no-store, must-revalidate");
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
   },
 };
 
