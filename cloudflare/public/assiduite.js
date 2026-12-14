@@ -1788,14 +1788,20 @@ function paintKpis(recs, iso) {
   const prod = cnt('PROD'), form = cnt('FORM'), dof = cnt('DO'), conge = cnt('CONGE'), ferie = cnt('FERIE'), recup = cnt('RECUP');
   const absj = cnt('ABS_J'), absnj = cnt('ABS_NJ'), noplan = cnt('NOPLAN'), other = cnt('DEMISSION') + cnt('NONPLAN') + cnt('AUTRE');
   const A = (k) => S.filters.fam.has(k);
-  const flagsCount = recs.filter(r => r.fam === 'PROD' && r.flags.length).length;
+  const flagged = recs.filter(r => r.fam === 'PROD' && r.flags.length);
+  const flagsCount = flagged.length;
+  // « Congé allaitement » = congé partiel, pas une absence partielle
+  const allaitement = flagsCount > 0 && flagged.every(r => r.segs.some(s => s.com === 'ALLAITEMENT'));
+  const flagsWord = allaitement
+    ? (flagsCount > 1 ? 'congés partiels' : 'congé partiel')
+    : (flagsCount > 1 ? 'absences partielles' : 'absence partielle');
   // Planifié + aucune connexion à l'heure du début (tolérance incluse) = absent
   const missingLive = recs.filter(r => r.planned && r.shiftS != null && r.conn.k === 'MISSING').length;
   const absTotal = absj + absnj + missingLive;
   const absSub = `${absj} justif. · ${absnj} non justif.` + (missingLive ? ` · ${missingLive} non connecté${missingLive > 1 ? 's' : ''}` : '');
   let html = `<div class="as-kpis">
     ${kpiCard('Effectif', eff, prof(iso) ? 'Profil Agent' : 'déduit du planning', '#175b69', null, false)}
-    ${kpiCard('Planifiés PROD', prod, pct(prod), FAMILIES.PROD.color, 'PROD', A('PROD'), flagsCount ? `<span class="as-kpi-x">dont ${flagsCount} avec absence partielle</span>` : '')}
+    ${kpiCard('Planifiés PROD', prod, pct(prod), FAMILIES.PROD.color, 'PROD', A('PROD'), flagsCount ? `<span class="as-kpi-x">dont ${flagsCount} avec ${flagsWord}</span>` : '')}
     ${kpiCard('Formation', form, pct(form), FAMILIES.FORM.color, 'FORM', A('FORM'))}
     ${kpiCard('Day Off', dof, pct(dof), FAMILIES.DO.color, 'DO', A('DO'))}
     ${kpiCard('Congés', conge, pct(conge), FAMILIES.CONGE.color, 'CONGE', A('CONGE'))}
