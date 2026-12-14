@@ -1307,16 +1307,29 @@ async def do_batch(agent_name: str, changes: list[dict]) -> dict:
                 except Exception: current_map[str(sid)] = 5
         log.info("[DO_BATCH %s] %d skills actifs", rid, len(current_map))
 
+        mail_core = ["C Case"] + [s for s in COMPETENCIES.get("MAIL", []) if s.lower().startswith("c repartition")]
         wanted_add, wanted_rm = [], []
+        seen: set[tuple[str, str]] = set()
+
+        def _queue_skill(act: str, sn: str):
+            if act not in ("add", "remove"): return
+            key = (act, sn)
+            if key in seen: return
+            seen.add(key)
+            sid = _resolve_skill_id(sn)
+            if not sid or not _is_uuid(sid):
+                log.warning("[DO_BATCH %s] skill ignoré: %r", rid, sn); return
+            (wanted_add if act == "add" else wanted_rm).append((sn, sid))
+
         for ch in changes:
-            comp = (ch.get("competency") or "").upper()
             act = (ch.get("action") or "").lower()
-            for sn in COMPETENCIES.get(comp, []):
-                sid = _resolve_skill_id(sn)
-                if not sid or not _is_uuid(sid):
-                    log.warning("[DO_BATCH %s] skill ignoré: %r", rid, sn); continue
-                if act == "add": wanted_add.append((sn, sid))
-                elif act == "remove": wanted_rm.append((sn, sid))
+            comp = (ch.get("competency") or "").upper()
+            if comp:
+                for sn in COMPETENCIES.get(comp, []): _queue_skill(act, sn)
+                if comp == "MAIL" and act == "add":
+                    for sn in mail_core: _queue_skill("add", sn)
+            sn = (ch.get("skill") or "").strip()
+            if sn: _queue_skill(act, sn)
 
         added_names, removed_names = [], []
         for sn, sid in wanted_add:
@@ -2058,6 +2071,7 @@ async def run_session(start_time: float, restore: bool = True):
                             "connected": True,
                             "mode": "cloud",
                             "competency_skills": COMPETENCIES,
+                            "all_skills": sorted(set(list((API_CACHE.get("skills") or {}).keys()) + [s for v in COMPETENCIES.values() for s in v])),
                             "server_ts": time.time(),
                             "last_agent_scrape": STATE["last_agent_scrape"],
                             "last_queue_scrape": STATE["last_queue_scrape"],
