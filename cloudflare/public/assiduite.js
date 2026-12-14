@@ -1253,6 +1253,23 @@ function laCoheres(entryName, recName) {
     || laLcp(recFirst, rest) >= 3
     || laSubseq(recFirst, rest) || laSubseq(rest, recFirst);
 }
+/* Cohérence du NOM DE FAMILLE uniquement : les identités IEX tronquent les
+   prénoms ou utilisent des alias (« Nore », « AlfaChr ») et comportent des
+   fautes (« Andrianomenisoa » pour « ANRIANOMENISOA »). Le Nice ID est la clé
+   forte ; on exige seulement que le nom de famille ne contredise pas l'entrée
+   Liste Active (garde anti-ID-recyclé préservée). */
+function laLastCoheres(entryName, recName) {
+  const toks = laToks(entryName);
+  if (!toks.length) return true;
+  const recLast = laToks(norm(recName).split(',')[0] || '').join('');
+  if (!recLast) return true;
+  if (recLast.length < 4) return toks.some(t => t === recLast);
+  return toks.some(t => t === recLast
+    || (t.length >= 4 && recLast.startsWith(t))
+    || (recLast.length >= 4 && t.startsWith(recLast))
+    || (Math.min(t.length, recLast.length) >= 4 && (laSubseq(t, recLast) || laSubseq(recLast, t)))
+    || laLcp(t, recLast) >= 5);
+}
 function niceFromListeActive(rec) {
   const wd = String((rec && rec.wd) || '').trim();
   if (wd && LISTE_ACTIVE_BY_WD[wd]) return LISTE_ACTIVE_BY_WD[wd];
@@ -1261,7 +1278,7 @@ function niceFromListeActive(rec) {
   const nice = String((rec && rec.nice) || '');
   // Garde anti-ID-recyclé : si le nom du planning contredit l'entrée Liste
   // Active, ce Nice ID a été réattribué → on continue sur les autres clés.
-  if (nice && LISTE_ACTIVE_AGENTS[nice] && laCoheres(LISTE_ACTIVE_AGENTS[nice].n, String((rec && rec.name) || ''))) return nice;
+  if (nice && LISTE_ACTIVE_AGENTS[nice] && laLastCoheres(LISTE_ACTIVE_AGENTS[nice].n, String((rec && rec.name) || ''))) return nice;
   const parts = norm(String((rec && rec.name) || '')).split(',');
   if (parts.length > 1) {
     const last = laToks(parts[0]).join('');
