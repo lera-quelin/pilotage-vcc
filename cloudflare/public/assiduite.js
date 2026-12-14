@@ -1963,18 +1963,18 @@ function paintCover(list, iso) {
     const ah = actual[i] != null ? actual[i] / max * (H - pb - 14) : null;
     const gap = actual[i] != null ? actual[i] - planned[i] : null;
     return `<g><title>${fmtMin(m)}–${fmtMin(m + 30)} · planifiés ${planned[i]}${actual[i] != null ? ` · connectés ${actual[i]} (${gap >= 0 ? '+' : ''}${gap})` : ''}</title>
-      <rect x="${x + 1}" y="${H - pb - h}" width="${bw - 2}" height="${h}" fill="#bfdbfe" rx="2"/>
-      ${ah != null ? `<rect x="${x + bw * .25}" y="${H - pb - ah}" width="${bw * .5}" height="${ah}" fill="${gap < 0 ? '#ef4444' : '#0f766e'}" rx="2" opacity=".9"/>` : ''}
-      ${planned[i] ? `<text x="${x + bw / 2}" y="${H - pb - h - 3}" text-anchor="middle" font-size="8" fill="#475569">${planned[i]}</text>` : ''}
-      ${m % 60 === 0 ? `<text x="${x}" y="${H - 8}" font-size="8" fill="#64748b">${pad((m / 60) % 24)}h</text>` : ''}</g>`;
+      <rect x="${x + 1}" y="${H - pb - h}" width="${bw - 2}" height="${h}" style="fill:var(--cov-plan)" rx="2"/>
+      ${ah != null ? `<rect x="${x + bw * .25}" y="${H - pb - ah}" width="${bw * .5}" height="${ah}" style="fill:var(${gap < 0 ? '--cov-short' : '--cov-conn'})" rx="2" opacity=".9"/>` : ''}
+      ${planned[i] ? `<text x="${x + bw / 2}" y="${H - pb - h - 3}" text-anchor="middle" font-size="8" style="fill:var(--muted)">${planned[i]}</text>` : ''}
+      ${m % 60 === 0 ? `<text x="${x}" y="${H - 8}" font-size="8" style="fill:var(--muted2)">${pad((m / 60) % 24)}h</text>` : ''}</g>`;
   }).join('');
   let nowLine = '';
   if (today) { const nm = (now - toAbs(iso, 0, tz)) / 60000; if (nm >= lo && nm <= hi) { const x = pl + (nm - lo) / 30 * bw; nowLine = `<line x1="${x}" x2="${x}" y1="6" y2="${H - pb}" stroke="#f43f5e" stroke-width="1.5" stroke-dasharray="3 2"/><text x="${x + 3}" y="12" font-size="8" fill="#f43f5e" font-weight="700">maintenant</text>`; } }
   const peak = Math.max(...planned), peakAt = slots[planned.indexOf(peak)];
   el.innerHTML = `<div class="as-covhead"><div class="as-h">Couverture planifiée${showAct ? ' vs connectés' : ''} <span class="as-sub">· pas de 30 min · selon filtres actifs · heures ${tz === TZ.mada ? 'Madagascar' : 'Paris'}</span></div>
-    <div class="as-covleg"><i style="background:#bfdbfe"></i>Planifiés PROD${showAct ? '<i style="background:#0f766e"></i>Connectés<i style="background:#ef4444"></i>Sous-effectif' : ''}<span class="as-sub">Pic : <b>${peak}</b> à ${fmtMin(peakAt)}</span></div></div>
+    <div class="as-covleg"><i style="background:var(--cov-plan)"></i>Planifiés PROD${showAct ? '<i style="background:var(--cov-conn)"></i>Connectés<i style="background:var(--cov-short)"></i>Sous-effectif' : ''}<span class="as-sub">Pic : <b>${peak}</b> à ${fmtMin(peakAt)}</span></div></div>
     <div class="overflow-x-auto"><svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="min-width:${W}px">
-      <line x1="${pl}" x2="${W}" y1="${H - pb}" y2="${H - pb}" stroke="#cbd5e1"/>${bars}${nowLine}</svg></div>`;
+      <line x1="${pl}" x2="${W}" y1="${H - pb}" y2="${H - pb}" style="stroke:var(--cov-axis)"/>${bars}${nowLine}</svg></div>`;
 }
 
 /* ── Tri ── */
