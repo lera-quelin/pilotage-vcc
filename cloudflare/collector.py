@@ -25,12 +25,17 @@ VONAGE_USER = os.environ.get("VONAGE_USER") or ""
 VONAGE_PASS = os.environ.get("VONAGE_PASS") or ""
 WORKER_URL = os.environ.get("CLOUDFLARE_API_URL") or ""
 PUSH_KEY = os.environ.get("PUSH_API_KEY") or ""
-TICK_INTERVAL = float(os.environ.get("TICK_INTERVAL", "2"))
+TICK_INTERVAL = float(os.environ.get("TICK_INTERVAL", "1"))
 MAX_RUNTIME_S = int(os.environ.get("MAX_RUNTIME_S", "17400"))
-# 90 secondes = 960 écritures/jour (reste sous la limite KV de 1000/jour)
-PUSH_INTERVAL = float(os.environ.get("PUSH_INTERVAL", "90.0"))
-# Tirage des commandes du dashboard (skills, réglages) : 10 s ≈ 26k lectures KV/jour
-PULL_INTERVAL = float(os.environ.get("PULL_INTERVAL", "10.0"))
+# 🔥 Temps réel : push quasi à chaque tick (limite KV ignorée volontairement)
+PUSH_INTERVAL = float(os.environ.get("PUSH_INTERVAL", "2"))
+# Tirage des commandes du dashboard (skills, réglages) : réaction < ~2 s
+PULL_INTERVAL = float(os.environ.get("PULL_INTERVAL", "1"))
+# 🔥 Rechargement de l'iframe Team toutes les 5 s : les skills modifiées par
+# quelqu'un d'autre dans l'admin apparaissent sans attendre notre propre action
+BROWSER_RELOAD_INTERVAL = float(os.environ.get("BROWSER_RELOAD_INTERVAL", "5"))
+# Archive des timelines des jours passés : suffit à quelques minutes
+ARCHIVE_INTERVAL = float(os.environ.get("ARCHIVE_INTERVAL", "300"))
 # Planning assiduité : xlsx téléchargés du dépôt de données et poussés au Worker
 PLANNING_REPO = os.environ.get("PLANNING_REPO") or "lera-quelin/data_extractions"
 PLANNING_PATH = os.environ.get("PLANNING_PATH") or "Planing_Extraction"
@@ -310,7 +315,7 @@ class FlashQS:
 
     async def refresh_dmt_from_api(self, container) -> bool:
         now = time.time()
-        if now - self._dmt_api_last < 30.0: return True
+        if now - self._dmt_api_last < 10.0: return True
         self._dmt_api_last = now
         start_iso = _start_of_day_utc_iso()
         all_items = []
@@ -792,7 +797,8 @@ async def refresh_team_dashboard(rid: str = "", hard: bool = False) -> bool:
                 el = await asyncio.wait_for(old.frame_element(), timeout=2)
                 await el.evaluate("e => { e.src = e.src; }")      # relance la navigation de l'iframe seule
                 if await _team_ready(20):
-                    log.info("[RELOAD %s] ✅ iframe rechargée en %.1fs", rid, time.time() - t0); return True
+                    if rid != "auto": log.info("[RELOAD %s] ✅ iframe rechargée en %.1fs", rid, time.time() - t0)
+                    return True
                 log.warning("[RELOAD %s] iframe pas prête après 20s → reload page", rid)
         except Exception as e:
             log.warning("[RELOAD %s] reload iframe KO (%s) → reload page", rid, str(e)[:80])
@@ -1480,9 +1486,9 @@ PAUSE_NAMES_SKIP = {"Connexion"}      # "Connexion" = Away technique de connexio
 WORK_CATEGORIES = {"Ready"}           # category Ready = travail productif
 
 _PERF_CACHE: dict[str, Any] = {"data": {}, "ts": 0.0}
-_PERF_TTL = 30.0
+_PERF_TTL = 10.0
 _TL_CACHE: dict[str, Any] = {"data": {}, "ts": 0.0}
-_TL_TTL = 60.0
+_TL_TTL = 20.0
 _TL_PAST: dict[str, dict[str, Any]] = {}   # jours terminés (immuables) : clé = start ISO du jour → {items, ok}
 ARCH_BACK_DAYS = 60                        # profondeur d'historique Timelines archivé (journées ≤ D-3 Paris)
 _TL_ARCH: dict[str, Any] = {"loaded": False, "dates": set()}
@@ -1910,6 +1916,7 @@ async def login(context):
 async def run_session(start_time: float, restore: bool = True):
     last_push_time = 0.0; tick_count = 0; rta_fail = 0; last_pull_time = 0.0; had_cmd = False; had_flash = False; team_fails = 0
     last_planning_time = 0.0
+    last_browser_reload = 0.0; last_archive_time = 0.0
     
     # 🔥 Chargement initial de l'état (snapshots) depuis le Worker
     if restore:
@@ -1977,6 +1984,15 @@ async def run_session(start_time: float, restore: bool = True):
                     if time.time() - last_auth_check > 1800:
                         if await login(context): last_auth_check = time.time()
                     
+                    # 🔥 Rechargement de l'iframe Team toutes les 5 s : le DOM reflète
+                    # les skills modifiées par d'autres utilisateurs sans attendre une action locale
+                    if time.time() - last_browser_reload >= BROWSER_RELOAD_INTERVAL:
+                        last_browser_reload = time.time()
+                        try:
+                            await refresh_team_dashboard(rid="auto")
+                        except Exception as re_err:
+                            log.warning("reload auto Team KO: %s", str(re_err)[:80])
+
                     # 🔥 Containers ré-résolus à CHAQUE tick (une frame rechargée/détachée change d'objet)
                     c_team = await _get_team_container(max_wait=3)
                     agents = await scrape_agents(c_team) if c_team else []
@@ -2033,12 +2049,11 @@ async def run_session(start_time: float, restore: bool = True):
                         last_planning_time = time.time()
                         await push_planning_to_worker()
 
-                    if tick_count % 5 == 1:
+                    if tick_count % 3 == 1:
                         await refresh_interactions(c_team)
                         _attach_interactions(STATE["agents"])
-                    
-                    if tick_count % 2 == 1:
-                        await _automation_tick(c_team)
+
+                    await _automation_tick(c_team)
                         
                     if (time.time() - last_push_time >= PUSH_INTERVAL) or had_cmd or had_flash:
                         # 🔥 Onglets Détail Perf / Timelines / Alertes / Prévision : calcul au moment du push
@@ -2100,8 +2115,10 @@ async def run_session(start_time: float, restore: bool = True):
                         if await push_to_worker(push_data):
                             last_push_time = time.time()
                             log.info(f"✅ Push KV réussi (Tick #{tick_count})")
-                            try: await archive_past_days(c_team)
-                            except Exception as e: log.error(f"❌ tl_archive: {str(e)[:80]}")
+                            if time.time() - last_archive_time >= ARCHIVE_INTERVAL:
+                                last_archive_time = time.time()
+                                try: await archive_past_days(c_team)
+                                except Exception as e: log.error(f"❌ tl_archive: {str(e)[:80]}")
                 except SessionDead:
                     raise
                 except Exception as e:

@@ -2213,13 +2213,13 @@ function init() {
     const mk = monthKeyOf(S.date);
     if (!S.plans.has(mk) && !S.loading.has(mk)) loadMonth(mk, true);             // réessai auto tant que le planning n'est pas arrivé
     if (S.date === todayISO(tzName())) render();
-  }, 15000);
+  }, 5000);
 }
 window.ASSIDUITE = { init, S, parseHoraireRows, parseProfilRows, buildPlan, classify, connStatus, toAbs, detectKind, FAMILIES, _render: render };
 document.addEventListener('DOMContentLoaded', () => {
   const btn = document.querySelector('[data-tab="assiduite"]');
   if (btn) btn.addEventListener('click', () => { if (!S.built) init(); else render(); });
   if (location.hash.slice(1) === 'assiduite') init();
-  setInterval(syncTimelines, 20000);                                      // archive silencieuse même si l'onglet n'est jamais ouvert
+  setInterval(syncTimelines, 10000);                                      // archive silencieuse même si l'onglet n'est jamais ouvert
 });
 })(); 
