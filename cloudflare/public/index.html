@@ -52,12 +52,19 @@
     --ink-pink:#9d174d; --ink-pink-strong:#9f1239; --ink-emerald:#047857;
     --ink-slate:#1e293b; --ink-orange:#c2410c;
     --cov-plan:#bfdbfe; --cov-conn:#0f766e; --cov-short:#ef4444; --cov-axis:#cbd5e1;
+    --kpi-hyper-bg:#ecfdf5; --kpi-hyper-bd:#10b981; --kpi-hyper-tx:#047857;
+    --kpi-afr-bg:#fff7ed; --kpi-afr-bd:#f97316; --kpi-afr-tx:#c2410c;
+    --kpi-drive-bg:#fef2f2; --kpi-drive-bd:#ef4444; --kpi-drive-tx:#b91c1c;
+    --kpi-sav-bg:#f5f3ff; --kpi-sav-bd:#8b5cf6; --kpi-sav-tx:#6d28d9;
+    --kpi-bcn-bg:#ecfeff; --kpi-bcn-bd:#06b6d4; --kpi-bcn-tx:#0e7490;
+    --kpi-mail-bg:#f0f9ff; --kpi-mail-bd:#0ea5e9; --kpi-mail-tx:#0369a1;
+    --kpi-autre-bg:#f1f5f9; --kpi-autre-bd:#64748b; --kpi-autre-tx:#334155;
     color-scheme:light;
   }
   html[data-theme="dark"]{
     --bg:#0a0c10; --card:#12151b; --soft:#161a21; --soft2:#1b2029; --soft3:#242b37;
     --border:#232936; --border-soft:#1a1f28; --border-strong:#343d4d;
-    --text:#f1f5f9; --text-2:#e2e8f0; --muted:#aab4c4; --muted2:#94a3b8; --faint:#7d8a9c; --ghost:#56637a;
+    --text:#f1f5f9; --text-2:#e2e8f0; --muted:#aab4c4; --muted2:#94a3b8; --faint:#8f9db1; --ghost:#56637a;
     --invert:#242e3e; --invert-2:#2c3749;
     --accent:#1d8496; --accent-strong:#16606f; --accent-contrast:#d3f1f6; --accent-soft:#0e2a31;
     --row-hover:rgba(56,130,246,.10); --overlay:rgba(0,0,0,.62);
@@ -73,6 +80,13 @@
     --ink-pink:#f9a8d4; --ink-pink-strong:#fda4af; --ink-emerald:#6ee7b7;
     --ink-slate:#e2e8f0; --ink-orange:#fb923c;
     --cov-plan:rgba(96,165,250,.5); --cov-conn:#2dd4bf; --cov-short:#f87171; --cov-axis:#343d4d;
+    --kpi-hyper-bg:rgba(16,185,129,.15); --kpi-hyper-bd:rgba(16,185,129,.5); --kpi-hyper-tx:#6ee7b7;
+    --kpi-afr-bg:rgba(249,115,22,.15); --kpi-afr-bd:rgba(249,115,22,.5); --kpi-afr-tx:#fdba74;
+    --kpi-drive-bg:rgba(239,68,68,.15); --kpi-drive-bd:rgba(239,68,68,.5); --kpi-drive-tx:#fca5a5;
+    --kpi-sav-bg:rgba(139,92,246,.15); --kpi-sav-bd:rgba(139,92,246,.5); --kpi-sav-tx:#c4b5fd;
+    --kpi-bcn-bg:rgba(6,182,212,.15); --kpi-bcn-bd:rgba(6,182,212,.5); --kpi-bcn-tx:#67e8f9;
+    --kpi-mail-bg:rgba(14,165,233,.15); --kpi-mail-bd:rgba(14,165,233,.5); --kpi-mail-tx:#7dd3fc;
+    --kpi-autre-bg:rgba(148,163,184,.12); --kpi-autre-bd:rgba(148,163,184,.4); --kpi-autre-tx:#cbd5e1;
     color-scheme:dark;
   }
 
@@ -1024,14 +1038,13 @@ function renderQueueCard(q, isMail) {
   const waiting = q.currentlyWaiting ?? 0;
   const isZero = waiting === 0;
   const comp = QUEUE_COMPETENCY[q.name] || (isMail ? "MAIL" : "AUTRE");
-  const c = COMP_KPI[comp] || { bg:"#f1f5f9", accent:isMail ? "#0ea5e9" : "#64748b", text:"#334155" };
   const s = severityOf(waiting);
   const sev = isZero
-    ? { ring:"#cbd5e1", label:"-", badge:"bg-slate-400 text-white" }
+    ? { ring:"var(--border-strong)", tx:"var(--faint)", label:"-", badge:"bg-slate-200 text-slate-700" }
     : {
-        low:  { ring:"#10b981", label:"OK",        badge:"bg-emerald-500 text-white" },
-        med:  { ring:"#f59e0b", label:"ATTENTION", badge:"bg-amber-500 text-white" },
-        high: { ring:"#ef4444", label:"CRITIQUE",  badge:"bg-rose-500 text-white" }
+        low:  { ring:"#10b981", tx:"var(--ok-tx)",   label:"OK",        badge:"bg-emerald-200 text-emerald-950" },
+        med:  { ring:"#f59e0b", tx:"var(--warn-tx)", label:"ATTENTION", badge:"bg-amber-200 text-amber-950" },
+        high: { ring:"#ef4444", tx:"var(--err-tx)",  label:"CRITIQUE",  badge:"bg-rose-200 text-rose-950" }
       }[s];
   const pct = Math.min(100, (waiting / Math.max(1, waiting)) * 100);
 
@@ -1050,15 +1063,15 @@ function renderQueueCard(q, isMail) {
   `;
 
   return `<div class="rounded-xl border-2 overflow-hidden shadow-sm hover:shadow-md transition bg-white" style="border-color:${sev.ring}; opacity:${isZero ? '0.65' : '1'}">
-    <div class="flex items-center justify-between px-2.5 py-1.5" style="background:${c.accent}">
-      <span class="font-extrabold text-white text-[10px] tracking-wide truncate">${q.name}</span>
+    <div class="flex items-center justify-between px-2.5 py-1.5 border-b" style="background:var(--kpi-${comp.toLowerCase()}-bg); border-color:var(--kpi-${comp.toLowerCase()}-bd)">
+      <span class="font-extrabold text-[10px] tracking-wide truncate" style="color:var(--kpi-${comp.toLowerCase()}-tx)">${q.name}</span>
       <span class="text-[8px] font-extrabold px-1.5 py-0.5 rounded-full shadow-sm ${sev.badge}">${sev.label}</span>
     </div>
     <div class="p-2">
       <div class="flex items-end justify-between mb-1.5">
         <div>
           <div class="text-[8px] uppercase font-extrabold text-slate-400 tracking-wider">Attente</div>
-          <div class="text-xl font-black leading-none" style="color:${sev.ring}">${waiting}</div>
+          <div class="text-xl font-black leading-none" style="color:${sev.tx}">${waiting}</div>
         </div>
       </div>
       <div class="h-1 rounded-full bg-slate-100 overflow-hidden mb-2">
@@ -1235,7 +1248,6 @@ function render() {
   document.getElementById("kpis-comp").innerHTML = compOrder.map(comp => {
     const v = waitByComp[comp] || 0;
     const isZero = v === 0;
-    const c = isZero ? { bg: "#ffffff", accent: "#e2e8f0", text: "#94a3b8" } : COMP_KPI[comp];
     const s = severityOf(v);
     const dotColor = isZero
       ? "#cbd5e1"
@@ -1245,16 +1257,16 @@ function render() {
     const pulse = (!isZero && s === "high") ? "pulse-dot" : "";
     const badge = isZero ? "" : (s === "high" ? "🔥" : s === "med" ? "⚠️" : "✓");
     const numColor = isZero
-      ? "#94a3b8"
-      : s === "high" ? "#dc2626"
-      : s === "med"  ? "#ea580c"
-      :                "#059669";
+      ? "var(--faint)"
+      : s === "high" ? "var(--err-tx)"
+      : s === "med"  ? "var(--warn-tx)"
+      :                "var(--ok-tx)";
 
     return `<div class="rounded-2xl border-l-4 p-3 flex items-center gap-2.5 bg-white shadow-sm relative overflow-hidden transition-all duration-300 hover:shadow-md border border-slate-200/80"
                 style="border-left-color:${isZero ? '#e2e8f0' : dotColor}; opacity:${isZero ? '0.55' : '1'}">
       <div class="w-2 h-8 rounded-full ${pulse}" style="background:${dotColor}"></div>
       <div class="flex-1 min-w-0">
-        <div class="text-[10px] uppercase font-extrabold tracking-wide flex items-center justify-between" style="color:${c.text}">
+        <div class="text-[10px] uppercase font-extrabold tracking-wide flex items-center justify-between" style="color:${isZero ? 'var(--faint)' : `var(--kpi-${comp.toLowerCase()}-tx)`}">
           <span>${comp}</span>
           ${badge ? `<span class="text-[11px]">${badge}</span>` : ''}
         </div>
@@ -1281,11 +1293,10 @@ function render() {
     const arVal = parsePercent(q.answerRate);
     const slVal = parsePercent(q.serviceLevel);
     const comp = QUEUE_COMPETENCY[q.name] || "AUTRE";
-    const c = COMP_KPI[comp] || { bg:"#f8fafc", accent:"#cbd5e1", text:"#475569" };
-    
+
     return `<div class="rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden bg-white flex flex-col hover:shadow-md transition min-w-[160px] flex-1">
-      <div class="px-2.5 py-1.5 border-b flex justify-between items-center" style="background:${c.bg}; border-color:${c.accent}30">
-        <span class="font-extrabold text-[11px] truncate" style="color:${c.text}">${q.name}</span>
+      <div class="px-2.5 py-1.5 border-b flex justify-between items-center" style="background:var(--kpi-${comp.toLowerCase()}-bg); border-color:var(--kpi-${comp.toLowerCase()}-bd)">
+        <span class="font-extrabold text-[11px] truncate" style="color:var(--kpi-${comp.toLowerCase()}-tx)">${q.name}</span>
       </div>
       <div class="p-2 grid grid-cols-2 gap-1.5 text-center">
         <div class="bg-slate-50/80 rounded-lg p-1 border border-slate-100">
