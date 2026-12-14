@@ -1836,7 +1836,34 @@ function paintStaffing(recs, iso) {
   const row = (label, s, cls) => `<tr${cls ? ` class="${cls}"` : ''}><th>${esc(label)}</th>${cell(label, 'plan', s.plan, true)}${cell(label, 'pres', s.pres)}${cell(label, 'late', s.late)}${cell(label, 'abs', s.abs)}</tr>`;
   const rows = keys.map(k => row(k, stat(map.get(k)))).join('');
   const g = stat(prod);
-  el.innerHTML = `<div class="as-h">État du staffing</div>
+  const tot = g.plan || 1;
+  const DC = { pres: '#10b981', late: '#f59e0b', abs: '#f43f5e' };
+  const pct = v => (v / tot * 100);
+  let acc = 0;
+  const seg = (v, color) => {
+    if (v <= 0) return '';
+    const s = `<circle r="15.9155" cx="21" cy="21" fill="none" stroke="${color}" stroke-width="5.5" stroke-dasharray="${pct(v).toFixed(2)} ${(100 - pct(v)).toFixed(2)}" stroke-dashoffset="${(25 - acc).toFixed(2)}" stroke-linecap="butt"/>`;
+    acc += pct(v);
+    return s;
+  };
+  const ring = seg(g.pres, DC.pres) + seg(g.late, DC.late) + seg(g.abs, DC.abs);
+  const legRow = (label, v, color) => `<div style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted)"><i style="display:inline-block;width:9px;height:9px;border-radius:3px;background:${color}"></i>${label} <b style="color:var(--text);margin-left:auto;padding-left:10px">${v}</b></div>`;
+  el.innerHTML = `<div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap;margin-bottom:8px">
+      <div class="as-h">État du staffing</div>
+      <div style="display:flex;align-items:center;gap:14px;margin-left:auto">
+        <svg width="82" height="82" viewBox="0 0 42 42" style="flex:0 0 82px;transform:rotate(0deg)" role="img" aria-label="Répartition présents / retards / absents">
+          <circle r="15.9155" cx="21" cy="21" fill="none" stroke="var(--soft3)" stroke-width="5.5"/>
+          ${ring}
+          <text x="21" y="20.2" text-anchor="middle" style="fill:var(--text);font-size:8.5px;font-weight:800">${g.plan}</text>
+          <text x="21" y="26.5" text-anchor="middle" style="fill:var(--faint);font-size:3.4px;font-weight:700;letter-spacing:.5px">PLANIFIÉS</text>
+        </svg>
+        <div style="display:flex;flex-direction:column;gap:4px;min-width:120px">
+          ${legRow('Présents', g.pres, DC.pres)}
+          ${legRow('En retard', g.late, DC.late)}
+          ${legRow('Absents', g.abs, DC.abs)}
+        </div>
+      </div>
+    </div>
     <div class="overflow-auto as-scroll"><table class="as-staff">
       <thead><tr><th>Lot</th><th>Planifiés PROD</th><th>Présents</th><th>En retard</th><th>Absents</th></tr></thead>
       <tbody>${rows}</tbody>
