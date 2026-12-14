@@ -273,6 +273,8 @@ class FlashQS:
             self.manual = {}
             self._save_manual()
             self._manual_date = today
+            for comp in self.competencies:
+                self.current_cumuls[comp].pop("dmt_actual", None)
         self.last_queues_seen_at = time.time()
         for comp in self.competencies:
             queue_names = [k for k, v in FLASH_QUEUE_COMP.items() if v == comp]
@@ -293,7 +295,7 @@ class FlashQS:
                 aht = q.get("avgHandleTime")
                 if aht is not None:
                     aht_secs = _dur_s(str(aht))
-                    if aht_secs and aht_secs > 0: self.current_cumuls[comp]["dmt_actual"] = aht_secs
+                    if aht_secs and aht_secs > 0 and ans > 0: self.current_cumuls[comp]["dmt_actual"] = aht_secs
         cur_idx = self.current_creneau_idx()
         if cur_idx < 0: return
         if cur_idx > self.last_snap_cre_idx:
@@ -331,7 +333,10 @@ class FlashQS:
         for item in all_items:
             aid = str(item.get("agentId") or ""); comp = agent_comp_map.get(aid)
             if not comp: continue
-            if (item.get("interaction") or {}).get("direction", "").lower() == "outbound": continue
+            inter = item.get("interaction") or {}
+            if (inter.get("direction") or "").lower() == "outbound": continue
+            medium = (inter.get("medium") or "").lower(); mmgr = (inter.get("mediumManager") or "").lower()
+            if "case" in medium or "salesforce" in mmgr: continue
             state = item.get("state") or item.get("category") or ""; dur = item.get("duration") or 0
             if comp not in comp_stats: comp_stats[comp] = [0, 0]
             if state == "Connected" and item.get("status") == "Completed":
@@ -457,7 +462,9 @@ class FlashQS:
             t_capa = (cumul_traites / cumul_capa) if (cumul_capa > 0 and (cumul_recus > 0 or cumul_traites > 0)) else None
             r_capa = (cumul_recus / cumul_capa) if (cumul_capa > 0 and (cumul_recus > 0 or cumul_traites > 0)) else None
             poids = (cumul_recus / grand_total_recus) if grand_total_recus > 0 else None
-            sla_vonage = self.current_cumuls[comp].get("sla"); dmt_actual = self.current_cumuls[comp].get("dmt_actual"); dmt_target = DMT_TARGETS.get(comp)
+            sla_vonage = self.current_cumuls[comp].get("sla"); dmt_actual = self.current_cumuls[comp].get("dmt_actual")
+            if cumul_traites <= 0: dmt_actual = None
+            dmt_target = DMT_TARGETS.get(comp)
             dmt_ecart = (dmt_target - dmt_actual) if (dmt_target is not None and dmt_actual is not None) else None
             totals[comp] = {"prev": cumul_prev, "capa": cumul_capa, "recus": cumul_recus, "traites": cumul_traites, "traites_lt60": cumul_lt60, "qs": round(qs * 100, 1) if qs is not None else None, "qp": round(qp * 100, 1) if qp is not None else None, "tp": round(tp * 100, 1) if tp is not None else None, "qs_60": round(qs_60 * 100, 1) if qs_60 is not None else None, "qs_115": round(qs_115 * 100, 1) if qs_115 is not None else None, "adh_pen": round(adh_pen * 100, 1) if adh_pen is not None else None, "poids": round(poids * 100, 1) if poids is not None else None, "sla_vonage": sla_vonage, "t_capa": round(t_capa * 100, 1) if t_capa is not None else None, "r_capa": round(r_capa * 100, 1) if r_capa is not None else None, "dmt_target": dmt_target, "dmt_actual": dmt_actual, "dmt_ecart": dmt_ecart}
         return {"creneaux": creneaux, "totals": totals, "current_creneau_idx": cur_idx, "competencies": self.competencies, "current_cumuls": {c: dict(self.current_cumuls[c]) for c in self.competencies}, "dmt_targets": DMT_TARGETS, "grand_total_recus": grand_total_recus, "grand_total_lt60": grand_total_lt60, "now_paris": self._now_paris().strftime("%H:%M:%S"), "date_paris": self._now_paris().strftime("%Y-%m-%d"), "daily_previsions_today": self._get_daily_prev(), "is_sunday": self._is_sunday(), "weight_type": "sunday" if self._is_sunday() else "weekday", "available_dates": list(self.prev.get("daily_previsions", {}).keys()), "last_queues_seen_at": self.last_queues_seen_at}
