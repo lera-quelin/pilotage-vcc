@@ -46,6 +46,11 @@
     --info-bg:#eff6ff; --info-tx:#1d4ed8; --info-bd:#bfdbfe;
     --shadow-card:0 1px 2px rgba(15,23,42,.05), 0 2px 6px rgba(15,23,42,.04);
     --shadow-pop:0 8px 24px rgba(15,23,42,.10);
+    --tint-blue:#dbeafe; --tint-blue-2:#bfdbfe; --tint-sky:#f0f9ff;
+    --tint-pink:#fce7f3; --tint-pink-2:#fecdd3;
+    --ink-blue:#1e40af; --ink-blue-strong:#1e3a8a; --ink-cyan:#0284c7;
+    --ink-pink:#9d174d; --ink-pink-strong:#9f1239; --ink-emerald:#047857;
+    --ink-slate:#1e293b; --ink-orange:#c2410c;
     color-scheme:light;
   }
   html[data-theme="dark"]{
@@ -61,6 +66,11 @@
     --info-bg:rgba(59,130,246,.13); --info-tx:#60a5fa; --info-bd:rgba(59,130,246,.42);
     --shadow-card:none;
     --shadow-pop:0 12px 32px rgba(0,0,0,.5);
+    --tint-blue:rgba(59,130,246,.16); --tint-blue-2:rgba(59,130,246,.26); --tint-sky:rgba(14,165,233,.12);
+    --tint-pink:rgba(236,72,153,.14); --tint-pink-2:rgba(244,63,94,.22);
+    --ink-blue:#93c5fd; --ink-blue-strong:#bfdbfe; --ink-cyan:#67e8f9;
+    --ink-pink:#f9a8d4; --ink-pink-strong:#fda4af; --ink-emerald:#6ee7b7;
+    --ink-slate:#e2e8f0; --ink-orange:#fb923c;
     color-scheme:dark;
   }
 
@@ -95,6 +105,7 @@
   html body .hover\:text-slate-600:hover, html body .hover\:text-slate-500:hover { color: var(--muted); }
 
   /* ─── Remaps sombre : textes et fonds colorés lisibles sur cartes sombres ─── */
+  :where(html[data-theme="dark"] *, html[data-theme="dark"] ::before, html[data-theme="dark"] ::after) { border-color: var(--border); }
   html[data-theme="dark"] .text-emerald-600, html[data-theme="dark"] .text-emerald-700 { color: #34d399; }
   html[data-theme="dark"] .text-emerald-800 { color: #6ee7b7; }
   html[data-theme="dark"] .text-blue-600, html[data-theme="dark"] .text-blue-700 { color: #60a5fa; }
@@ -136,6 +147,58 @@
   html[data-theme="dark"] .border-blue-100, html[data-theme="dark"] .border-blue-200 { border-color: rgba(59,130,246,.4); }
   html[data-theme="dark"] .border-violet-200 { border-color: rgba(139,92,246,.4); }
   html[data-theme="dark"] .border-orange-300 { border-color: rgba(249,115,22,.5); }
+
+  /* Bordures claires restées hors mapping */
+  html[data-theme="dark"] .border-slate-50 { border-color: var(--border-soft); }
+  html[data-theme="dark"] .border-slate-900 { border-color: #94a3b8; }
+  html[data-theme="dark"] .divide-slate-100 > :not([hidden]) ~ :not([hidden]) { border-color: var(--border-soft); }
+  html[data-theme="dark"] .border-indigo-200 { border-color: rgba(99,102,241,.4); }
+  html[data-theme="dark"] .border-sky-200 { border-color: rgba(14,165,233,.4); }
+  html[data-theme="dark"] .border-sky-400 { border-color: rgba(14,165,233,.55); }
+  html[data-theme="dark"] .border-cyan-200 { border-color: rgba(6,182,212,.4); }
+  html[data-theme="dark"] .border-cyan-300 { border-color: rgba(6,182,212,.45); }
+  html[data-theme="dark"] .border-teal-200 { border-color: rgba(20,184,166,.4); }
+  html[data-theme="dark"] .border-orange-200 { border-color: rgba(249,115,22,.4); }
+  html[data-theme="dark"] .border-yellow-200 { border-color: rgba(234,179,8,.4); }
+  html[data-theme="dark"] .border-red-200 { border-color: rgba(239,68,68,.4); }
+
+  /* Variantes avec opacité */
+  html[data-theme="dark"] .border-slate-200\/60, html[data-theme="dark"] .border-slate-200\/80 { border-color: var(--border); }
+  html[data-theme="dark"] .border-amber-200\/60, html[data-theme="dark"] .border-amber-200\/80 { border-color: rgba(245,158,11,.4); }
+  html[data-theme="dark"] .border-blue-200\/60, html[data-theme="dark"] .border-blue-200\/80 { border-color: rgba(59,130,246,.4); }
+  html[data-theme="dark"] .ring-slate-900\/10 { --tw-ring-color: rgba(148,163,184,.3); }
+  html[data-theme="dark"] .bg-slate-50\/30 { background-color: rgba(148,163,184,.07); }
+  html[data-theme="dark"] .bg-slate-50\/40 { background-color: rgba(148,163,184,.09); }
+  html[data-theme="dark"] .bg-slate-50\/50 { background-color: rgba(148,163,184,.11); }
+  html[data-theme="dark"] .bg-slate-50\/80 { background-color: rgba(148,163,184,.14); }
+  html[data-theme="dark"] .bg-slate-100\/70, html[data-theme="dark"] .bg-slate-100\/75 { background-color: rgba(148,163,184,.12); }
+  html[data-theme="dark"] .bg-slate-200\/60 { background-color: rgba(148,163,184,.16); }
+  html[data-theme="dark"] .bg-slate-200\/80 { background-color: rgba(148,163,184,.2); }
+  html[data-theme="dark"] .bg-blue-50\/30 { background-color: rgba(59,130,246,.1); }
+  html[data-theme="dark"] .bg-blue-50\/40 { background-color: rgba(59,130,246,.12); }
+  html[data-theme="dark"] .bg-emerald-50\/60 { background-color: rgba(16,185,129,.12); }
+  html[data-theme="dark"] .bg-emerald-50\/80 { background-color: rgba(16,185,129,.15); }
+  html[data-theme="dark"] .bg-rose-50\/80 { background-color: rgba(244,63,94,.13); }
+  html[data-theme="dark"] .bg-sky-50\/50 { background-color: rgba(14,165,233,.1); }
+  html[data-theme="dark"] .bg-sky-50\/80 { background-color: rgba(14,165,233,.13); }
+  html[data-theme="dark"] .bg-violet-50\/80 { background-color: rgba(139,92,246,.13); }
+  html[data-theme="dark"] .bg-amber-200\/80 { background-color: rgba(245,158,11,.22); }
+  html[data-theme="dark"] .bg-blue-200\/80 { background-color: rgba(59,130,246,.22); }
+
+  /* Dégradés des cartes Appel / Mail */
+  html[data-theme="dark"] .from-blue-50\/90 { --tw-gradient-from: rgba(59,130,246,.12) var(--tw-gradient-from-position); }
+  html[data-theme="dark"] .to-sky-50\/50 { --tw-gradient-to: rgba(14,165,233,.05) var(--tw-gradient-to-position); }
+  html[data-theme="dark"] .from-amber-50\/90 { --tw-gradient-from: rgba(245,158,11,.12) var(--tw-gradient-from-position); }
+  html[data-theme="dark"] .to-orange-50\/50 { --tw-gradient-to: rgba(249,115,22,.05) var(--tw-gradient-to-position); }
+
+  /* Fonds / textes clair restés hors mapping */
+  html[data-theme="dark"] .bg-cyan-50 { background-color: rgba(6,182,212,.13); }
+  html[data-theme="dark"] .bg-amber-200 { background-color: rgba(245,158,11,.22); }
+  html[data-theme="dark"] .bg-blue-200 { background-color: rgba(59,130,246,.22); }
+  html[data-theme="dark"] .bg-slate-300 { background-color: #2c3442; }
+  html[data-theme="dark"] .text-indigo-700 { color: #a5b4fc; }
+  html[data-theme="dark"] .text-amber-900 { color: #fcd34d; }
+  html[data-theme="dark"] .text-cyan-700 { color: #67e8f9; }
 
   /* ─── Interactions ─── */
   tbody tr { cursor: pointer; transition: all 0.15s ease; }
@@ -464,7 +527,7 @@
         <span class="inline-flex items-center gap-1"><span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 border border-amber-300 text-[9px] font-bold">En cours</span></span>
         <span class="inline-flex items-center gap-1"><span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 border border-slate-300 text-[9px] font-bold">À venir</span></span>
         <span class="text-slate-400">|</span>
-        <span class="inline-flex items-center gap-1"><span class="text-[10px] font-black" style="color:#1e3a8a">123</span><span class="text-slate-600">= Manuel (clic pour éditer le cumul)</span></span>
+        <span class="inline-flex items-center gap-1"><span class="text-[10px] font-black" style="color:var(--ink-blue-strong)">123</span><span class="text-slate-600">= Manuel (clic pour éditer le cumul)</span></span>
         <span class="text-slate-400">|</span>
         <span class="text-slate-600">SLA = appels répondus &lt; 60s (Service Level Vonage)</span>
       </div>
@@ -2358,13 +2421,13 @@ function renderFlashDeltas(f) {
   // Chaque section: 4 comps + 1 Global = 5 colonnes
   const colsPerSec = comps.length + 1; // comps + Global
   function secHdr(label, color) { return `<th colspan="${colsPerSec}" class="px-1 py-1.5 text-center text-[9px] font-extrabold uppercase text-white" style="background:${color}">${label}</th>`; }
-  function subHdr() { return comps.map(c => `<th class="px-1 py-1 text-center text-[8px] font-bold" style="color:${FLASH_COLORS[c]||'#64748b'}">${c}</th>`).join('') + '<th class="px-1 py-1 text-center text-[8px] font-bold text-slate-600" style="background:#dbeafe">Global</th>'; }
+  function subHdr() { return comps.map(c => `<th class="px-1 py-1 text-center text-[8px] font-bold" style="color:${FLASH_COLORS[c]||'#64748b'}">${c}</th>`).join('') + '<th class="px-1 py-1 text-center text-[8px] font-bold text-slate-600" style="background:var(--tint-blue)">Global</th>'; }
   const rows = f.creneaux.map(c => {
     function deltaCells(key) {
       const vals = comps.map(comp => { const d=(c.data||{})[comp]||{}; return d[key] ?? 0; });
       const global = vals.reduce((a,b) => a + b, 0);
       return comps.map((comp, i) => `<td class="px-1 py-1 text-center text-[10px] font-bold text-slate-800">${vals[i]}</td>`).join('') +
-             `<td class="px-1 py-1 text-center text-[10px] font-black" style="background:#dbeafe;color:#1e40af">${global}</td>`;
+             `<td class="px-1 py-1 text-center text-[10px] font-black" style="background:var(--tint-blue);color:var(--ink-blue)">${global}</td>`;
     }
     const rowBg = c.is_current ? 'bg-amber-50' : c.is_realisees ? '' : 'bg-slate-50/30';
     return `<tr class="${rowBg}">
@@ -2377,7 +2440,7 @@ function renderFlashDeltas(f) {
     const compSums = comps.map(comp => { const t=(f.totals||{})[comp]||{}; return t[key] ?? 0; });
     const grandTotal = compSums.reduce((a,b) => a + b, 0);
     return comps.map((c, i) => `<td class="px-1 py-1 text-center text-[10px] font-black" style="background:${(FLASH_COLORS[c]||'#64748b')}11;color:${FLASH_COLORS[c]||'#64748b'}">${compSums[i]}</td>`).join('') +
-           `<td class="px-1 py-1 text-center text-[11px] font-black" style="background:#bfdbfe;color:#1e3a8a">${grandTotal}</td>`;
+           `<td class="px-1 py-1 text-center text-[11px] font-black" style="background:var(--tint-blue-2);color:var(--ink-blue-strong)">${grandTotal}</td>`;
   }
   el.innerHTML = `<table class="w-full" style="border-collapse:separate;border-spacing:0 1px;min-width:1100px;line-height:1.5rem">
     <thead>
@@ -2408,7 +2471,7 @@ function renderFlashSaisie(f) {
       return comps.map(comp => {
         const d = (c.data||{})[comp]||{};
         const val = d.cum_prev ?? 0;
-        return `<td class="px-0.5 py-1 text-center text-[10px] font-bold" style="min-width:32px;color:#0284c7;background:#f0f9ff" title="Cumul prévision auto = ${val}">${val}</td>`;
+        return `<td class="px-0.5 py-1 text-center text-[10px] font-bold" style="min-width:32px;color:var(--ink-cyan);background:var(--tint-sky)" title="Cumul prévision auto = ${val}">${val}</td>`;
       }).join('');
     }
     // Cellules éditables (RECU, TRAITE, <60s) — valeur en dark blue si override manuel
@@ -2417,7 +2480,7 @@ function renderFlashSaisie(f) {
       const cumKey = fldMap[field];
       return comps.map(comp => {
         const d = (c.data||{})[comp]||{};
-        const numColor = d.has_manual ? 'color:#1e3a8a' : 'color:#1e293b';   // dark blue / slate-800
+        const numColor = d.has_manual ? 'color:var(--ink-blue-strong)' : 'color:var(--ink-slate)';   // dark blue / slate-800
         return `<td class="px-0.5 py-1 text-center cursor-pointer hover:ring-2 ${ringColor}" style="min-width:32px" onclick="flashEditCumul(${c.idx}, '${comp}', '${field}')" title="CUMUL=${d[cumKey]??0}. Clic éditer.${d.has_manual?' [MANUEL]':''}"><span class="text-[10px] font-black" style="${numColor}">${d[cumKey]??0}</span></td>`;
       }).join('');
     }
@@ -2430,7 +2493,7 @@ function renderFlashSaisie(f) {
     return comps.map(comp => {
       const t = (f.totals||{})[comp]||{};
       const val = isPrev ? (t.prev ?? 0) : (t[key] ?? 0);
-      const bg = isPrev ? 'background:#dbeafe;color:#0284c7' : `color:${FLASH_COLORS[comp]||'#64748b'}`;
+      const bg = isPrev ? 'background:var(--tint-blue);color:var(--ink-cyan)' : `color:${FLASH_COLORS[comp]||'#64748b'}`;
       return `<td class="px-0.5 py-1 text-center text-[10px] font-black bg-slate-100" style="${bg}">${val}</td>`;
     }).join('');
   }
@@ -2471,7 +2534,7 @@ function renderFlashTotalCreneaux(f) {
 function renderFlashDMT(f) {
   const el = document.getElementById('flash-dmt'); if (!el) return;
   const comps = f.competencies || [];
-  el.innerHTML = `<table class="w-full" style="border-collapse:collapse;min-width:400px"><thead><tr class="border-b-2 border-slate-300"><th class="px-3 py-1.5 text-left text-[10px] font-extrabold uppercase text-slate-600" style="min-width:100px"></th>${comps.map(c => `<th class="px-3 py-1.5 text-center text-[10px] font-extrabold uppercase" style="color:${FLASH_COLORS[c]||'#64748b'}">${c}</th>`).join('')}</tr></thead><tbody><tr class="border-b border-slate-100"><td class="px-3 py-1.5 font-bold text-slate-700 text-[11px]">DTM Cible</td>${comps.map(c => { const t=(f.totals||{})[c]||{}; return `<td class="px-3 py-1.5 text-center text-[11px] font-bold" style="background:#dbeafe;color:#1e40af">${t.dmt_target??'-'}s</td>`; }).join('')}</tr><tr class="border-b border-slate-100"><td class="px-3 py-1.5 font-bold text-slate-700 text-[11px]">DTM Réalisé</td>${comps.map(c => { const t=(f.totals||{})[c]||{}; return `<td class="px-3 py-1.5 text-center text-[11px] font-bold" style="background:#fce7f3;color:#9d174d">${t.dmt_actual??'-'}s</td>`; }).join('')}</tr><tr><td class="px-3 py-1.5 font-bold text-slate-700 text-[11px]">Écart</td>${comps.map(c => { const t=(f.totals||{})[c]||{}; const v=t.dmt_ecart; return `<td class="px-3 py-1.5 text-center text-[11px] font-black ${v!=null&&v<0?'text-rose-600':'text-emerald-600'}">${v==null?'-':v+'s'}</td>`; }).join('')}</tr></tbody></table>`;
+  el.innerHTML = `<table class="w-full" style="border-collapse:collapse;min-width:400px"><thead><tr class="border-b-2 border-slate-300"><th class="px-3 py-1.5 text-left text-[10px] font-extrabold uppercase text-slate-600" style="min-width:100px"></th>${comps.map(c => `<th class="px-3 py-1.5 text-center text-[10px] font-extrabold uppercase" style="color:${FLASH_COLORS[c]||'#64748b'}">${c}</th>`).join('')}</tr></thead><tbody><tr class="border-b border-slate-100"><td class="px-3 py-1.5 font-bold text-slate-700 text-[11px]">DTM Cible</td>${comps.map(c => { const t=(f.totals||{})[c]||{}; return `<td class="px-3 py-1.5 text-center text-[11px] font-bold" style="background:var(--tint-blue);color:var(--ink-blue)">${t.dmt_target??'-'}s</td>`; }).join('')}</tr><tr class="border-b border-slate-100"><td class="px-3 py-1.5 font-bold text-slate-700 text-[11px]">DTM Réalisé</td>${comps.map(c => { const t=(f.totals||{})[c]||{}; return `<td class="px-3 py-1.5 text-center text-[11px] font-bold" style="background:var(--tint-pink);color:var(--ink-pink)">${t.dmt_actual??'-'}s</td>`; }).join('')}</tr><tr><td class="px-3 py-1.5 font-bold text-slate-700 text-[11px]">Écart</td>${comps.map(c => { const t=(f.totals||{})[c]||{}; const v=t.dmt_ecart; return `<td class="px-3 py-1.5 text-center text-[11px] font-black ${v!=null&&v<0?'text-rose-600':'text-emerald-600'}">${v==null?'-':v+'s'}</td>`; }).join('')}</tr></tbody></table>`;
 }
 
 // ═══ Tableau 6: RÉALISÉ DMT par créneau (formule différenciation) ═══
@@ -2484,7 +2547,7 @@ function renderFlashDMTCreneaux(f) {
   // Ligne CIBLE (en-tête du tbody)
   const targetCells = comps.map(comp => {
     const tgt = dmtTargets[comp];
-    return `<td class="px-2 py-1 text-center text-[10px] font-bold" style="background:#dbeafe;color:#1e40af">${tgt!=null?tgt+'s':'-'}</td>`;
+    return `<td class="px-2 py-1 text-center text-[10px] font-bold" style="background:var(--tint-blue);color:var(--ink-blue)">${tgt!=null?tgt+'s':'-'}</td>`;
   }).join('');
   // Une ligne par créneau
   const rows = (f.creneaux||[]).map(c => {
@@ -2508,8 +2571,8 @@ function renderFlashDMTCreneaux(f) {
     const tgt = dmtTargets[comp];
     if (v == null) return `<td class="px-2 py-1 text-center text-[10px] text-slate-400">-</td>`;
     const over = (tgt != null && v > tgt);
-    const bg = over ? '#fecdd3' : '#fce7f3';
-    const fg = over ? '#9f1239' : '#9d174d';
+    const bg = over ? 'var(--tint-pink-2)' : 'var(--tint-pink)';
+    const fg = over ? 'var(--ink-pink-strong)' : 'var(--ink-pink)';
     return `<td class="px-2 py-1 text-center text-[11px] font-black" style="background:${bg};color:${fg}">${v}s</td>`;
   }).join('');
   el.innerHTML = `<table class="w-full" style="border-collapse:collapse;min-width:400px"><thead><tr><th class="px-2 py-1.5 text-left text-[9px] font-extrabold uppercase text-white" style="background:#7c3aed">Créneau PT</th>${comps.map(c => `<th class="px-2 py-1.5 text-center text-[9px] font-extrabold uppercase text-white" style="background:${FLASH_COLORS[c]||'#64748b'}">${c}</th>`).join('')}</tr></thead><tbody><tr class="border-b-2 border-slate-300 bg-blue-50/30"><td class="px-2 py-1 text-[10px] font-bold text-blue-900">Cible</td>${targetCells}</tr>${rows}<tr class="bg-slate-200 border-t-2 border-slate-400 font-extrabold"><td class="px-2 py-1.5 text-[10px] font-black text-slate-900">CUMUL</td>${globalCells}</tr></tbody></table>`;
@@ -2617,8 +2680,8 @@ function renderPrev() {
   function compSubHeader() { return comps.map(c => `<th class="px-1 py-1 text-center text-[8px] font-bold" style="color:${FLASH_COLORS[c]||'#64748b'}">${c}</th>`).join(''); }
   const header = `<thead class="sticky top-0 bg-white"><tr>
     <th rowspan="2" class="px-2 py-1.5 text-left text-[10px] font-extrabold uppercase text-slate-700 border-b-2 border-slate-300" style="min-width:90px">Créneau PT</th>
-    <th colspan="${comps.length}" class="px-2 py-1.5 text-center text-[10px] font-extrabold uppercase tracking-wide border-b-2 border-sky-400" style="background:#0ea5e91a;color:#0284c7">PRÉVISIONS</th>
-    <th colspan="${comps.length}" class="px-2 py-1.5 text-center text-[10px] font-extrabold uppercase tracking-wide border-b-2 border-emerald-400" style="background:#10b9811a;color:#047857">CAPACITAIRE</th>
+    <th colspan="${comps.length}" class="px-2 py-1.5 text-center text-[10px] font-extrabold uppercase tracking-wide border-b-2 border-sky-400" style="background:#0ea5e91a;color:var(--ink-cyan)">PRÉVISIONS</th>
+    <th colspan="${comps.length}" class="px-2 py-1.5 text-center text-[10px] font-extrabold uppercase tracking-wide border-b-2 border-emerald-400" style="background:#10b9811a;color:var(--ink-emerald)">CAPACITAIRE</th>
   </tr><tr class="text-[8px] font-bold uppercase text-slate-400 border-b border-slate-200">${compSubHeader()}${compSubHeader()}</tr></thead>`;
   const rows = [];
   for (let i = 0; i < count; i++) {
@@ -2810,6 +2873,6 @@ alertsLoad();
 setInterval(alertsTick, 5000);
 
 </script>
-<script src="assiduite.js?v=22"></script>
+<script src="assiduite.js?v=23"></script>
 </body>
 </html>
