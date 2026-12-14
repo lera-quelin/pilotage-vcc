@@ -743,6 +743,17 @@
         Cliquez sur une compétence pour la <b class="text-slate-800">basculer</b> (ajout/suppression).
       </p>
       <div id="modal-pills" class="flex flex-wrap gap-2 justify-center"></div>
+      <div class="mt-4 pt-4 border-t border-slate-100">
+        <p class="text-[10px] font-bold text-slate-500 mb-2 uppercase tracking-wide">Skills individuelles — cliquez sur une skill pour la retirer</p>
+        <div id="modal-skills" class="flex flex-wrap gap-1.5 mb-2 max-h-36 overflow-y-auto"></div>
+        <div class="flex gap-1.5">
+          <input id="modal-skill-input" list="modal-skill-list" placeholder="Ajouter une skill…"
+                 class="flex-1 min-w-0 text-[11px] px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-500/30"
+                 onkeydown="if(event.key==='Enter'){event.preventDefault();addSkillPending();}">
+          <datalist id="modal-skill-list"></datalist>
+          <button onclick="addSkillPending()" class="px-3 py-1.5 text-[11px] font-bold rounded-lg bg-sky-600 text-white hover:bg-sky-700 transition shadow-sm whitespace-nowrap">+ Ajouter</button>
+        </div>
+      </div>
     </div>
     <div class="px-6 py-3.5 border-t border-slate-100 bg-slate-50/80 flex items-center gap-3">
       <span id="modal-summary" class="text-[11px] text-slate-500 font-medium flex-1 truncate"></span>
@@ -762,10 +773,11 @@
 // ═══════════════════════════════════════════════════════════════════
 const API_BASE = "https://pilotage-vcc.cnx-tmm.workers.dev";
 
-let STATE = { agents: [], queues: [], globals: {}, competency_skills: {} };
+let STATE = { agents: [], queues: [], globals: {}, competency_skills: {}, all_skills: [] };
 let currentAgent = null;
 let currentAgentIdx = null;
 let changes = {};
+let skillChanges = {};
 let activeFilters = new Set();
 
 const COMP_COLORS = { HYPER:"#10b981", AFR:"#f97316", DRIVE:"#ef4444", SAV:"#8b5cf6", BCN:"#06b6d4", MAIL:"#0ea5e9" };
@@ -1349,8 +1361,15 @@ function render() {
 
   /* ─── 5. Tableau des agents ─── */
   const agents = filteredAgents();
+  const mailSkills = STATE.competency_skills.MAIL || [];
   document.getElementById("agents-body").innerHTML = agents.map(a => {
     const idx = STATE.agents.indexOf(a);
+    const sk = (a.skills || []).map(s => (s || "").trim());
+    const hasMailSkill = mailSkills.some(ms => sk.includes(ms));
+    const missingCCase = hasMailSkill && !sk.includes("C Case");
+    const ccaseBadge = missingCCase
+      ? `<span class="inline-flex items-center gap-0.5 text-[8px] font-bold px-1.5 py-0.5 rounded-md" style="background:rgba(244,63,94,.14);color:#fb7185;border:1px solid rgba(244,63,94,.4)" title="Skills mail présentes mais C Case manquante">⚠ C Case manquant</span>`
+      : "";
     const comps = Object.keys(STATE.competency_skills).map(comp => {
       const active = agentHasCompetency(a, comp);
       const color = COMP_COLORS[comp] || "#64748b";
@@ -1366,9 +1385,10 @@ function render() {
     
     return `<tr class="border-b border-slate-100 hover:bg-sky-50/50 transition ${rowClass}" onclick="openModal(${idx})">
       <td class="px-3 py-1.5 font-extrabold text-slate-900">
-        <div class="flex items-center gap-2">
+        <div class="flex items-center gap-2 flex-wrap">
           <span class="w-2 h-2 rounded-full ${stateStyle.dot}"></span>
           <span class="agent-name hover:text-blue-600 transition">${a.name}</span>
+          ${ccaseBadge}
         </div>
       </td>
       <td class="px-3 py-1.5">
@@ -1432,7 +1452,9 @@ function openModal(agentIdx) {
   document.getElementById("modal-agent").textContent = currentAgent.name;
   document.getElementById("modal-sub").textContent = `${currentAgent.agentState} · ${currentAgent.skills.length} skills actives`;
   changes = {};
+  skillChanges = {};
   renderModalPills();
+  renderModalSkills();
   document.getElementById("modal").classList.remove("hidden");
 }
 
@@ -1459,24 +1481,82 @@ function toggleComp(comp) {
   renderModalPills();
 }
 
+function _agentSkillList() {
+  return (currentAgent.skills || []).map(s => (s || "").trim()).filter(Boolean);
+}
+
+function _escSkill(sn) {
+  return String(sn).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+}
+
+function renderModalSkills() {
+  const box = document.getElementById("modal-skills");
+  if (!box || !currentAgent) return;
+  const cur = _agentSkillList();
+  const pendingAdds = Object.entries(skillChanges).filter(([, v]) => v === 'add').map(([k]) => k);
+  const all = [...new Set([...cur, ...pendingAdds])].sort((x, y) => x.localeCompare(y));
+  box.innerHTML = all.map(sn => {
+    const st = skillChanges[sn];
+    const has = cur.includes(sn) && st !== 'remove';
+    const style = has
+      ? 'background:var(--tint-blue,#eff6ff);color:var(--ink-blue,#1d4ed8);border-color:#bfdbfe'
+      : 'background:rgba(244,63,94,.12);color:#fb7185;border-color:rgba(244,63,94,.45)';
+    const mark = st === 'add' ? ' +✓' : st === 'remove' ? ' −✓' : '';
+    return `<span class="comp-pill ${st ? 'pending' : ''} inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border-2 font-bold text-[9px]" style="${style}" title="${has ? 'Cliquez pour marquer la suppression' : 'Ajout en attente'}">${sn}${mark}<button onclick="toggleSkill('${_escSkill(sn)}')" class="ml-0.5 font-black opacity-60 hover:opacity-100" title="${has ? 'Retirer' : "Annuler l’ajout"}">&times;</button></span>`;
+  }).join("") || '<span class="text-[9px] text-slate-400">aucune skill</span>';
+  const dl = document.getElementById("modal-skill-list");
+  if (dl) {
+    const known = STATE.all_skills || [];
+    dl.innerHTML = known.filter(s => !cur.includes(s) || skillChanges[s] === 'remove')
+      .map(s => `<option value="${String(s).replace(/"/g, '&quot;')}"></option>`).join("");
+  }
+}
+
+function toggleSkill(sn) {
+  if (!currentAgent) return;
+  const has = _agentSkillList().includes(sn);
+  if (skillChanges[sn]) delete skillChanges[sn];
+  else skillChanges[sn] = has ? 'remove' : 'add';
+  renderModalSkills();
+  updateSummary();
+}
+
+function addSkillPending() {
+  if (!currentAgent) return;
+  const inp = document.getElementById("modal-skill-input");
+  const sn = ((inp && inp.value) || "").trim();
+  if (!sn) return;
+  if (_agentSkillList().includes(sn) && skillChanges[sn] !== 'remove') { toast(`Skill « ${sn} » déjà active`, "err"); return; }
+  skillChanges[sn] = 'add';
+  if (inp) inp.value = "";
+  renderModalSkills();
+  updateSummary();
+}
+
 function updateSummary() {
   const adds = Object.entries(changes).filter(([c,a]) => a === 'add').map(([c])=>c);
   const rems = Object.entries(changes).filter(([c,a]) => a === 'remove').map(([c])=>c);
+  const sAdds = Object.entries(skillChanges).filter(([,a]) => a === 'add').map(([k])=>k);
+  const sRms = Object.entries(skillChanges).filter(([,a]) => a === 'remove').map(([k])=>k);
   let txt = "";
-  if (adds.length) txt += `+${adds.join(', ')}`;
-  if (rems.length) txt += (txt?" · ":"") + `−${rems.join(', ')}`;
+  const addAll = [...adds, ...sAdds], remAll = [...rems, ...sRms];
+  if (addAll.length) txt += `+${addAll.join(', ')}`;
+  if (remAll.length) txt += (txt?" · ":"") + `−${remAll.join(', ')}`;
   document.getElementById("modal-summary").textContent = txt || "Aucun changement en attente";
-  document.getElementById("modal-apply").disabled = (adds.length + rems.length) === 0;
+  document.getElementById("modal-apply").disabled = (addAll.length + remAll.length) === 0;
 }
 
 function closeModal() {
   document.getElementById("modal").classList.add("hidden");
-  currentAgent = null; currentAgentIdx = null; changes = {};
+  currentAgent = null; currentAgentIdx = null; changes = {}; skillChanges = {};
 }
 
 async function applyChanges() {
   if (!currentAgent) return;
-  const list = Object.entries(changes).map(([c,a]) => ({ competency: c, action: a }));
+  const list = [
+    ...Object.entries(changes).map(([c,a]) => ({ competency: c, action: a })),
+    ...Object.entries(skillChanges).map(([s,a]) => ({ skill: s, action: a })),
+  ];
   if (list.length === 0) return;
   try {
     const res = await fetch(API_BASE + "/action_batch", {
@@ -1972,6 +2052,7 @@ async function fetchData(force = false) {
     STATE.globals = s.globals || STATE.globals;
     STATE.mode    = s.mode || STATE.mode;
     if (s.competency_skills && Object.keys(s.competency_skills).length) STATE.competency_skills = s.competency_skills;
+    if (Array.isArray(s.all_skills) && s.all_skills.length) STATE.all_skills = s.all_skills;
     if (s.flash_qs) STATE.flash_qs = s.flash_qs;
     if (s.flash_prev_capa) STATE.flash_prev_capa = s.flash_prev_capa;
     if (s.agent_perf) STATE.agent_perf = s.agent_perf;
