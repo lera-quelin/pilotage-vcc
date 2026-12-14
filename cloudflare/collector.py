@@ -811,6 +811,25 @@ async def refresh_team_dashboard(rid: str = "", hard: bool = False) -> bool:
     log.info("[RELOAD %s] %s page rechargée en %.1fs", rid, "✅" if ok else "❌", time.time() - t0)
     return ok
 
+async def _auto_reload_team_iframe() -> bool:
+    """Reload auto « soft » de l'iframe Team uniquement : jamais de goto complet.
+    Si l'iframe n'est pas prête rapidement, on invalide simplement le container —
+    le tick suivant ré-acquiert, sans marteler le portail de navigations."""
+    global TEAM_CONTAINER
+    if TEAM_PAGE is None: return False
+    old = TEAM_CONTAINER
+    if old is None: return False
+    try:
+        if old.is_detached(): TEAM_CONTAINER = None; return False
+        el = await asyncio.wait_for(old.frame_element(), timeout=2)
+        await el.evaluate("e => { e.src = e.src; }")
+    except Exception:
+        TEAM_CONTAINER = None; _purge_container_cache(TEAM_URL); return False
+    ok = await _team_ready(10)
+    if not ok:
+        TEAM_CONTAINER = None; _purge_container_cache(TEAM_URL)
+    return ok
+
 async def _recover_team(n: int) -> None:
     """Échelle de récupération : 1 = re-détection, 2 = reload iframe, 3 = reload page, >3 = SessionDead (login)."""
     global TEAM_CONTAINER
@@ -1984,19 +2003,12 @@ async def run_session(start_time: float, restore: bool = True):
                     if time.time() - last_auth_check > 1800:
                         if await login(context): last_auth_check = time.time()
                     
-                    # 🔥 Rechargement de l'iframe Team toutes les 5 s : le DOM reflète
-                    # les skills modifiées par d'autres utilisateurs sans attendre une action locale
-                    if time.time() - last_browser_reload >= BROWSER_RELOAD_INTERVAL:
-                        last_browser_reload = time.time()
-                        try:
-                            await refresh_team_dashboard(rid="auto")
-                        except Exception as re_err:
-                            log.warning("reload auto Team KO: %s", str(re_err)[:80])
-
                     # 🔥 Containers ré-résolus à CHAQUE tick (une frame rechargée/détachée change d'objet)
-                    c_team = await _get_team_container(max_wait=3)
+                    c_team = await _get_team_container(max_wait=8 if time.time() - last_browser_reload < 15 else 3)
                     agents = await scrape_agents(c_team) if c_team else []
                     if c_team is None or TEAM_CONTAINER is None:
+                        if time.time() - last_browser_reload < 15:
+                            continue          # navigation post-reload en cours : pas un échec de session
                         team_fails += 1
                         await _recover_team(team_fails)       # lève SessionDead au-delà de 3 échecs
                         continue
@@ -2119,6 +2131,15 @@ async def run_session(start_time: float, restore: bool = True):
                                 last_archive_time = time.time()
                                 try: await archive_past_days(c_team)
                                 except Exception as e: log.error(f"❌ tl_archive: {str(e)[:80]}")
+
+                    # 🔥 Reload auto de l'iframe Team (soft uniquement) : les skills modifiées
+                    # par d'autres utilisateurs apparaissent sans attendre une action locale.
+                    # En fin de tick et seulement si le scrape est sain — sinon la récupération
+                    # prime et on ne martèle pas le portail de navigations.
+                    if agents and time.time() - last_browser_reload >= BROWSER_RELOAD_INTERVAL:
+                        last_browser_reload = time.time()
+                        try: await _auto_reload_team_iframe()
+                        except Exception as re_err: log.warning("reload auto Team KO: %s", str(re_err)[:80])
                 except SessionDead:
                     raise
                 except Exception as e:
