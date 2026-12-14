@@ -2000,8 +2000,8 @@ function connCell(r) {
   const t = (ms) => new Date(ms).toLocaleTimeString('fr-FR', { timeZone: tz, hour: '2-digit', minute: '2-digit' });
   const first = c.first != null ? t(c.first) : '—';
   let ecart = '<span class="as-muted">—</span>';
-  if (c.delta != null) ecart = `<b style="color:${c.delta > (+S.cfg.tol || 0) * 60 ? '#b91c1c' : c.delta < 0 ? '#0369a1' : '#047857'}">${fmtDelta(c.delta)}</b>`;
-  else if (c.k === 'MISSING') ecart = `<b style="color:#9f1239">${fmtDelta(c.late)}…</b>`;
+  if (c.delta != null) ecart = `<b style="color:${c.delta > (+S.cfg.tol || 0) * 60 ? 'var(--err-tx)' : c.delta < 0 ? 'var(--info-tx)' : 'var(--ok-tx)'}">${fmtDelta(c.delta)}</b>`;
+  else if (c.k === 'MISSING') ecart = `<b style="color:var(--err-tx)">${fmtDelta(c.late)}…</b>`;
   else if (c.k === 'UPCOMING') ecart = `<span class="as-muted">dans ${fmtDur(c.wait)}</span>`;
   let live = '<span class="as-muted">—</span>';
   if (c.live) live = c.live.off ? '<span class="as-dot off"></span>Hors ligne' : `<span class="as-dot on"></span>${esc(c.live.state)}`;
@@ -2055,7 +2055,7 @@ function paintGantt(list, iso) {
     let real = '';
     if (today && S.tl.ok) { const t = tlLookupForRec(r); if (t) { const base = toAbs(iso, 0, tz); real = t.ivs.map(iv => { const a = (iv[0] - base) / 60000, b = (iv[1] - base) / 60000; if (b < lo || a > hi) return ''; return `<div class="as-gr" style="left:${(Math.max(a, lo) - lo) * PX}px;width:${Math.max(1, (Math.min(b, hi) - Math.max(a, lo)) * PX)}px"></div>`; }).join(''); } }
     const ck = r.conn.k, late = ck === 'LATE' || ck === 'MISSING';
-    return `<div class="as-grow"><div class="as-gname" style="flex:0 0 ${nameW}px" title="${esc(r.name)} (${r.nice})"><span class="as-gdot" style="background:${(CONN[ck] || CONN.NA).color}"></span>${esc(r.name || r.nice)}${late ? ` <b style="color:#b91c1c">${ck === 'LATE' ? fmtDelta(r.conn.delta) : '∅'}</b>` : ''}</div>
+    return `<div class="as-grow"><div class="as-gname" style="flex:0 0 ${nameW}px" title="${esc(r.name)} (${r.nice})"><span class="as-gdot" style="background:${(CONN[ck] || CONN.NA).color}"></span>${esc(r.name || r.nice)}${late ? ` <b style="color:var(--err-tx)">${ck === 'LATE' ? fmtDelta(r.conn.delta) : '∅'}</b>` : ''}</div>
       <div class="as-gtrack" style="width:${W}px">${grid}${blocks}${real ? `<div class="as-greal">${real}</div>` : ''}${nowLine}</div></div>`;
   }).join('');
   const segsAll = withSegs.flatMap(r => r.segs);
@@ -2103,7 +2103,7 @@ function paintLunch(list, iso) {
     const items = g.arr.sort((a, b) => String(a.r.name || a.r.nice).localeCompare(String(b.r.name || b.r.nice))).map(({ r, s }) =>
       `<div class="as-grow"><div class="as-gname" style="flex:0 0 ${nameW}px" title="${esc(r.name)} (${r.nice})">${esc(r.name || r.nice)}${r.shiftS != null ? ` <i class="as-muted">shift ${fmtMin(r.shiftS)}→${fmtMin(r.shiftE)}</i>` : ''}</div>
         <div class="as-gtrack" style="width:${W}px">${grid}<div class="as-gb" style="left:${(s.s - lo) * PX}px;width:${Math.max(2, (s.e - s.s) * PX - 1)}px;background:#f97316" title="${esc(s.act)} · ${fmtMin(s.s)}–${fmtMin(s.e)}"></div></div></div>`).join('');
-    return `<div class="as-grow as-ghead"><div class="as-gname" style="flex:0 0 ${nameW}px"><b style="color:#c2410c">${fmtMin(g.start)} → ${fmtMin(g.end)}</b> <span class="as-muted">· ${g.arr.length} agent${g.arr.length > 1 ? 's' : ''}</span></div><div class="as-gtrack" style="width:${W}px"></div></div>${items}`;
+    return `<div class="as-grow as-ghead"><div class="as-gname" style="flex:0 0 ${nameW}px"><b style="color:var(--ink-orange)">${fmtMin(g.start)} → ${fmtMin(g.end)}</b> <span class="as-muted">· ${g.arr.length} agent${g.arr.length > 1 ? 's' : ''}</span></div><div class="as-gtrack" style="width:${W}px"></div></div>${items}`;
   }).join('');
   return `<div class="as-legrow"><span class="as-leg2"><i style="background:#f97316"></i>Lunch / Déjeuner</span><span class="as-muted">planifiés PROD uniquement · ${ordered.length} créneau${ordered.length > 1 ? 'x' : ''} · ${prod.length} agent${prod.length > 1 ? 's' : ''}</span></div><div class="overflow-auto as-scroll"><div style="min-width:${W + nameW}px">
     <div class="as-grow as-ghead"><div class="as-gname" style="flex:0 0 ${nameW}px">Agent <span class="as-muted">(groupé par horaire de Lunch)</span></div><div class="as-gtrack" style="width:${W}px">${head}</div></div>${rows}</div></div>`;
@@ -2161,7 +2161,7 @@ function render(light) {
       <div style="font-size:26px"><span class="spin">↻</span></div>
       <b>${S.loading.has(mk) ? `Chargement du planning ${mk}…` : `Planning ${mk} en cours de récupération`}</b>
       <div class="as-muted" style="margin-top:4px">Chargement automatique : les fichiers Horaire Agent / Profil Agent du mois sont récupérés par le collector et servis par le Worker — aucune action requise.</div>
-      ${src.error ? `<div class="as-muted" style="margin-top:6px; color:#b91c1c">⚠ ${esc(src.error)} — nouveau tentatif automatique dans quelques instants.</div>` : ''}
+      ${src.error ? `<div class="as-muted" style="margin-top:6px; color:var(--err-tx)">⚠ ${esc(src.error)} — nouveau tentatif automatique dans quelques instants.</div>` : ''}
     </div>`;
     $('as-count').textContent = '';
     return;
