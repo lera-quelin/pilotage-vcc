@@ -1,5 +1,4 @@
 // Cloudflare Worker — Version KV (fusion : état + file de commandes dashboard)
-const STALE_MS = 120_000; // 2 push sans nouvelle (PUSH_INTERVAL collector = 90 s)
 const KV_KEY = "vcc_state";
 const CMDS_KEY = "vcc_cmds";      // file des commandes skills du dashboard
 const OPS_KEY = "vcc_flash_ops";  // file des ops Flash QS / réglages
@@ -28,8 +27,11 @@ export default {
         return json({ error: "unauthorized" }, 401, CORS);
       }
       try {
-        const body = await request.json();
-        await env.STATE_KV.put(KV_KEY, JSON.stringify(body));
+        // 🔥 CPU : pas de JSON.parse/re-stringify du gros payload — le collector
+        // envoie déjà du JSON sérialisé, on le stocke tel quel (sinon erreur 1102).
+        const raw = await request.text();
+        if (!raw || raw.length < 2) return json({ error: "empty body" }, 400, CORS);
+        await env.STATE_KV.put(KV_KEY, raw);
         return json({ ok: true, ts: Date.now() }, 200, CORS);
       } catch (e) {
         return json({ error: "kv_error", message: String(e) }, 500, CORS);
@@ -38,20 +40,15 @@ export default {
 
     // ─── GET /state (Lu par le dashboard) ───
     if (path === "/state" && request.method === "GET") {
-      try {
-        const raw = await env.STATE_KV.get(KV_KEY, "text");
-        if (!raw) return json({ connected: false, stale: true, error: "no_state" }, 503, CORS);
-
-        const data = JSON.parse(raw);
-        const lastScrape = Number(data.last_agent_scrape || 0) * 1000;
-        const ageMs = Date.now() - lastScrape;
-        const stale = ageMs > STALE_MS;
-        const connected = !stale && data.connected !== false;
-
-        return json({ ...data, connected, stale, age_s: Math.round(ageMs / 1000) }, 200, CORS);
-      } catch (e) {
-        return json({ connected: false, stale: true, error: "kv_error" }, 500, CORS);
-      }
+      // 🔥 CPU : pas de JSON.parse/merge/re-stringify à chaque poll (1×/s par client) —
+      // le JSON stocké est renvoyé tel quel ; le dashboard calcule lui-même la
+      // fraîcheur via server_ts / last_agent_scrape (noteFreshness + paintLive).
+      const raw = await env.STATE_KV.get(KV_KEY, "text");
+      if (!raw) return json({ connected: false, stale: true, error: "no_state" }, 503, CORS);
+      return new Response(raw, {
+        status: 200,
+        headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...CORS },
+      });
     }
 
     // ─── POST /tl_arch (Collector : archive d'une journée terminée de Timelines) ───
