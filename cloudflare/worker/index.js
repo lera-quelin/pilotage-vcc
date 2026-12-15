@@ -21,34 +21,20 @@ export default {
     // ─── GET /health ───
     if (path === "/health") return json({ ok: true, ts: Date.now() }, 200, CORS);
 
-    // ─── POST /push (Reçoit les données du collector) ───
-    if (path === "/push" && request.method === "POST") {
-      if (request.headers.get("X-API-Key") !== env.PUSH_API_KEY) {
+    // ─── Temps réel : état live porté par le Durable Object StateHub ───
+    // /push (collector) et /state + /state/ws (dashboard) → mémoire du DO + WebSocket.
+    // KV ne sert plus que de sauvegarde throttlée (≤ ~960 écritures/jour).
+    if ((path === "/push" || path === "/state" || path === "/state/ws")) {
+      if (path === "/push" && request.headers.get("X-API-Key") !== env.PUSH_API_KEY) {
         return json({ error: "unauthorized" }, 401, CORS);
       }
+      const hubPath = path === "/state/ws" ? "/ws" : path;
       try {
-        // 🔥 CPU : pas de JSON.parse/re-stringify du gros payload — le collector
-        // envoie déjà du JSON sérialisé, on le stocke tel quel (sinon erreur 1102).
-        const raw = await request.text();
-        if (!raw || raw.length < 2) return json({ error: "empty body" }, 400, CORS);
-        await env.STATE_KV.put(KV_KEY, raw);
-        return json({ ok: true, ts: Date.now() }, 200, CORS);
+        return await env.STATE_HUB.get(env.STATE_HUB.idFromName("hub"))
+          .fetch(new Request("https://hub" + hubPath + url.search, request));
       } catch (e) {
-        return json({ error: "kv_error", message: String(e) }, 500, CORS);
+        return json({ error: "hub_error", message: String(e) }, 500, CORS);
       }
-    }
-
-    // ─── GET /state (Lu par le dashboard) ───
-    if (path === "/state" && request.method === "GET") {
-      // 🔥 CPU : pas de JSON.parse/merge/re-stringify à chaque poll (1×/s par client) —
-      // le JSON stocké est renvoyé tel quel ; le dashboard calcule lui-même la
-      // fraîcheur via server_ts / last_agent_scrape (noteFreshness + paintLive).
-      const raw = await env.STATE_KV.get(KV_KEY, "text");
-      if (!raw) return json({ connected: false, stale: true, error: "no_state" }, 503, CORS);
-      return new Response(raw, {
-        status: 200,
-        headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...CORS },
-      });
     }
 
     // ─── POST /tl_arch (Collector : archive d'une journée terminée de Timelines) ───
@@ -105,7 +91,7 @@ export default {
           return json({ error: "bad body" }, 400, CORS);
         }
         const id = crypto.randomUUID().slice(0, 8);
-        await kvAppend(env, CMDS_KEY, { id, agent: body.agent, changes: body.changes, ts: Date.now() });
+        await kvAppend(env, CMDS_KEY, { id, agent: body.agent, changes: body.changes, ts: Date.now() }); notifyHub(env);
         return json({ id, queued: true }, 200, CORS);
       } catch (e) {
         return json({ error: "bad json" }, 400, CORS);
@@ -175,6 +161,7 @@ export default {
       const body = await request.json().catch(() => null);
       if (!body || typeof body !== "object") return json({ error: "bad body" }, 400, CORS);
       await env.STATE_KV.put("vcc_automation_cfg", JSON.stringify(body));
+      notifyHub(env);
       return json({ ok: true }, 200, CORS);
     }
 
@@ -182,27 +169,27 @@ export default {
     if (path === "/flash_qs/manual" && request.method === "POST") {
       const b = await request.json().catch(() => null);
       if (!b || !b.comp || b.creneau_idx === undefined || !b.field) return json({ error: "bad body" }, 400, CORS);
-      await kvAppend(env, OPS_KEY, { op: "set", comp: b.comp, creneau_idx: b.creneau_idx, field: b.field, value: b.value });
+      await kvAppend(env, OPS_KEY, { op: "set", comp: b.comp, creneau_idx: b.creneau_idx, field: b.field, value: b.value }); notifyHub(env);
       return json({ ok: true }, 200, CORS);
     }
 
     // DELETE /flash_qs/manual : supprime un override {comp, creneau_idx, field?}
     if (path === "/flash_qs/manual" && request.method === "DELETE") {
       const b = await request.json().catch(() => ({}));
-      await kvAppend(env, OPS_KEY, { op: "clear", comp: b.comp, creneau_idx: b.creneau_idx, field: b.field || null });
+      await kvAppend(env, OPS_KEY, { op: "clear", comp: b.comp, creneau_idx: b.creneau_idx, field: b.field || null }); notifyHub(env);
       return json({ ok: true }, 200, CORS);
     }
 
     // POST /flash_qs/clear_all_manual : efface toutes les saisies manuelles
     if (path === "/flash_qs/clear_all_manual" && request.method === "POST") {
-      await kvAppend(env, OPS_KEY, { op: "clear_all" });
+      await kvAppend(env, OPS_KEY, { op: "clear_all" }); notifyHub(env);
       return json({ ok: true, cleared_count: 0 }, 200, CORS);
     }
 
     // POST /flash_qs/reset_all : RESET COMPLET — efface snapshots + cumuls + manuel + cache KV
     // Utilisé pour repartir à zéro quand les données d'hier persistent dans le dashboard
     if (path === "/flash_qs/reset_all" && request.method === "POST") {
-      await kvAppend(env, OPS_KEY, { op: "reset_all" });
+      await kvAppend(env, OPS_KEY, { op: "reset_all" }); notifyHub(env);
       return json({ ok: true, message: "Reset complet transmis au collector" }, 200, CORS);
     }
 
@@ -210,13 +197,13 @@ export default {
     if (path === "/flash_qs/prev_capa" && request.method === "POST") {
       const b = await request.json().catch(() => null);
       if (!b) return json({ error: "bad body" }, 400, CORS);
-      await kvAppend(env, OPS_KEY, { op: "prev_capa", previsions: b.previsions || null, capacitaire: b.capacitaire || null });
+      await kvAppend(env, OPS_KEY, { op: "prev_capa", previsions: b.previsions || null, capacitaire: b.capacitaire || null }); notifyHub(env);
       return json({ ok: true }, 200, CORS);
     }
 
     // POST /flash_qs/reload : recharge les prévisions depuis le fichier
     if (path === "/flash_qs/reload" && request.method === "POST") {
-      await kvAppend(env, OPS_KEY, { op: "reload" });
+      await kvAppend(env, OPS_KEY, { op: "reload" }); notifyHub(env);
       return json({ ok: true }, 200, CORS);
     }
 
@@ -245,6 +232,14 @@ async function kvAppend(env, key, item, cap = 50) {
   await env.STATE_KV.put(key, JSON.stringify(arr));
 }
 
+
+// 🔥 Réveille le collector (WebSocket StateHub) après écriture d'une commande/op/réglage
+async function notifyHub(env) {
+  try {
+    await env.STATE_HUB.get(env.STATE_HUB.idFromName("hub")).fetch("https://hub/notify");
+  } catch (e) { /* non bloquant : le collector a aussi son pull de secours */ }
+}
+
 // Consomme une file KV. Pas d'écriture si vide (préservation du quota KV gratuit).
 async function kvTakeAll(env, key) {
   let arr = [];
@@ -252,4 +247,67 @@ async function kvTakeAll(env, key) {
   if (!Array.isArray(arr)) arr = [];
   if (arr.length) await env.STATE_KV.put(key, "[]");
   return arr;
+}
+
+
+// ═══ Durable Object StateHub : état live en mémoire + WebSocket (hibernation) ═══
+// Le collector pousse (POST /push → mémoire), les dashboards reçoivent instantanément
+// (WS "dash"), le collector est réveillé pour les commandes (WS "collector").
+// KV = sauvegarde throttlée ≥ 85 s (≤ ~960 écritures/jour) + restauration au cold start.
+export class StateHub {
+  constructor(state, env) {
+    this.state = state; this.env = env;
+    this.raw = null; this.restored = false; this.lastPersist = 0;
+  }
+  async _restore() {
+    if (this.restored) return;
+    this.restored = true;
+    if (this.raw) return;
+    try { this.raw = await this.env.STATE_KV.get(KV_KEY, "text"); } catch (e) { this.raw = null; }
+  }
+  async _persist(raw) {
+    const now = Date.now();
+    if (now - this.lastPersist < 85000) return;
+    this.lastPersist = now;
+    try { await this.env.STATE_KV.put(KV_KEY, raw); } catch (e) { /* quota : retenter au prochain push */ }
+  }
+  _broadcast(raw) {
+    for (const ws of this.state.getWebSockets("dash")) { try { ws.send(raw); } catch (e) {} }
+    for (const ws of this.state.getWebSockets("collector")) { try { ws.send('{"type":"wake"}'); } catch (e) {} }
+  }
+  async fetch(request) {
+    const url = new URL(request.url);
+    await this._restore();
+    if (url.pathname === "/push" && request.method === "POST") {
+      const raw = await request.text();
+      if (raw && raw.length > 2) {
+        this.raw = raw;
+        try { this.state.waitUntil(this._persist(raw)); } catch (e) { await this._persist(raw); }
+        this._broadcast(raw);
+      }
+      return json({ ok: true, ts: Date.now() }, 200, CORS);
+    }
+    if (url.pathname === "/state") {
+      if (!this.raw) return json({ connected: false, stale: true, error: "no_state" }, 503, CORS);
+      return new Response(this.raw, {
+        status: 200,
+        headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...CORS },
+      });
+    }
+    if (url.pathname === "/notify") {
+      for (const ws of this.state.getWebSockets("collector")) { try { ws.send('{"type":"wake"}'); } catch (e) {} }
+      return json({ ok: true }, 200, CORS);
+    }
+    if (url.pathname === "/ws") {
+      if (request.headers.get("Upgrade") !== "websocket") return json({ error: "expected_websocket" }, 426, CORS);
+      const pair = new WebSocketPair();
+      const role = url.searchParams.get("role") === "collector" ? "collector" : "dash";
+      this.state.acceptWebSocket(pair[1], [role]);
+      if (role === "dash" && this.raw) { try { pair[1].send(this.raw); } catch (e) {} }
+      return new Response(null, { status: 101, webSocket: pair[0] });
+    }
+    return json({ error: "not_found" }, 404, CORS);
+  }
+  webSocketClose(ws) { try { ws.close(1000, "closed"); } catch (e) {} }
+  webSocketError(ws) { try { ws.close(1011, "error"); } catch (e) {} }
 }
