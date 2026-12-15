@@ -1,9 +1,8 @@
-// Cloudflare Worker — Version KV (fusion : état + file de commandes dashboard)
+// Cloudflare Worker — État live + files + stockage portés par le Durable Object StateHub
 const KV_KEY = "vcc_state";
 const CMDS_KEY = "vcc_cmds";      // file des commandes skills du dashboard
 const OPS_KEY = "vcc_flash_ops";  // file des ops Flash QS / réglages
 const PLAN_KEY = "vcc_planning";  // fichiers xlsx du planning assiduité (mois courant)
-const RES_TTL = 60;               // durée de vie d'un résultat de commande (s)
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -23,7 +22,8 @@ export default {
 
     // ─── Temps réel : état live porté par le Durable Object StateHub ───
     // /push (collector) et /state + /state/ws (dashboard) → mémoire du DO + WebSocket.
-    // KV ne sert plus que de sauvegarde throttlée (≤ ~960 écritures/jour).
+    // Sauvegarde durable dans le SQLite du DO (throttlée ≥ 85 s) ; KV en lecture seule
+    // sert uniquement de repli pour les données écrites avant la migration.
     if ((path === "/push" || path === "/state" || path === "/state/ws")) {
       if (path === "/push" && request.headers.get("X-API-Key") !== env.PUSH_API_KEY) {
         return json({ error: "unauthorized" }, 401, CORS);
@@ -47,10 +47,11 @@ export default {
         const body = await request.json();
         const d = String(body.date || "");
         if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return json({ error: "bad_date" }, 400, CORS);
-        await env.STATE_KV.put("tl_arch:" + d, JSON.stringify({ date: d, agents: body.agents || [] }));
+        const r = await hubPost(env, "/arch", { date: d, agents: body.agents || [] });
+        if (!r.ok) throw new Error("hub /arch status " + r.status);
         return json({ ok: true }, 200, CORS);
       } catch (e) {
-        return json({ error: "kv_error", message: String(e) }, 500, CORS);
+        return json({ error: "hub_error", message: String(e) }, 500, CORS);
       }
     }
 
@@ -59,7 +60,15 @@ export default {
       const dates = (url.searchParams.get("dates") || "")
         .split(",").map(s => s.trim()).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).slice(0, 5);
       const days = {};
+      try {
+        const r = await hubFetch(env, "/arch?dates=" + encodeURIComponent(dates.join(",")));
+        if (r.ok) {
+          const data = await r.json();
+          Object.assign(days, data.days || {});
+        }
+      } catch (e) { /* DO indisponible : fallback lecture KV */ }
       for (const d of dates) {
+        if (days[d]) continue;
         try {
           const raw = await env.STATE_KV.get("tl_arch:" + d, "text");
           if (raw) days[d] = JSON.parse(raw);
@@ -70,18 +79,24 @@ export default {
 
     // ─── GET /tl_arch_list (Collector : jours déjà archivés, pour ne pas re-fetcher) ───
     if (path === "/tl_arch_list" && request.method === "GET") {
-      const out = [];
+      let dates = [];
+      try {
+        const r = await hubFetch(env, "/arch_dates");
+        if (r.ok) dates = (await r.json()).dates || [];
+      } catch (e) { /* DO indisponible : fallback lecture KV */ }
+      const seen = new Set(dates);
       let cursor = undefined;
       try {
         do {
           const page = await env.STATE_KV.list({ prefix: "tl_arch:", cursor });
-          for (const k of page.keys) out.push(k.name.slice("tl_arch:".length));
+          for (const k of page.keys) {
+            const d = k.name.slice("tl_arch:".length);
+            if (/^\d{4}-\d{2}-\d{2}$/.test(d) && !seen.has(d)) { dates.push(d); seen.add(d); }
+          }
           cursor = page.list_complete ? undefined : page.cursor;
         } while (cursor);
-      } catch (e) {
-        return json({ error: "kv_error", message: String(e) }, 500, CORS);
-      }
-      return json({ dates: out.sort() }, 200, CORS);
+      } catch (e) { /* lecture KV impossible : dates du DO seules */ }
+      return json({ dates: dates.sort() }, 200, CORS);
     }
 
     // ─── POST /action_batch (Dashboard : commande de modification de skills) ───
@@ -127,6 +142,13 @@ export default {
 
     // ─── GET /planning (Dashboard : fichiers xlsx du planning poussés par le collector) ───
     if (path === "/planning" && request.method === "GET") {
+      try {
+        const r = await hubFetch(env, "/kv?key=" + PLAN_KEY);
+        if (r.ok) {
+          const raw = await r.text();
+          return new Response(raw, { status: 200, headers: { "Content-Type": "application/json", ...CORS } });
+        }
+      } catch (e) { /* DO indisponible : fallback lecture KV */ }
       const raw = await env.STATE_KV.get(PLAN_KEY, "text");
       if (!raw) return json({ error: "no_planning" }, 404, CORS);
       return new Response(raw, { status: 200, headers: { "Content-Type": "application/json", ...CORS } });
@@ -139,7 +161,12 @@ export default {
       if (path === "/planning" && request.method === "POST") {
         const body = await request.json().catch(() => null);
         if (!body || !body.month || !body.horaire || !body.horaire.b64) return json({ error: "bad body" }, 400, CORS);
-        await env.STATE_KV.put(PLAN_KEY, JSON.stringify(body));
+        try {
+          const r = await hubPost(env, "/kv", { key: PLAN_KEY, value: JSON.stringify(body) });
+          if (!r.ok) throw new Error("hub /kv status " + r.status);
+        } catch (e) {
+          return json({ error: "hub_error", message: String(e) }, 500, CORS);
+        }
         return json({ ok: true, month: body.month, ts: Date.now() }, 200, CORS);
       }
 
@@ -171,7 +198,7 @@ export default {
       }
 
       // POST /cmdresult : résultat d'une commande exécutée (stocké dans le DO,
-      // lu par le dashboard via /action_batch/result → fonctionne hors quota KV)
+      // lu par le dashboard via /action_batch/result)
       if (path === "/cmdresult" && request.method === "POST") {
         const body = await request.json().catch(() => null);
         if (!body || !body.id) return json({ error: "bad body" }, 400, CORS);
@@ -179,7 +206,7 @@ export default {
           const r = await hubPost(env, "/result", { id: body.id, result: body.result || { ok: false } });
           if (!r.ok) throw new Error("hub /result status " + r.status);
         } catch (e) {
-          try { await env.STATE_KV.put("res:" + body.id, JSON.stringify(body.result || { ok: false }), { expirationTtl: RES_TTL }); } catch (e2) {}
+          return json({ error: "hub_error", detail: String(e).slice(0, 120) }, 500, CORS);
         }
         return json({ ok: true }, 200, CORS);
       }
@@ -197,7 +224,6 @@ export default {
       } catch (e) {
         return json({ error: "hub_error", detail: String(e).slice(0, 120) }, 500, CORS);
       }
-      try { await env.STATE_KV.put("vcc_automation_cfg", JSON.stringify(body)); } catch (e) { /* quota : le DO porte la config */ }
       return json({ ok: true }, 200, CORS);
     }
 
@@ -257,8 +283,6 @@ function json(obj, status, headers = {}) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Ajout à une file KV (lecture → modification → écriture).
-// Pas d'écriture au-delà de la capacité : les plus anciennes sont retirées.
 // Transmet une requête au Durable Object StateHub (files cmd/op/résultats hors quota KV)
 async function hubFetch(env, path, init) {
   return env.STATE_HUB.get(env.STATE_HUB.idFromName("hub")).fetch("https://hub" + path, init);
@@ -287,7 +311,7 @@ async function kvTakeAll(env, key) {
 // ═══ Durable Object StateHub : état live en mémoire + WebSocket (hibernation) ═══
 // Le collector pousse (POST /push → mémoire), les dashboards reçoivent instantanément
 // (WS "dash"), le collector est réveillé pour les commandes (WS "collector").
-// KV = sauvegarde throttlée ≥ 85 s (≤ ~960 écritures/jour) + restauration au cold start.
+// SQLite du DO = stockage durable (100k lignes/jour gratuites) ; KV = lecture seule (repli migration).
 export class StateHub {
   constructor(state, env) {
     this.state = state; this.env = env;
@@ -297,11 +321,51 @@ export class StateHub {
     this.cmds = []; this.ops = []; this.autoCfg = null;
     this.results = new Map();
     this.queuesRestored = false;
+    // Table SQLite du DO : remplace TOUTES les écritures KV (état, planning,
+    // archives Timelines). Limites gratuites : 100k lignes écrites/jour, 5 Go.
+    this.sqlReady = false;
+    try {
+      this.state.blockConcurrencyWhile(() => {
+        this.state.storage.sql.exec("CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT)");
+        this.sqlReady = true;
+      });
+    } catch (e) { this.sqlReady = false; }
+  }
+  _ensureTable() {
+    if (this.sqlReady) return true;
+    try {
+      this.state.storage.sql.exec("CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT)");
+      this.sqlReady = true;
+    } catch (e) { this.sqlReady = false; }
+    return this.sqlReady;
+  }
+  _sqlSet(k, v) {
+    this.state.storage.sql.exec(
+      "INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", k, v);
+  }
+  _sqlGet(k) {
+    const rows = this.state.storage.sql.exec("SELECT v FROM kv WHERE k = ?", k).toArray();
+    return rows.length ? rows[0].v : null;
   }
   async _restore() {
     if (this.restored) return;
     this.restored = true;
     if (this.raw) return;
+    try {
+      if (this._ensureTable()) {
+        const m = this._sqlGet("vcc_state_m");
+        if (m) {
+          const n = Math.min(8, (JSON.parse(m).n) || 1);
+          let raw = "";
+          for (let i = 0; i < n; i++) {
+            const part = this._sqlGet("vcc_state_" + i);
+            if (part == null) { raw = null; break; }
+            raw += part;
+          }
+          if (raw) { this.raw = raw; return; }
+        }
+      }
+    } catch (e) { /* SQL indisponible : fallback lecture KV ci-dessous */ }
     try { this.raw = await this.env.STATE_KV.get(KV_KEY, "text"); } catch (e) { this.raw = null; }
   }
   async _restoreQueues() {
@@ -328,7 +392,17 @@ export class StateHub {
     const now = Date.now();
     if (now - this.lastPersist < 85000) return;
     this.lastPersist = now;
-    try { await this.env.STATE_KV.put(KV_KEY, raw); } catch (e) { /* quota : retenter au prochain push */ }
+    try {
+      if (!this._ensureTable()) return;
+      const CHUNK = 4 * 1024 * 1024;
+      const n = Math.max(1, Math.ceil(raw.length / CHUNK));
+      const prevM = this._sqlGet("vcc_state_m");
+      let prevN = 0;
+      if (prevM) { try { prevN = (JSON.parse(prevM).n) || 0; } catch (e) {} }
+      this._sqlSet("vcc_state_m", JSON.stringify({ n }));
+      for (let i = 0; i < n; i++) this._sqlSet("vcc_state_" + i, raw.slice(i * CHUNK, (i + 1) * CHUNK));
+      for (let i = n; i < prevN; i++) this.state.storage.sql.exec("DELETE FROM kv WHERE k = ?", "vcc_state_" + i);
+    } catch (e) { /* retenter au prochain push */ }
   }
   _broadcast(raw) {
     // 🔥 Les dashboards reçoivent l'état ; le collector n'est réveillé QUE par
@@ -394,6 +468,67 @@ export class StateHub {
       this.cmds = []; this.ops = [];
       await this._saveQueues();
       return json(out, 200, CORS);
+    }
+    // ─── Stockage SQLite du DO (remplace les écritures KV) ───
+    // POST /kv {key, value} — clés autorisées : vcc_planning, tl_arch:<date>
+    if (url.pathname === "/kv" && request.method === "POST") {
+      const b = await request.json().catch(() => null);
+      if (!b || !b.key || typeof b.value !== "string") return json({ error: "bad body" }, 400, CORS);
+      if (!/^(vcc_planning|tl_arch:\d{4}-\d{2}-\d{2})/.test(b.key)) return json({ error: "bad key" }, 400, CORS);
+      if (b.value.length > 7 * 1024 * 1024) return json({ error: "too_large" }, 413, CORS);
+      if (!this._ensureTable()) return json({ error: "sql_unavailable" }, 500, CORS);
+      this._sqlSet(b.key, b.value);
+      return json({ ok: true }, 200, CORS);
+    }
+    if (url.pathname === "/kv" && request.method === "GET") {
+      if (!this._ensureTable()) return json({ error: "sql_unavailable" }, 500, CORS);
+      const v = this._sqlGet(url.searchParams.get("key") || "");
+      if (v == null) return json({ error: "not_found" }, 404, CORS);
+      return new Response(v, { status: 200, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...CORS } });
+    }
+    // POST /arch {date, agents} : archive Timelines d'une journée (1 ligne par agent)
+    if (url.pathname === "/arch" && request.method === "POST") {
+      const b = await request.json().catch(() => null);
+      if (!b || !/^\d{4}-\d{2}-\d{2}$/.test(b.date || "") || !Array.isArray(b.agents)) return json({ error: "bad body" }, 400, CORS);
+      if (!this._ensureTable()) return json({ error: "sql_unavailable" }, 500, CORS);
+      for (const a of b.agents) {
+        const aid = String((a && a.agentId) || "").slice(0, 64);
+        if (!aid) continue;
+        const v = JSON.stringify(a);
+        if (v.length > 7 * 1024 * 1024) continue;
+        this._sqlSet("tl_arch:" + b.date + ":" + aid, v);
+      }
+      let dates = [];
+      const m = this._sqlGet("tl_arch_dates");
+      if (m) { try { dates = JSON.parse(m) || []; } catch (e) {} }
+      if (!dates.includes(b.date)) {
+        dates.push(b.date); dates.sort();
+        this._sqlSet("tl_arch_dates", JSON.stringify(dates));
+      }
+      return json({ ok: true }, 200, CORS);
+    }
+    if (url.pathname === "/arch_dates" && request.method === "GET") {
+      if (!this._ensureTable()) return json({ error: "sql_unavailable" }, 500, CORS);
+      const m = this._sqlGet("tl_arch_dates");
+      let dates = [];
+      if (m) { try { dates = JSON.parse(m) || []; } catch (e) {} }
+      return json({ dates }, 200, CORS);
+    }
+    // GET /arch?dates=a,b : archives Timelines réassemblées {days: {date: {date, agents}}}
+    if (url.pathname === "/arch" && request.method === "GET") {
+      const dates = (url.searchParams.get("dates") || "")
+        .split(",").map(s => s.trim()).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).slice(0, 5);
+      if (!this._ensureTable()) return json({ error: "sql_unavailable" }, 500, CORS);
+      const days = {};
+      for (const d of dates) {
+        const rows = this.state.storage.sql.exec("SELECT v FROM kv WHERE k LIKE ?", "tl_arch:" + d + ":%").toArray();
+        if (rows.length) {
+          const agents = [];
+          for (const r of rows) { try { agents.push(JSON.parse(r.v)); } catch (e) {} }
+          days[d] = { date: d, agents };
+        }
+      }
+      return json({ days }, 200, CORS);
     }
     // ─── Résultats de commandes (éphémères, mémoire du DO) ───
     if (url.pathname === "/result" && request.method === "POST") {

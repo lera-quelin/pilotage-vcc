@@ -2129,7 +2129,7 @@ async def run_session(start_time: float, restore: bool = True):
                         }
                         if await push_to_worker(push_data):
                             last_push_time = time.time()
-                            log.info(f"✅ Push KV réussi (Tick #{tick_count})")
+                            log.info(f"✅ Push Hub réussi (Tick #{tick_count})")
                             if time.time() - last_archive_time >= ARCHIVE_INTERVAL:
                                 last_archive_time = time.time()
                                 try: await archive_past_days(c_team)
