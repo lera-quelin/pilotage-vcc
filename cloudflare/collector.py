@@ -1960,6 +1960,7 @@ async def login(context):
 async def run_session(start_time: float, restore: bool = True):
     global _FORCE_REAUTH
     last_push_time = 0.0; tick_count = 0; rta_fail = 0; last_pull_time = 0.0; had_cmd = False; had_flash = False; team_fails = 0
+    team_empty_fails = 0   # container Team OK mais scrape vide (frame sur page d'erreur, filtre modifié…)
     last_planning_time = 0.0
     last_browser_reload = 0.0; last_archive_time = 0.0
     
@@ -2040,6 +2041,21 @@ async def run_session(start_time: float, restore: bool = True):
                         await _recover_team(team_fails)       # lève SessionDead au-delà de 3 échecs
                         continue
                     team_fails = 0
+                    # 🔥 Container présent mais table absente/vide : sans ce garde-fou, le gel dure
+                    # indéfiniment (pushes OK, données périmées → badge « Retard » qui monte sans fin).
+                    if not agents:
+                        team_empty_fails += 1
+                        if team_empty_fails == 8:
+                            log.warning("[TEAM] scrape vide x%d — reload iframe", team_empty_fails)
+                            try: await _auto_reload_team_iframe()
+                            except Exception as re_err: log.warning("reload Team (vide) KO: %s", str(re_err)[:80])
+                        elif team_empty_fails == 30:
+                            log.warning("[TEAM] scrape vide x%d — reload page complet", team_empty_fails)
+                            await refresh_team_dashboard(rid="empty", hard=True)
+                        elif team_empty_fails and team_empty_fails % 120 == 0:
+                            log.warning("[TEAM] scrape vide depuis %d ticks — données gelées", team_empty_fails)
+                    else:
+                        team_empty_fails = 0
                     c_rta = await _get_rta_container(max_wait=3)
                     rta = await scrape_rta(c_rta) if c_rta else {"queues": [], "globals": {}}
 
