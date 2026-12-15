@@ -518,6 +518,8 @@ def _auto_status() -> dict:
             "competencies": list(COMPETENCIES.keys()), "log": list(AUTO_LOG)[:40]}
 INTERACTIONS_TS = 0.0
 _HEAVY_LAST = {"perf": 0.0, "tl": 0.0, "dmt": 0.0, "auto": 0.0}   # dernier lancement des tâches lourdes
+_TL_PUSHED = {"data": None}   # dernière version de timelines poussée sur le canal dédié
+_TL_PUSH_LAST = 0.0           # dernier check du canal dédié Timelines
 INTERACTIONS_MAX_AGE = 60.0   # fraîcheur max des interactions pour autoriser une action auto (s)
 _FORCE_REAUTH = False         # un 401 interactions → re-login au prochain tick (token API expiré)
 _BG_TASKS: dict[str, bool] = {}
@@ -1805,6 +1807,18 @@ async def push_to_worker(data, partial: bool = False):
             return r.status_code == 200
     except: return False
 
+async def push_timelines_to_worker(data) -> bool:
+    """Canal dédié Timelines : POST /timelines → mémoire du DO (+ SQLite throttlée).
+    Hors WebSocket : le dashboard fetch GET /timelines à la demande (onglets
+    Timelines / assiduité, cadence 2 s) au lieu de recevoir 1-3 Mo dans chaque push."""
+    try:
+        async with httpx.AsyncClient(timeout=15) as c:
+            r = await c.post(f"{WORKER_URL}/timelines", json=data,
+                             headers={"Content-Type": "application/json", "X-API-Key": PUSH_KEY})
+            return r.status_code == 200
+    except Exception:
+        return False
+
 async def push_planning_to_worker() -> bool:
     """Télécharge les xlsx du planning (mois courant) depuis PLANNING_REPO et les pousse au Worker.
     Le token GitHub reste côté collector : le dashboard lit ensuite GET /planning sans token."""
@@ -2122,6 +2136,16 @@ async def run_session(start_time: float, restore: bool = True):
                             "partial": True,
                         }, partial=True))
 
+                    # 🔥 Canal dédié Timelines (check 2 s) : dès qu'un fetch produit une
+                    # version plus récente, elle part vers le DO — mais JAMAIS dans le
+                    # push WebSocket (le dashboard la fetch à la demande).
+                    if time.time() - _TL_PUSH_LAST >= 2.0:
+                        _TL_PUSH_LAST = time.time()
+                        tls_now = _TL_CACHE.get("data")
+                        if tls_now and tls_now is not _TL_PUSHED["data"]:
+                            _TL_PUSHED["data"] = tls_now
+                            asyncio.create_task(push_timelines_to_worker(tls_now))
+
                     FLASH_QS.update_from_queues(STATE["queues"])
                     _spawn_bg("dmt", FLASH_QS.refresh_dmt_from_api, c_team)
 
@@ -2147,7 +2171,6 @@ async def run_session(start_time: float, restore: bool = True):
                             _HEAVY_LAST["tl"] = time.time()
                             _spawn_bg("timelines", fetch_timelines, c_team)
                         perf = _PERF_CACHE.get("data") or None
-                        tls = _TL_CACHE.get("data") or None
                         try: al = await fetch_alerts(STATE["agents"])
                         except Exception as e:
                             log.error(f"❌ alerts: {str(e)[:80]}"); al = None
@@ -2175,7 +2198,6 @@ async def run_session(start_time: float, restore: bool = True):
                             "last_agent_scrape": STATE["last_agent_scrape"],
                             "last_queue_scrape": STATE["last_queue_scrape"],
                             "agent_perf": perf,
-                            "agent_timelines": tls,
                             "alerts": al,
                             "automation": _auto_status(),
                             "flash_qs": FLASH_QS.get_state(),

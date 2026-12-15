@@ -38,6 +38,36 @@ export default {
       }
     }
 
+    // ─── Timelines live : canal dédié HORS WebSocket ───
+    // POST /timelines (collector) : le DO garde les timelines en mémoire (diffusées
+    // jamais via WS — 1-3 Mo à chaque push étaient le principal poids du canal).
+    // GET /timelines (dashboard) : lecture à la demande, depuis la mémoire du DO.
+    if (path === "/timelines" && request.method === "POST") {
+      if (request.headers.get("X-API-Key") !== env.PUSH_API_KEY) {
+        return json({ error: "unauthorized" }, 401, CORS);
+      }
+      const raw = await request.text();
+      if (!raw || raw.length < 2 || raw.length > 7 * 1024 * 1024) return json({ error: "bad_body" }, 400, CORS);
+      try {
+        const probe = JSON.parse(raw);
+        if (!probe || !Array.isArray(probe.agents)) return json({ error: "bad_body" }, 400, CORS);
+      } catch (e) { return json({ error: "bad_json" }, 400, CORS); }
+      try {
+        const r = await hubFetch(env, "/tl_live", { method: "POST", headers: { "Content-Type": "application/json" }, body: raw });
+        if (!r.ok) throw new Error("hub /tl_live status " + r.status);
+      } catch (e) {
+        return json({ error: "hub_error", message: String(e) }, 500, CORS);
+      }
+      return json({ ok: true, ts: Date.now() }, 200, CORS);
+    }
+    if (path === "/timelines" && request.method === "GET") {
+      try {
+        const r = await hubFetch(env, "/tl_live");
+        if (r.ok) return new Response(r.body, { status: 200, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...CORS } });
+      } catch (e) { /* DO indisponible : erreur explicite ci-dessous */ }
+      return json({ error: "no_timelines" }, 503, CORS);
+    }
+
     // ─── POST /tl_arch (Collector : archive d'une journée terminée de Timelines) ───
     if (path === "/tl_arch" && request.method === "POST") {
       if (request.headers.get("X-API-Key") !== env.PUSH_API_KEY) {
@@ -316,6 +346,9 @@ export class StateHub {
   constructor(state, env) {
     this.state = state; this.env = env;
     this.raw = null; this.restored = false; this.lastPersist = 0;
+    // Timelines live : canal dédié (mémoire mise à jour à chaque push collector,
+    // SQLite throttlée 60 s pour survivre à un redémarrage du DO).
+    this.tlRaw = null; this.tlRestored = false; this.lastTlPersist = 0;
     // Files hors quota KV : commandes skills, ops Flash QS, config automation,
     // résultats de commandes. Persistées dans le stockage SQLite du DO.
     this.cmds = []; this.ops = []; this.autoCfg = null;
@@ -384,6 +417,36 @@ export class StateHub {
     try {
       await this.state.storage.put("queues", { cmds: this.cmds, ops: this.ops, autoCfg: this.autoCfg });
     } catch (e) { /* toléré : la mémoire du DO suffit si le storage échoue */ }
+  }
+  async _restoreTl() {
+    if (this.tlRestored) return;
+    this.tlRestored = true;
+    try {
+      if (!this._ensureTable()) return;
+      const m = this._sqlGet("vcc_tl_m");
+      if (!m) return;
+      const n = Math.min(8, (JSON.parse(m).n) || 0);
+      let raw = "";
+      for (let i = 0; i < n; i++) {
+        const part = this._sqlGet("vcc_tl_" + i);
+        if (part == null) return;
+        raw += part;
+      }
+      if (raw) this.tlRaw = raw;
+    } catch (e) { /* SQL indisponible : mémoire seule */ }
+  }
+  async _persistTl(raw) {
+    try {
+      if (!this._ensureTable()) return;
+      const CHUNK = 4 * 1024 * 1024;
+      const n = Math.max(1, Math.ceil(raw.length / CHUNK));
+      const prevM = this._sqlGet("vcc_tl_m");
+      let prevN = 0;
+      if (prevM) { try { prevN = (JSON.parse(prevM).n) || 0; } catch (e) {} }
+      this._sqlSet("vcc_tl_m", JSON.stringify({ n }));
+      for (let i = 0; i < n; i++) this._sqlSet("vcc_tl_" + i, raw.slice(i * CHUNK, (i + 1) * CHUNK));
+      for (let i = n; i < prevN; i++) this.state.storage.sql.exec("DELETE FROM kv WHERE k = ?", "vcc_tl_" + i);
+    } catch (e) { /* retenter au prochain push */ }
   }
   _wakeCollector() {
     for (const ws of this.state.getWebSockets("collector")) { try { ws.send('{"type":"wake"}'); } catch (e) {} }
@@ -533,6 +596,24 @@ export class StateHub {
         }
       }
       return json({ days }, 200, CORS);
+    }
+    // ─── Timelines live : POST (collector) met la mémoire à jour à chaque push ───
+    if (url.pathname === "/tl_live" && request.method === "POST") {
+      const raw = await request.text();
+      if (raw && raw.length > 2) {
+        this.tlRaw = raw;
+        const now = Date.now();
+        if (now - this.lastTlPersist >= 60000) {
+          this.lastTlPersist = now;
+          try { this.state.waitUntil(this._persistTl(raw)); } catch (e) { await this._persistTl(raw); }
+        }
+      }
+      return json({ ok: true }, 200, CORS);
+    }
+    if (url.pathname === "/tl_live" && request.method === "GET") {
+      if (!this.tlRaw) await this._restoreTl();
+      if (!this.tlRaw) return json({ error: "no_timelines" }, 404, CORS);
+      return new Response(this.tlRaw, { status: 200, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...CORS } });
     }
     // ─── Résultats de commandes (éphémères, mémoire du DO) ───
     if (url.pathname === "/result" && request.method === "POST") {
