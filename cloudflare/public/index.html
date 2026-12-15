@@ -2115,8 +2115,8 @@ function paintLive() {
   let tone, dot, txt;
   if (stale)             { tone = "red";     dot = "bg-red-400";     txt = "Hors ligne"; }
   else if (age === null) { tone = "amber";   dot = "bg-amber-400";   txt = "Connexion…"; }
-  else if (age <= 120)   { tone = "emerald"; dot = "bg-emerald-400"; txt = `Live · ${age}s`; }
-  else                   { tone = "amber";   dot = "bg-amber-400";   txt = `Retard · ${age}s`; }
+  else if (age <= 5)     { tone = "emerald"; dot = "bg-emerald-400"; txt = `Live · ${age}s`; }
+  else                   { tone = "red";     dot = "bg-red-400";     txt = `Retard · ${age}s`; }
   el.innerHTML = `<span class="w-2 h-2 rounded-full ${dot}"></span> ${txt}`;
   el.className = `text-[11px] font-semibold px-3 py-1 rounded-full bg-${tone}-500/20 text-${tone}-300 border border-${tone}-400/30 flex items-center gap-1.5`;
   el.title = age === null ? "" : `Dernière lecture Vonage il y a ${age}s`;

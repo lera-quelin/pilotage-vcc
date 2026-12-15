@@ -14,8 +14,10 @@ from urllib.parse import urlparse, parse_qsl, urlencode
 try:
     from zoneinfo import ZoneInfo
     PARIS_TZ = ZoneInfo("Europe/Paris")
+    MADA_TZ = ZoneInfo("Indian/Antananarivo")   # journal des actions (demande utilisateur)
 except Exception:
     PARIS_TZ = timezone(timedelta(hours=1))
+    MADA_TZ = timezone(timedelta(hours=3))
 
 from playwright.async_api import async_playwright, Page
 import httpx
@@ -515,6 +517,7 @@ def _auto_status() -> dict:
             "pending": {"wrap_over_limit": n_wr, "not_accepted": n_na, "rejected": n_rej},
             "competencies": list(COMPETENCIES.keys()), "log": list(AUTO_LOG)[:40]}
 INTERACTIONS_TS = 0.0
+_HEAVY_LAST = {"perf": 0.0, "tl": 0.0, "dmt": 0.0, "auto": 0.0}   # dernier lancement des tâches lourdes
 INTERACTIONS_MAX_AGE = 60.0   # fraîcheur max des interactions pour autoriser une action auto (s)
 _FORCE_REAUTH = False         # un 401 interactions → re-login au prochain tick (token API expiré)
 _BG_TASKS: dict[str, bool] = {}
@@ -677,7 +680,7 @@ async def _automation_tick(c):
             r = await _api_fetch(c, path, "POST", None, timeout=10, extra_headers={"accept": "application/vnd.newvoicemedia.v5+json"})
             ok, status = bool(r.get("ok")), r.get("status")
             acts.append(now); budget -= 1
-            AUTO_LOG.append({"t": datetime.now(PARIS_TZ).strftime("%H:%M:%S"), "agent": a.get("name", "?"), "action": f"Release ({kind})", "ok": ok, "detail": f"HTTP {status}"})
+            AUTO_LOG.append({"t": datetime.now(MADA_TZ).strftime("%H:%M:%S"), "agent": a.get("name", "?"), "action": f"Release ({kind})", "ok": ok, "detail": f"HTTP {status}"})
             _auto_backoff(key, ok, now)
             if ok: AUTO_RT["consec_err"] = 0
             else: AUTO_RT["consec_err"] += 1
@@ -690,7 +693,7 @@ async def _automation_tick(c):
             if ok and _is_uuid(user_uuid):
                 await asyncio.sleep(1.0)
                 pr = await _api_fetch(c, f"/agents/{user_uuid}/presence", "PATCH", {"presenceId": PRESENCE_READY_ID}, timeout=10, extra_headers=PRESENCE_HEADERS)
-                AUTO_LOG.append({"t": datetime.now(PARIS_TZ).strftime("%H:%M:%S"), "agent": a.get("name", "?"), "action": "Présence → Ready", "ok": bool(pr.get("ok")), "detail": f"HTTP {pr.get('status')}"})
+                AUTO_LOG.append({"t": datetime.now(MADA_TZ).strftime("%H:%M:%S"), "agent": a.get("name", "?"), "action": "Présence → Ready", "ok": bool(pr.get("ok")), "detail": f"HTTP {pr.get('status')}"})
 
 # ═══════════════ SCRAPING & API ═══════════════
 def _iter_frames(page: Page):
@@ -1791,10 +1794,14 @@ async def fetch_alerts(agents):
     return {"phone_alerts": phone, "mail_alerts": mail, "total": len(phone) + len(mail),
             "dmt_targets": DMT_TARGETS, "server_ts": now}
 
-async def push_to_worker(data):
+async def push_to_worker(data, partial: bool = False):
+    """partial=True → push d'état rapide (agents seulement) : le DO le diffuse mais ne le
+    sauvegarde pas (X-Partial: 1), pour ne pas écraser la restauration flash_qs complète."""
     try:
+        hdrs = {"Content-Type": "application/json", "X-API-Key": PUSH_KEY}
+        if partial: hdrs["X-Partial"] = "1"
         async with httpx.AsyncClient(timeout=15) as c:
-            r = await c.post(f"{WORKER_URL}/push", json=data, headers={"Content-Type":"application/json","X-API-Key":PUSH_KEY})
+            r = await c.post(f"{WORKER_URL}/push", json=data, headers=hdrs)
             return r.status_code == 200
     except: return False
 
@@ -1967,7 +1974,7 @@ async def run_session(start_time: float, restore: bool = True):
     last_push_time = 0.0; tick_count = 0; rta_fail = 0; last_pull_time = 0.0; had_cmd = False; had_flash = False; team_fails = 0
     team_empty_fails = 0   # container Team OK mais scrape vide (frame sur page d'erreur, filtre modifié…)
     last_planning_time = 0.0
-    last_browser_reload = 0.0; last_archive_time = 0.0
+    last_browser_reload = 0.0; last_archive_time = 0.0; last_quick_push = 0.0
     
     # 🔥 Chargement initial de l'état (snapshots) depuis le Worker
     if restore:
@@ -2103,38 +2110,47 @@ async def run_session(start_time: float, restore: bool = True):
                             except Exception as acq_err:
                                 log.warning("réacquisition container RTA KO: %r", acq_err)
                     
+                    # 🔥 Push partiel ultra-rapide (~1/s) : agents + frais de scrape seulement.
+                    # Le badge « Live » mesure le SCRAPE — il ne doit jamais attendre perf/timelines.
+                    if time.time() - last_quick_push >= 1.0:
+                        last_quick_push = time.time()
+                        asyncio.create_task(push_to_worker({
+                            "agents": STATE["agents"], "queues": STATE["queues"], "globals": STATE["globals"],
+                            "connected": True, "mode": "cloud", "server_ts": time.time(),
+                            "last_agent_scrape": STATE["last_agent_scrape"],
+                            "last_queue_scrape": STATE["last_queue_scrape"],
+                            "partial": True,
+                        }, partial=True))
+
                     FLASH_QS.update_from_queues(STATE["queues"])
-                    await FLASH_QS.refresh_dmt_from_api(c_team)
+                    _spawn_bg("dmt", FLASH_QS.refresh_dmt_from_api, c_team)
 
                     if time.time() - last_planning_time >= PLANNING_INTERVAL:
                         last_planning_time = time.time()
                         _spawn_bg("planning", push_planning_to_worker)
 
                     if tick_count % 3 == 1 or (INTERACTIONS_TS and time.time() - INTERACTIONS_TS > 20):
-                        await refresh_interactions(c_team)
-                        _attach_interactions(STATE["agents"])
+                        _spawn_bg("interactions", refresh_interactions, c_team)
+                    _attach_interactions(STATE["agents"])
 
-                    await _automation_tick(c_team)
+                    if time.time() - _HEAVY_LAST["auto"] >= 5.0:
+                        _HEAVY_LAST["auto"] = time.time()
+                        _spawn_bg("auto", _automation_tick, c_team)
                         
                     if (time.time() - last_push_time >= PUSH_INTERVAL) or had_cmd or had_flash:
-                        # 🔥 Onglets Détail Perf / Timelines / Alertes / Prévision : calcul au moment du push
-                        # Après une action (skills ou ops Flash QS) : push RAPIDE, caches réutilisés (~13 s gagnés)
-                        if had_cmd or had_flash:
-                            perf = _PERF_CACHE.get("data") or None
-                            tls = _TL_CACHE.get("data") or None
-                            try: al = await fetch_alerts(STATE["agents"])
-                            except Exception as e:
-                                log.error(f"❌ alerts: {str(e)[:80]}"); al = None
-                        else:
-                            try: perf = await fetch_agent_perf(c_team)
-                            except Exception as e:
-                                log.error(f"❌ agent_perf: {str(e)[:80]}"); perf = _PERF_CACHE.get("data") or None
-                            try: tls = await fetch_timelines(c_team)
-                            except Exception as e:
-                                log.error(f"❌ agent_timelines: {str(e)[:80]}"); tls = _TL_CACHE.get("data") or None
-                            try: al = await fetch_alerts(STATE["agents"])
-                            except Exception as e:
-                                log.error(f"❌ alerts: {str(e)[:80]}"); al = None
+                        # 🔥 Perf / Timelines : calculs lourds en tâches de fond (jusqu'à 16 pages × 15 s
+                        # quand l'API rame → c'était la cause des « Retard · 133s »). Push = caches.
+                        if time.time() - _HEAVY_LAST["perf"] >= _PERF_TTL:
+                            _HEAVY_LAST["perf"] = time.time()
+                            _spawn_bg("perf", fetch_agent_perf, c_team)
+                        if time.time() - _HEAVY_LAST["tl"] >= _TL_TTL:
+                            _HEAVY_LAST["tl"] = time.time()
+                            _spawn_bg("timelines", fetch_timelines, c_team)
+                        perf = _PERF_CACHE.get("data") or None
+                        tls = _TL_CACHE.get("data") or None
+                        try: al = await fetch_alerts(STATE["agents"])
+                        except Exception as e:
+                            log.error(f"❌ alerts: {str(e)[:80]}"); al = None
                         prev_capa = {
                             "previsions": FLASH_QS.previsions,
                             "capacitaire": FLASH_QS.capacitaire,
