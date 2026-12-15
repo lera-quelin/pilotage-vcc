@@ -515,6 +515,27 @@ def _auto_status() -> dict:
             "pending": {"wrap_over_limit": n_wr, "not_accepted": n_na, "rejected": n_rej},
             "competencies": list(COMPETENCIES.keys()), "log": list(AUTO_LOG)[:40]}
 INTERACTIONS_TS = 0.0
+INTERACTIONS_MAX_AGE = 60.0   # fraîcheur max des interactions pour autoriser une action auto (s)
+_FORCE_REAUTH = False         # un 401 interactions → re-login au prochain tick (token API expiré)
+_BG_TASKS: dict[str, bool] = {}
+
+def _spawn_bg(name: str, coro_fn, *args) -> None:
+    """Lance une tâche lourde en fond (archive, planning) sans bloquer le tick.
+    Avant : archive_past_days s'exécutait DANS le tick (jusqu'à 2 journées × 16 pages × 15 s)
+    → plus de scrape ni de push pendant des minutes → dashboards Team figés (Live > 700 s)."""
+    if _BG_TASKS.get(name):
+        return
+    async def _runner():
+        _BG_TASKS[name] = True
+        t0 = time.time()
+        try:
+            await coro_fn(*args)
+        except Exception as e:
+            log.error("❌ %s (bg): %s", name, str(e)[:100])
+        finally:
+            _BG_TASKS[name] = False
+            log.info("[BG %s] terminé en %.1fs", name, time.time() - t0)
+    asyncio.create_task(_runner())
 
 def _is_offline_state(s) -> bool:
     n = _ns(s); return n.startswith("deconnexion") or n in ("logout", "offline", "logged out")
@@ -566,6 +587,7 @@ def _auto_backoff(key, ok: bool, now: float):
         AUTO_RT["cooldown"][key] = now + min(300, 20 * 2 ** n)
 
 async def _automation_tick(c):
+    if not AUTO_CFG.get("enabled", True): return
     now = time.time()
     acts = AUTO_RT["acts"]
     while acts and now - acts[0] > 60: acts.popleft()
@@ -605,7 +627,7 @@ async def _automation_tick(c):
                 if age < AUTO_CFG.get("rejected_delay_s", 5) or AUTO_RT["cooldown"].get(key, 0) > now or not _agent_in_scope(a): continue
                 rej.append(a)
 
-    if AUTO_CFG.get("rejected_enabled", True) and INTERACTIONS_TS and now - INTERACTIONS_TS <= 15:
+    if AUTO_CFG.get("rejected_enabled", True) and INTERACTIONS_TS and now - INTERACTIONS_TS <= INTERACTIONS_MAX_AGE:
         for a in STATE.get("agents", []):
             u = a.get("uuid")
             if not u or u in classified or _is_offline_state(a.get("agentState")): continue
@@ -632,7 +654,7 @@ async def _automation_tick(c):
             if kind == "wrap" and AUTO_CFG["wrap_only_ready"]:
                 ready = (pres.get("name") == "Ready") if real else _presence_ready_dom(a)
                 if not ready: AUTO_RT["cooldown"][key] = now + 30; continue
-            if not INTERACTIONS_TS or now - INTERACTIONS_TS > 15: continue
+            if not INTERACTIONS_TS or now - INTERACTIONS_TS > INTERACTIONS_MAX_AGE: continue
             
             agent_num = str(a.get("agentNumber") or "")
             fresh_r = await _api_fetch(c, "/interaction-control/interactions", "POST", {"agents": [agent_num]}, timeout=8, extra_headers=INTERACTIONS_HEADERS)
@@ -975,7 +997,7 @@ def _light_interaction(it: dict) -> dict:
     return {"kind": kind, "media": it.get("mediaType") or "", "direction": it.get("direction") or "", "phase": (me.get("lifeCycle") or {}).get("phase") or "", "since": (me.get("lifeCycle") or {}).get("since") or "", "held": bool(me.get("held")), "queue": ip.get("queueName") or "", "service": ip.get("serviceName") or "", "guid": it.get("guid") or "", "channelGuid": me.get("guid") or "", "activityName": act.get("name") or "", "activityCategory": act.get("category") or ""}
 
 async def refresh_interactions(container) -> bool:
-    global INTERACTIONS, INTERACTIONS_TS
+    global INTERACTIONS, INTERACTIONS_TS, _FORCE_REAUTH
     nums = [a.get("agentNumber") for a in STATE.get("agents", []) if a.get("agentNumber")]
     if not nums: return False
     fresh: dict[str, list] = {}
@@ -984,6 +1006,7 @@ async def refresh_interactions(container) -> bool:
         data = r.get("data")
         if not r.get("ok") or not isinstance(data, list):
             log.warning("[INTERACTIONS] fetch KO status=%s err=%s body=%s", r.get("status"), str(r.get("error"))[:80], str(data)[:150])
+            _FORCE_REAUTH = True          # token API expiré : re-login au prochain tick
             return False
         for row in data:
             if isinstance(row, dict) and row.get("agentId") is not None:
@@ -1935,6 +1958,7 @@ async def login(context):
         await page.close()
 
 async def run_session(start_time: float, restore: bool = True):
+    global _FORCE_REAUTH
     last_push_time = 0.0; tick_count = 0; rta_fail = 0; last_pull_time = 0.0; had_cmd = False; had_flash = False; team_fails = 0
     last_planning_time = 0.0
     last_browser_reload = 0.0; last_archive_time = 0.0
@@ -2002,8 +2026,9 @@ async def run_session(start_time: float, restore: bool = True):
                 tick_start = time.time()
                 tick_count += 1
                 try:
-                    if time.time() - last_auth_check > 1800:
+                    if _FORCE_REAUTH or time.time() - last_auth_check > 1800:
                         if await login(context): last_auth_check = time.time()
+                        _FORCE_REAUTH = False   # tenté une fois ; un nouveau 401 ré-armera
                     
                     # 🔥 Containers ré-résolus à CHAQUE tick (une frame rechargée/détachée change d'objet)
                     c_team = await _get_team_container(max_wait=8 if time.time() - last_browser_reload < 15 else 3)
@@ -2062,9 +2087,9 @@ async def run_session(start_time: float, restore: bool = True):
 
                     if time.time() - last_planning_time >= PLANNING_INTERVAL:
                         last_planning_time = time.time()
-                        await push_planning_to_worker()
+                        _spawn_bg("planning", push_planning_to_worker)
 
-                    if tick_count % 3 == 1:
+                    if tick_count % 3 == 1 or (INTERACTIONS_TS and time.time() - INTERACTIONS_TS > 20):
                         await refresh_interactions(c_team)
                         _attach_interactions(STATE["agents"])
 
@@ -2132,8 +2157,7 @@ async def run_session(start_time: float, restore: bool = True):
                             log.info(f"✅ Push Hub réussi (Tick #{tick_count})")
                             if time.time() - last_archive_time >= ARCHIVE_INTERVAL:
                                 last_archive_time = time.time()
-                                try: await archive_past_days(c_team)
-                                except Exception as e: log.error(f"❌ tl_archive: {str(e)[:80]}")
+                                _spawn_bg("archive", archive_past_days, c_team)
 
                     # 🔥 Reload auto de l'iframe Team (soft uniquement) : les skills modifiées
                     # par d'autres utilisateurs apparaissent sans attendre une action locale.
