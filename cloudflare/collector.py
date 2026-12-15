@@ -682,10 +682,15 @@ async def _automation_tick(c):
             if ok: AUTO_RT["consec_err"] = 0
             else: AUTO_RT["consec_err"] += 1
 
-            user_uuid = a.get("uuid") or ""
-            if ok and user_uuid and re.match(r'^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$', user_uuid, re.I):
+            user_uuid = (a.get("uuid") or "").strip()
+            if ok and not _is_uuid(user_uuid):
+                # Le scrape DOM laisse parfois uuid vide → résolution via state/re-scrape/cache API.
+                # Sans uuid, pas de PATCH presence→Ready : l'agent RESTE en Rejected et on boucle.
+                user_uuid = await _ensure_agent_uuid(a.get("name", ""), rid=f"auto-{agent_num}") or ""
+            if ok and _is_uuid(user_uuid):
                 await asyncio.sleep(1.0)
-                await _api_fetch(c, f"/agents/{user_uuid}/presence", "PATCH", {"presenceId": PRESENCE_READY_ID}, timeout=10, extra_headers=PRESENCE_HEADERS)
+                pr = await _api_fetch(c, f"/agents/{user_uuid}/presence", "PATCH", {"presenceId": PRESENCE_READY_ID}, timeout=10, extra_headers=PRESENCE_HEADERS)
+                AUTO_LOG.append({"t": datetime.now(PARIS_TZ).strftime("%H:%M:%S"), "agent": a.get("name", "?"), "action": "Présence → Ready", "ok": bool(pr.get("ok")), "detail": f"HTTP {pr.get('status')}"})
 
 # ═══════════════ SCRAPING & API ═══════════════
 def _iter_frames(page: Page):
