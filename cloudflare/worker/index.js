@@ -349,6 +349,10 @@ export class StateHub {
     // Timelines live : canal dédié (mémoire mise à jour à chaque push collector,
     // SQLite throttlée 60 s pour survivre à un redémarrage du DO).
     this.tlRaw = null; this.tlRestored = false; this.lastTlPersist = 0;
+    // Un dashboard qui lit GET /timelines marque une demande : le collector la
+    // découvre dans la réponse de son /push (sans requête supplémentaire) et
+    // passe les fetch Vonage en back-to-back tant que la demande est vivante.
+    this.tlNeededUntil = 0;
     // Files hors quota KV : commandes skills, ops Flash QS, config automation,
     // résultats de commandes. Persistées dans le stockage SQLite du DO.
     this.cmds = []; this.ops = []; this.autoCfg = null;
@@ -486,7 +490,7 @@ export class StateHub {
         }
         this._broadcast(raw);
       }
-      return json({ ok: true, ts: Date.now() }, 200, CORS);
+      return json({ ok: true, ts: Date.now(), tl_needed: Date.now() < this.tlNeededUntil }, 200, CORS);
     }
     if (url.pathname === "/state") {
       if (!this.raw) return json({ connected: false, stale: true, error: "no_state" }, 503, CORS);
@@ -611,6 +615,7 @@ export class StateHub {
       return json({ ok: true }, 200, CORS);
     }
     if (url.pathname === "/tl_live" && request.method === "GET") {
+      this.tlNeededUntil = Date.now() + 10000;   // demande vivante 10 s après le dernier poll dashboard
       if (!this.tlRaw) await this._restoreTl();
       if (!this.tlRaw) return json({ error: "no_timelines" }, 404, CORS);
       return new Response(this.tlRaw, { status: 200, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...CORS } });

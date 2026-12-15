@@ -2122,7 +2122,7 @@ function tlDependentTabVisible() {
   const as = document.getElementById('tab-assiduite');
   return (tl && !tl.classList.contains('hidden')) || (as && !as.classList.contains('hidden'));
 }
-setInterval(() => { if (tlDependentTabVisible()) fetchTimelinesLive(); }, 2000);
+setInterval(() => { if (tlDependentTabVisible()) fetchTimelinesLive(); }, 1000);
 
 // ─── WebSocket temps réel : le StateHub (Durable Object) pousse l'état à chaque tick collector ───
 let WS_OK = false, WS_RETRIES = 0;
