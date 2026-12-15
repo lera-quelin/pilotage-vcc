@@ -1865,7 +1865,7 @@ async function loadTimelines(force = false) {
   if (!TL_DATA) { if (tabVisible) el.innerHTML = TL_SPINNER + 'Chargement des timelines…</div>'; }
   else setTlBusy(true);
   try {
-    if (force || !STATE.agent_timelines) await fetchData(true);   // fetch async réel → l'animation est peinte
+    if (force || !STATE.agent_timelines) await fetchTimelinesLive();   // canal dédié : fetch direct du DO
     if (!STATE.agent_timelines) return;
     const data = STATE.agent_timelines;   // poussé par collector.py via le Worker (/state)
     if (data.error) { el.innerHTML = `<div class="text-[11px] text-rose-500 py-4">${data.error}</div>`; return; }
@@ -2034,7 +2034,8 @@ function showTab(name) {
   document.querySelectorAll(".tab-panel").forEach(p => p.classList.toggle("hidden", p.id !== "tab-" + name));
   try { history.replaceState(null, "", "#" + name); } catch (e) {}
   window.scrollTo({ top: 0 });
-  if (name === 'timelines') loadTimelines();   // rafraîchit à l'ouverture de l'onglet
+  if (name === 'timelines') { fetchTimelinesLive(); loadTimelines(); }   // fetch dédié + re-render à l'ouverture
+  else if (name === 'assiduite') fetchTimelinesLive();
 }
 document.querySelectorAll(".tab-btn").forEach(btn => { btn.onclick = () => showTab(btn.dataset.tab); });
 window.addEventListener("hashchange", () => showTab(location.hash.slice(1)));
@@ -2095,6 +2096,34 @@ async function fetchData(force = false) {
   }
 }
 
+// ─── Timelines : canal dédié (GET /timelines, mémoire du DO). Le WS ne transporte
+// plus les timelines (1-3 Mo) — on fetch à la demande, 2 s, quand un onglet en dépend
+// (Timelines ou Check assiduité) ; les onglets fermés ne consomment rien. ───
+let TL_FETCHING = false;
+async function fetchTimelinesLive() {
+  if (TL_FETCHING) return;
+  TL_FETCHING = true;
+  try {
+    const res = await fetch(API_BASE + "/timelines", { cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (!data || !Array.isArray(data.agents)) return;
+    const changed = !STATE.agent_timelines || STATE.agent_timelines.server_ts !== data.server_ts;
+    STATE.agent_timelines = data;
+    if (changed) {
+      const tlTab = document.getElementById('tab-timelines');
+      if (tlTab && !tlTab.classList.contains('hidden')) loadTimelines();
+    }
+  } catch (e) { /* indisponible : le prochain tick retentera */ }
+  finally { TL_FETCHING = false; }
+}
+function tlDependentTabVisible() {
+  const tl = document.getElementById('tab-timelines');
+  const as = document.getElementById('tab-assiduite');
+  return (tl && !tl.classList.contains('hidden')) || (as && !as.classList.contains('hidden'));
+}
+setInterval(() => { if (tlDependentTabVisible()) fetchTimelinesLive(); }, 1000);
+
 // ─── WebSocket temps réel : le StateHub (Durable Object) pousse l'état à chaque tick collector ───
 let WS_OK = false, WS_RETRIES = 0;
 function connectStateWS() {
@@ -2128,6 +2157,7 @@ fetchData();
 setInterval(() => { if (!WS_OK) fetchData(); }, 1000);   // fallback si WebSocket KO
 setInterval(() => { if (WS_OK) fetchData(); }, 30000);   // filet de sécurité si WebSocket OK
 connectStateWS();
+fetchTimelinesLive();   // préchauffe : timelines disponibles dès l'ouverture d'un onglet qui en dépend
 </script>
 
 <!-- ═══ Panneau d'automatisation des statuts ═══ -->
@@ -3005,6 +3035,6 @@ alertsLoad();
 setInterval(alertsTick, 3000);
 
 </script>
-<script src="assiduite.js?v=28"></script>
+<script src="assiduite.js?v=29"></script>
 </body>
 </html>

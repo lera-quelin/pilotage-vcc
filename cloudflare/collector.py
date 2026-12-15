@@ -518,6 +518,8 @@ def _auto_status() -> dict:
             "competencies": list(COMPETENCIES.keys()), "log": list(AUTO_LOG)[:40]}
 INTERACTIONS_TS = 0.0
 _HEAVY_LAST = {"perf": 0.0, "tl": 0.0, "dmt": 0.0, "auto": 0.0}   # dernier lancement des tâches lourdes
+_TL_PUSHED = {"data": None}   # dernière version de timelines poussée sur le canal dédié
+_TL_NEED = {"flag": False, "ts": 0.0}   # drapeau renvoyé par /push : un dashboard lit les timelines
 INTERACTIONS_MAX_AGE = 60.0   # fraîcheur max des interactions pour autoriser une action auto (s)
 _FORCE_REAUTH = False         # un 401 interactions → re-login au prochain tick (token API expiré)
 _BG_TASKS: dict[str, bool] = {}
@@ -1704,11 +1706,12 @@ async def archive_past_days(page):
         except Exception:
             pass
 
-async def fetch_timelines(page):
+async def fetch_timelines(page, force=False):
     """Identique pilot.py /agent_timelines : chronologies de TOUS les agents du dashboard.
-    Filtre LoggedOut sauf entre périodes de travail · pauses (Away ≠ Connexion) en jaune."""
+    Filtre LoggedOut sauf entre périodes de travail · pauses (Away ≠ Connexion) en jaune.
+    force=True → ignore le cache TTL (mode back-to-back : le spawn cadence déjà)."""
     now = time.time()
-    if now - _TL_CACHE["ts"] < _TL_TTL:
+    if not force and now - _TL_CACHE["ts"] < _TL_TTL:
         return _TL_CACHE["data"]
     starts = [_start_of_day_utc_iso(2), _start_of_day_utc_iso(1), _start_of_day_utc_iso()]
     today_prefix = starts[-1][:19]                # le summary (KPI "Aujourd'hui") reste borné à aujourd'hui
@@ -1796,14 +1799,48 @@ async def fetch_alerts(agents):
 
 async def push_to_worker(data, partial: bool = False):
     """partial=True → push d'état rapide (agents seulement) : le DO le diffuse mais ne le
-    sauvegarde pas (X-Partial: 1), pour ne pas écraser la restauration flash_qs complète."""
+    sauvegarde pas (X-Partial: 1), pour ne pas écraser la restauration flash_qs complète.
+    Retourne la réponse JSON du DO (dict) ou None : la réponse porte le drapeau
+    tl_needed (un dashboard lit les timelines) sans requête supplémentaire."""
     try:
         hdrs = {"Content-Type": "application/json", "X-API-Key": PUSH_KEY}
         if partial: hdrs["X-Partial"] = "1"
         async with httpx.AsyncClient(timeout=15) as c:
             r = await c.post(f"{WORKER_URL}/push", json=data, headers=hdrs)
+            if r.status_code != 200:
+                return None
+            try: return r.json()
+            except Exception: return {"ok": True}
+    except Exception:
+        return None
+
+def _note_tl_need(resp):
+    """Le /push (partiel ou complet) répond avec le drapeau tl_needed du DO."""
+    if resp and "tl_needed" in resp:
+        _TL_NEED["flag"] = bool(resp["tl_needed"])
+        _TL_NEED["ts"] = time.time()
+
+async def _quick_push_tick():
+    resp = await push_to_worker({
+        "agents": STATE["agents"], "queues": STATE["queues"], "globals": STATE["globals"],
+        "connected": True, "mode": "cloud", "server_ts": time.time(),
+        "last_agent_scrape": STATE["last_agent_scrape"],
+        "last_queue_scrape": STATE["last_queue_scrape"],
+        "partial": True,
+    }, partial=True)
+    _note_tl_need(resp)
+
+async def push_timelines_to_worker(data) -> bool:
+    """Canal dédié Timelines : POST /timelines → mémoire du DO (+ SQLite throttlée).
+    Hors WebSocket : le dashboard fetch GET /timelines à la demande (onglets
+    Timelines / assiduité, cadence 2 s) au lieu de recevoir 1-3 Mo dans chaque push."""
+    try:
+        async with httpx.AsyncClient(timeout=15) as c:
+            r = await c.post(f"{WORKER_URL}/timelines", json=data,
+                             headers={"Content-Type": "application/json", "X-API-Key": PUSH_KEY})
             return r.status_code == 200
-    except: return False
+    except Exception:
+        return False
 
 async def push_planning_to_worker() -> bool:
     """Télécharge les xlsx du planning (mois courant) depuis PLANNING_REPO et les pousse au Worker.
@@ -2114,13 +2151,24 @@ async def run_session(start_time: float, restore: bool = True):
                     # Le badge « Live » mesure le SCRAPE — il ne doit jamais attendre perf/timelines.
                     if time.time() - last_quick_push >= 1.0:
                         last_quick_push = time.time()
-                        asyncio.create_task(push_to_worker({
-                            "agents": STATE["agents"], "queues": STATE["queues"], "globals": STATE["globals"],
-                            "connected": True, "mode": "cloud", "server_ts": time.time(),
-                            "last_agent_scrape": STATE["last_agent_scrape"],
-                            "last_queue_scrape": STATE["last_queue_scrape"],
-                            "partial": True,
-                        }, partial=True))
+                        asyncio.create_task(_quick_push_tick())
+
+                    # 🔥 Canal dédié Timelines : chaque nouvelle version produite par un
+                    # fetch part vers le DO dans la seconde (mais JAMAIS dans le push
+                    # WebSocket — le dashboard la fetch à la demande).
+                    tls_now = _TL_CACHE.get("data")
+                    if tls_now and tls_now is not _TL_PUSHED["data"]:
+                        _TL_PUSHED["data"] = tls_now
+                        asyncio.create_task(push_timelines_to_worker(tls_now))
+
+                    # 🔥 Fetch Timelines back-to-back quand un dashboard affiche un onglet
+                    # qui en dépend (drapeau tl_needed renvoyé par /push) : une fetch Vonage
+                    # prend 10-20 s physiques, on enchaîne donc dès que la précédente finit —
+                    # c'est le maximum possible. Personne ne regarde → cadence 20 s.
+                    tl_gap = 0.0 if (_TL_NEED["flag"] and time.time() - _TL_NEED["ts"] < 15) else _TL_TTL
+                    if time.time() - _HEAVY_LAST["tl"] >= tl_gap:
+                        _HEAVY_LAST["tl"] = time.time()
+                        _spawn_bg("timelines", fetch_timelines, c_team, True)
 
                     FLASH_QS.update_from_queues(STATE["queues"])
                     _spawn_bg("dmt", FLASH_QS.refresh_dmt_from_api, c_team)
@@ -2138,16 +2186,12 @@ async def run_session(start_time: float, restore: bool = True):
                         _spawn_bg("auto", _automation_tick, c_team)
                         
                     if (time.time() - last_push_time >= PUSH_INTERVAL) or had_cmd or had_flash:
-                        # 🔥 Perf / Timelines : calculs lourds en tâches de fond (jusqu'à 16 pages × 15 s
-                        # quand l'API rame → c'était la cause des « Retard · 133s »). Push = caches.
+                        # 🔥 Perf : calculs lourds en tâche de fond (les timelines sont
+                        # gérées à part, plus haut, sur leur canal dédié).
                         if time.time() - _HEAVY_LAST["perf"] >= _PERF_TTL:
                             _HEAVY_LAST["perf"] = time.time()
                             _spawn_bg("perf", fetch_agent_perf, c_team)
-                        if time.time() - _HEAVY_LAST["tl"] >= _TL_TTL:
-                            _HEAVY_LAST["tl"] = time.time()
-                            _spawn_bg("timelines", fetch_timelines, c_team)
                         perf = _PERF_CACHE.get("data") or None
-                        tls = _TL_CACHE.get("data") or None
                         try: al = await fetch_alerts(STATE["agents"])
                         except Exception as e:
                             log.error(f"❌ alerts: {str(e)[:80]}"); al = None
@@ -2175,7 +2219,6 @@ async def run_session(start_time: float, restore: bool = True):
                             "last_agent_scrape": STATE["last_agent_scrape"],
                             "last_queue_scrape": STATE["last_queue_scrape"],
                             "agent_perf": perf,
-                            "agent_timelines": tls,
                             "alerts": al,
                             "automation": _auto_status(),
                             "flash_qs": FLASH_QS.get_state(),
@@ -2189,7 +2232,9 @@ async def run_session(start_time: float, restore: bool = True):
                                 "manual": FLASH_QS.manual
                             }
                         }
-                        if await push_to_worker(push_data):
+                        full_resp = await push_to_worker(push_data)
+                        _note_tl_need(full_resp)
+                        if full_resp:
                             last_push_time = time.time()
                             log.info(f"✅ Push Hub réussi (Tick #{tick_count})")
                             if time.time() - last_archive_time >= ARCHIVE_INTERVAL:
