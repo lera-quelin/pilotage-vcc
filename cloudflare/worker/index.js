@@ -100,12 +100,13 @@ export default {
       }
       try {
         const id = crypto.randomUUID().slice(0, 8);
-        await kvAppend(env, CMDS_KEY, { id, agent: body.agent, changes: body.changes, ts: Date.now() });
-        notifyHub(env);
+        // File de commandes portée par le DO (mémoire + stockage DO) : fonctionne
+        // même quand le quota d'écritures KV du jour est épuisé.
+        const r = await hubPost(env, "/cmd", { id, agent: body.agent, changes: body.changes, ts: Date.now() });
+        if (!r.ok) throw new Error("hub /cmd status " + r.status);
         return json({ id, queued: true }, 200, CORS);
       } catch (e) {
-        // Une erreur KV (quota…) ne doit plus être masquée en "bad json"
-        return json({ error: "kv_error", detail: String(e).slice(0, 120) }, 500, CORS);
+        return json({ error: "hub_error", detail: String(e).slice(0, 120) }, 500, CORS);
       }
     }
 
@@ -114,13 +115,11 @@ export default {
       const id = url.searchParams.get("id") || "";
       if (!id) return json({ error: "missing id" }, 400, CORS);
       for (let i = 0; i < 25; i++) {
-        const raw = await env.STATE_KV.get("res:" + id);
-        if (raw) {
-          await env.STATE_KV.delete("res:" + id);
-          let result = raw;
-          try { result = JSON.parse(raw); } catch (e) { /* texte brut */ }
-          return json({ status: "done", result }, 200, CORS);
-        }
+        try {
+          const r = await hubFetch(env, "/result?id=" + encodeURIComponent(id));
+          const data = await r.json().catch(() => null);
+          if (data && data.status === "done") return json(data, 200, CORS);
+        } catch (e) { /* DO momentanément indisponible : on réessaie */ }
         await sleep(1000);
       }
       return json({ status: "timeout" }, 200, CORS);
@@ -145,22 +144,43 @@ export default {
       }
 
       // GET /pull : commandes + ops en attente (consommées par le collector)
+      // File principale = DO (mémoire + stockage DO, hors quota KV) ; KV = fallback
+      // pour consommer les vieilles files écrites avant la migration.
       if (path === "/pull" && request.method === "GET") {
-        const [cmds, flash_ops, automationRaw] = await Promise.all([
-          kvTakeAll(env, CMDS_KEY),
-          kvTakeAll(env, OPS_KEY),
-          env.STATE_KV.get("vcc_automation_cfg"),
-        ]);
-        let automation_cfg = null;
-        try { automation_cfg = JSON.parse(automationRaw || "null"); } catch (e) {}
+        let cmds = [], flash_ops = [], automation_cfg = null;
+        try {
+          const r = await hubFetch(env, "/drain");
+          const hub = await r.json();
+          cmds = Array.isArray(hub.cmds) ? hub.cmds : [];
+          flash_ops = Array.isArray(hub.flash_ops) ? hub.flash_ops : [];
+          automation_cfg = hub.automation_cfg || null;
+        } catch (e) { /* DO indisponible : fallback KV */ }
+        if (!cmds.length && !flash_ops.length) {
+          const [kc, ko, automationRaw] = await Promise.all([
+            kvTakeAll(env, CMDS_KEY),
+            kvTakeAll(env, OPS_KEY),
+            env.STATE_KV.get("vcc_automation_cfg"),
+          ]);
+          if (!cmds.length) cmds = kc;
+          if (!flash_ops.length) flash_ops = ko;
+          if (automation_cfg == null) {
+            try { automation_cfg = JSON.parse(automationRaw || "null"); } catch (e) {}
+          }
+        }
         return json({ cmds, flash_ops, automation_cfg }, 200, CORS);
       }
 
-      // POST /cmdresult : résultat d'une commande exécutée
+      // POST /cmdresult : résultat d'une commande exécutée (stocké dans le DO,
+      // lu par le dashboard via /action_batch/result → fonctionne hors quota KV)
       if (path === "/cmdresult" && request.method === "POST") {
         const body = await request.json().catch(() => null);
         if (!body || !body.id) return json({ error: "bad body" }, 400, CORS);
-        await env.STATE_KV.put("res:" + body.id, JSON.stringify(body.result || { ok: false }), { expirationTtl: RES_TTL });
+        try {
+          const r = await hubPost(env, "/result", { id: body.id, result: body.result || { ok: false } });
+          if (!r.ok) throw new Error("hub /result status " + r.status);
+        } catch (e) {
+          try { await env.STATE_KV.put("res:" + body.id, JSON.stringify(body.result || { ok: false }), { expirationTtl: RES_TTL }); } catch (e2) {}
+        }
         return json({ ok: true }, 200, CORS);
       }
     }
@@ -171,8 +191,13 @@ export default {
     if (path === "/automation" && request.method === "POST") {
       const body = await request.json().catch(() => null);
       if (!body || typeof body !== "object") return json({ error: "bad body" }, 400, CORS);
-      await env.STATE_KV.put("vcc_automation_cfg", JSON.stringify(body));
-      notifyHub(env);
+      try {
+        const r = await hubPost(env, "/autocfg", body);
+        if (!r.ok) throw new Error("hub /autocfg status " + r.status);
+      } catch (e) {
+        return json({ error: "hub_error", detail: String(e).slice(0, 120) }, 500, CORS);
+      }
+      try { await env.STATE_KV.put("vcc_automation_cfg", JSON.stringify(body)); } catch (e) { /* quota : le DO porte la config */ }
       return json({ ok: true }, 200, CORS);
     }
 
@@ -180,27 +205,27 @@ export default {
     if (path === "/flash_qs/manual" && request.method === "POST") {
       const b = await request.json().catch(() => null);
       if (!b || !b.comp || b.creneau_idx === undefined || !b.field) return json({ error: "bad body" }, 400, CORS);
-      await kvAppend(env, OPS_KEY, { op: "set", comp: b.comp, creneau_idx: b.creneau_idx, field: b.field, value: b.value }); notifyHub(env);
+      await hubOp(env, { op: "set", comp: b.comp, creneau_idx: b.creneau_idx, field: b.field, value: b.value });
       return json({ ok: true }, 200, CORS);
     }
 
     // DELETE /flash_qs/manual : supprime un override {comp, creneau_idx, field?}
     if (path === "/flash_qs/manual" && request.method === "DELETE") {
       const b = await request.json().catch(() => ({}));
-      await kvAppend(env, OPS_KEY, { op: "clear", comp: b.comp, creneau_idx: b.creneau_idx, field: b.field || null }); notifyHub(env);
+      await hubOp(env, { op: "clear", comp: b.comp, creneau_idx: b.creneau_idx, field: b.field || null });
       return json({ ok: true }, 200, CORS);
     }
 
     // POST /flash_qs/clear_all_manual : efface toutes les saisies manuelles
     if (path === "/flash_qs/clear_all_manual" && request.method === "POST") {
-      await kvAppend(env, OPS_KEY, { op: "clear_all" }); notifyHub(env);
+      await hubOp(env, { op: "clear_all" });
       return json({ ok: true, cleared_count: 0 }, 200, CORS);
     }
 
     // POST /flash_qs/reset_all : RESET COMPLET — efface snapshots + cumuls + manuel + cache KV
     // Utilisé pour repartir à zéro quand les données d'hier persistent dans le dashboard
     if (path === "/flash_qs/reset_all" && request.method === "POST") {
-      await kvAppend(env, OPS_KEY, { op: "reset_all" }); notifyHub(env);
+      await hubOp(env, { op: "reset_all" });
       return json({ ok: true, message: "Reset complet transmis au collector" }, 200, CORS);
     }
 
@@ -208,13 +233,13 @@ export default {
     if (path === "/flash_qs/prev_capa" && request.method === "POST") {
       const b = await request.json().catch(() => null);
       if (!b) return json({ error: "bad body" }, 400, CORS);
-      await kvAppend(env, OPS_KEY, { op: "prev_capa", previsions: b.previsions || null, capacitaire: b.capacitaire || null }); notifyHub(env);
+      await hubOp(env, { op: "prev_capa", previsions: b.previsions || null, capacitaire: b.capacitaire || null });
       return json({ ok: true }, 200, CORS);
     }
 
     // POST /flash_qs/reload : recharge les prévisions depuis le fichier
     if (path === "/flash_qs/reload" && request.method === "POST") {
-      await kvAppend(env, OPS_KEY, { op: "reload" }); notifyHub(env);
+      await hubOp(env, { op: "reload" });
       return json({ ok: true }, 200, CORS);
     }
 
@@ -234,21 +259,19 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Ajout à une file KV (lecture → modification → écriture).
 // Pas d'écriture au-delà de la capacité : les plus anciennes sont retirées.
-async function kvAppend(env, key, item, cap = 50) {
-  let arr = [];
-  try { arr = JSON.parse((await env.STATE_KV.get(key)) || "[]"); } catch (e) { arr = []; }
-  if (!Array.isArray(arr)) arr = [];
-  arr.push(item);
-  if (arr.length > cap) arr = arr.slice(-cap);
-  await env.STATE_KV.put(key, JSON.stringify(arr));
+// Transmet une requête au Durable Object StateHub (files cmd/op/résultats hors quota KV)
+async function hubFetch(env, path, init) {
+  return env.STATE_HUB.get(env.STATE_HUB.idFromName("hub")).fetch("https://hub" + path, init);
 }
 
+async function hubPost(env, path, item) {
+  return hubFetch(env, path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(item) });
+}
 
-// 🔥 Réveille le collector (WebSocket StateHub) après écriture d'une commande/op/réglage
-async function notifyHub(env) {
-  try {
-    await env.STATE_HUB.get(env.STATE_HUB.idFromName("hub")).fetch("https://hub/notify");
-  } catch (e) { /* non bloquant : le collector a aussi son pull de secours */ }
+// Op Flash QS → file du DO (lève si le DO échoue → 400/500 explicite côté dashboard)
+async function hubOp(env, op) {
+  const r = await hubPost(env, "/op", op);
+  if (!r.ok) throw new Error("hub /op status " + r.status);
 }
 
 // Consomme une file KV. Pas d'écriture si vide (préservation du quota KV gratuit).
@@ -256,7 +279,7 @@ async function kvTakeAll(env, key) {
   let arr = [];
   try { arr = JSON.parse((await env.STATE_KV.get(key)) || "[]"); } catch (e) { arr = []; }
   if (!Array.isArray(arr)) arr = [];
-  if (arr.length) await env.STATE_KV.put(key, "[]");
+  if (arr.length) { try { await env.STATE_KV.put(key, "[]"); } catch (e) { /* quota : les items ont été lus */ } }
   return arr;
 }
 
@@ -269,12 +292,37 @@ export class StateHub {
   constructor(state, env) {
     this.state = state; this.env = env;
     this.raw = null; this.restored = false; this.lastPersist = 0;
+    // Files hors quota KV : commandes skills, ops Flash QS, config automation,
+    // résultats de commandes. Persistées dans le stockage SQLite du DO.
+    this.cmds = []; this.ops = []; this.autoCfg = null;
+    this.results = new Map();
+    this.queuesRestored = false;
   }
   async _restore() {
     if (this.restored) return;
     this.restored = true;
     if (this.raw) return;
     try { this.raw = await this.env.STATE_KV.get(KV_KEY, "text"); } catch (e) { this.raw = null; }
+  }
+  async _restoreQueues() {
+    if (this.queuesRestored) return;
+    this.queuesRestored = true;
+    try {
+      const saved = await this.state.storage.get("queues");
+      if (saved && typeof saved === "object") {
+        this.cmds = Array.isArray(saved.cmds) ? saved.cmds : [];
+        this.ops = Array.isArray(saved.ops) ? saved.ops : [];
+        this.autoCfg = saved.autoCfg || null;
+      }
+    } catch (e) { /* stockage indisponible : files en mémoire seule */ }
+  }
+  async _saveQueues() {
+    try {
+      await this.state.storage.put("queues", { cmds: this.cmds, ops: this.ops, autoCfg: this.autoCfg });
+    } catch (e) { /* toléré : la mémoire du DO suffit si le storage échoue */ }
+  }
+  _wakeCollector() {
+    for (const ws of this.state.getWebSockets("collector")) { try { ws.send('{"type":"wake"}'); } catch (e) {} }
   }
   async _persist(raw) {
     const now = Date.now();
@@ -307,8 +355,60 @@ export class StateHub {
       });
     }
     if (url.pathname === "/notify") {
-      for (const ws of this.state.getWebSockets("collector")) { try { ws.send('{"type":"wake"}'); } catch (e) {} }
+      this._wakeCollector();
       return json({ ok: true }, 200, CORS);
+    }
+    // ─── Files hors quota KV (commandes skills, ops Flash QS, automation) ───
+    if (url.pathname === "/cmd" && request.method === "POST") {
+      const item = await request.json().catch(() => null);
+      if (!item || !item.agent || !Array.isArray(item.changes)) return json({ error: "bad body" }, 400, CORS);
+      await this._restoreQueues();
+      this.cmds.push(item);
+      if (this.cmds.length > 50) this.cmds = this.cmds.slice(-50);
+      await this._saveQueues();
+      this._wakeCollector();
+      return json({ ok: true, queued: this.cmds.length }, 200, CORS);
+    }
+    if (url.pathname === "/op" && request.method === "POST") {
+      const item = await request.json().catch(() => null);
+      if (!item || !item.op) return json({ error: "bad body" }, 400, CORS);
+      await this._restoreQueues();
+      this.ops.push(item);
+      if (this.ops.length > 100) this.ops = this.ops.slice(-100);
+      await this._saveQueues();
+      this._wakeCollector();
+      return json({ ok: true, queued: this.ops.length }, 200, CORS);
+    }
+    if (url.pathname === "/autocfg" && request.method === "POST") {
+      const cfg = await request.json().catch(() => null);
+      if (!cfg || typeof cfg !== "object") return json({ error: "bad body" }, 400, CORS);
+      await this._restoreQueues();
+      this.autoCfg = cfg;
+      await this._saveQueues();
+      this._wakeCollector();
+      return json({ ok: true }, 200, CORS);
+    }
+    if (url.pathname === "/drain" && request.method === "GET") {
+      await this._restoreQueues();
+      const out = { cmds: this.cmds, flash_ops: this.ops, automation_cfg: this.autoCfg };
+      this.cmds = []; this.ops = [];
+      await this._saveQueues();
+      return json(out, 200, CORS);
+    }
+    // ─── Résultats de commandes (éphémères, mémoire du DO) ───
+    if (url.pathname === "/result" && request.method === "POST") {
+      const b = await request.json().catch(() => null);
+      if (!b || !b.id) return json({ error: "bad body" }, 400, CORS);
+      const now = Date.now();
+      for (const [k, v] of this.results) { if (now - v.ts > 120000) this.results.delete(k); }
+      this.results.set(String(b.id), { result: b.result || { ok: false }, ts: now });
+      return json({ ok: true }, 200, CORS);
+    }
+    if (url.pathname === "/result" && request.method === "GET") {
+      const entry = this.results.get(url.searchParams.get("id") || "");
+      if (!entry) return json({ status: "waiting" }, 200, CORS);
+      this.results.delete(String(url.searchParams.get("id")));
+      return json({ status: "done", result: entry.result }, 200, CORS);
     }
     if (url.pathname === "/ws" || url.pathname === "/state/ws") {
       if (request.headers.get("Upgrade") !== "websocket") return json({ error: "expected_websocket" }, 426, CORS);
