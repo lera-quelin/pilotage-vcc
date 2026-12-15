@@ -416,7 +416,11 @@ export class StateHub {
       const raw = await request.text();
       if (raw && raw.length > 2) {
         this.raw = raw;
-        try { this.state.waitUntil(this._persist(raw)); } catch (e) { await this._persist(raw); }
+        // Push partiel (état agents rapide, X-Partial: 1) : diffusé mais PAS persisté —
+        // la sauvegarde SQLite doit rester un push complet (flash_qs_internal inclus).
+        if (request.headers.get("X-Partial") !== "1") {
+          try { this.state.waitUntil(this._persist(raw)); } catch (e) { await this._persist(raw); }
+        }
         this._broadcast(raw);
       }
       return json({ ok: true, ts: Date.now() }, 200, CORS);
