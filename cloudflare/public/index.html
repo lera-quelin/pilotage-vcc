@@ -2039,15 +2039,10 @@ function noteFreshness(s) {
   if (s.last_queue_scrape) LIVE.lastQueueScrape = s.last_queue_scrape * 1000;
 }
 
-async function fetchData(force = false) {
-  if (isFetching && !force) return;
-  isFetching = true;
-  try {
-    const res = await fetch(API_BASE + "/state", { cache: "no-store" });
-    if (!res.ok) throw new Error("HTTP " + res.status);
-    const s = await res.json();
-    noteFreshness(s);
-    STATE.agents  = s.agents  || STATE.agents;
+function applyState(s) {
+  if (!s) return;
+  noteFreshness(s);
+  STATE.agents  = s.agents  || STATE.agents;
     STATE.queues  = s.queues  || STATE.queues;
     STATE.globals = s.globals || STATE.globals;
     STATE.mode    = s.mode || STATE.mode;
@@ -2071,11 +2066,32 @@ async function fetchData(force = false) {
     if (m) m.textContent = STATE.mode;
     paintLive();
     render();
+}
+
+async function fetchData(force = false) {
+  if (isFetching && !force) return;
+  isFetching = true;
+  try {
+    const res = await fetch(API_BASE + "/state", { cache: "no-store" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    applyState(await res.json());
   } catch (e) {
     console.error("Erreur fetch Worker:", e);
   } finally {
     isFetching = false;
   }
+}
+
+// ─── WebSocket temps réel : le StateHub (Durable Object) pousse l'état à chaque tick collector ───
+let WS_OK = false, WS_RETRIES = 0;
+function connectStateWS() {
+  try {
+    const ws = new WebSocket(API_BASE.replace(/^http/, "ws") + "/state/ws");
+    ws.onopen = () => { WS_OK = true; WS_RETRIES = 0; };
+    ws.onmessage = (ev) => { try { applyState(JSON.parse(ev.data)); } catch (e) {} };
+    ws.onerror = () => { WS_OK = false; };
+    ws.onclose = () => { WS_OK = false; WS_RETRIES++; setTimeout(connectStateWS, Math.min(10000, 1000 * WS_RETRIES)); };
+  } catch (e) { setTimeout(connectStateWS, 5000); }
 }
 
 function paintLive() {
@@ -2096,7 +2112,9 @@ setInterval(paintLive, 1000);
 
 // Polling du Worker (le KV est poussé par collector.py toutes les PUSH_INTERVAL secondes)
 fetchData();
-setInterval(fetchData, 1000);
+setInterval(() => { if (!WS_OK) fetchData(); }, 1000);   // fallback si WebSocket KO
+setInterval(() => { if (WS_OK) fetchData(); }, 30000);   // filet de sécurité si WebSocket OK
+connectStateWS();
 </script>
 
 <!-- ═══ Panneau d'automatisation des statuts ═══ -->

@@ -24,13 +24,15 @@ import httpx
 VONAGE_USER = os.environ.get("VONAGE_USER") or ""
 VONAGE_PASS = os.environ.get("VONAGE_PASS") or ""
 WORKER_URL = os.environ.get("CLOUDFLARE_API_URL") or ""
+WS_WAKE: asyncio.Event = asyncio.Event()   # réveil instantané des commandes via WebSocket
 PUSH_KEY = os.environ.get("PUSH_API_KEY") or ""
 TICK_INTERVAL = float(os.environ.get("TICK_INTERVAL", "1"))
 MAX_RUNTIME_S = int(os.environ.get("MAX_RUNTIME_S", "17400"))
 # 🔥 Temps réel : push quasi à chaque tick (limite KV ignorée volontairement)
 PUSH_INTERVAL = float(os.environ.get("PUSH_INTERVAL", "2"))
-# Tirage des commandes du dashboard (skills, réglages) : réaction < ~2 s
-PULL_INTERVAL = float(os.environ.get("PULL_INTERVAL", "1"))
+# Tirage des commandes du dashboard : secours uniquement — le WebSocket StateHub
+# réveille le collector instantanément à chaque commande (PULL_INTERVAL ≠ latence réelle)
+PULL_INTERVAL = float(os.environ.get("PULL_INTERVAL", "60"))
 # 🔥 Rechargement de l'iframe Team toutes les 5 s : les skills modifiées par
 # quelqu'un d'autre dans l'admin apparaissent sans attendre notre propre action
 BROWSER_RELOAD_INTERVAL = float(os.environ.get("BROWSER_RELOAD_INTERVAL", "5"))
@@ -2018,7 +2020,8 @@ async def run_session(start_time: float, restore: bool = True):
 
                     # 🔥 Commandes du dashboard en ligne (skills, réglages) + réglages distants
                     had_cmd = False; had_flash = False
-                    if time.time() - last_pull_time >= PULL_INTERVAL:
+                    if WS_WAKE.is_set() or time.time() - last_pull_time >= PULL_INTERVAL:
+                        WS_WAKE.clear()
                         last_pull_time = time.time()
                         pulled = await pull_from_worker()
                         had_cmd, had_flash = await process_commands(pulled or {})
@@ -2151,9 +2154,36 @@ async def run_session(start_time: float, restore: bool = True):
         try: await push_to_worker({"connected": False, "last_agent_scrape": time.time()})
         except: pass
 
+
+async def cmd_ws_loop():
+    """WebSocket StateHub : réveil instantané quand une commande/op arrive (dashboard).
+    Reconnexion auto avec backoff ; le pull périodique (PULL_INTERVAL) reste le filet de secours."""
+    ws_url = WORKER_URL.replace("http://", "ws://").replace("https://", "wss://").rstrip("/") + "/state/ws?role=collector"
+    backoff = 2.0
+    while True:
+        try:
+            import websockets
+        except ImportError:
+            log.warning("[CMD-WS] lib websockets absente — pull périodique uniquement")
+            return
+        try:
+            async with websockets.connect(ws_url, additional_headers={"X-API-Key": PUSH_KEY},
+                                          open_timeout=10, ping_interval=20, ping_timeout=20) as ws:
+                log.info("[CMD-WS] ✅ connecté — commandes en réveil instantané")
+                backoff = 2.0
+                async for _msg in ws:
+                    WS_WAKE.set()
+        except asyncio.CancelledError:
+            return
+        except Exception as e:
+            log.warning("[CMD-WS] KO (%s) — reconnexion dans %.0fs", str(e)[:80], backoff)
+            await asyncio.sleep(backoff)
+            backoff = min(30.0, backoff * 2)
+
 async def main():
     """Boucle externe : si la frame est irrécupérable, on ferme tout et on repart du login."""
     start_time = time.time(); restarts = 0
+    ws_task = asyncio.create_task(cmd_ws_loop())
     while time.time() - start_time < MAX_RUNTIME_S:
         try:
             await run_session(start_time, restore=(restarts == 0))
