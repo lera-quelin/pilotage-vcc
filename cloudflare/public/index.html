@@ -2184,7 +2184,7 @@ function autoRender(force) {
   const comps = (AUTO.competencies || []).map(k =>
     `<label class="inline-flex items-center gap-1.5 px-2 py-1 rounded-md border border-slate-200 text-[11px] font-bold cursor-pointer ${c.competencies.includes(k) ? "bg-slate-900 text-white" : "bg-white"}">
        <input type="checkbox" class="auto-comp hidden" value="${k}" ${c.competencies.includes(k) ? "checked" : ""}>${k}</label>`).join(" ");
-  const logRows = (AUTO.log || []).slice(0, 15).map(l =>
+  const logRows = (AUTO.log || []).slice(-15).reverse().map(l =>
     `<tr class="border-t border-slate-100"><td class="py-1 pr-2 text-slate-400">${esc(l.t)}</td><td class="py-1 pr-2 font-semibold text-slate-800">${esc(l.agent)}</td>
      <td class="py-1 pr-2">${esc(l.action)}</td><td class="py-1 ${l.ok ? "text-emerald-600" : "text-red-600"} font-bold">${l.ok ? "✓" : "✗"} <span class="font-normal text-slate-500">${esc(l.detail)}</span></td></tr>`).join("")
     || `<tr><td class="py-3 text-slate-400" colspan="4">Aucune action pour l'instant</td></tr>`;

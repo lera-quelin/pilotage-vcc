@@ -655,7 +655,7 @@ async def _automation_tick(c):
             r = await _api_fetch(c, path, "POST", None, timeout=10, extra_headers={"accept": "application/vnd.newvoicemedia.v5+json"})
             ok, status = bool(r.get("ok")), r.get("status")
             acts.append(now); budget -= 1
-            AUTO_LOG.append({"t": time.strftime("%H:%M:%S"), "agent": a.get("name", "?"), "action": f"Release ({kind})", "ok": ok, "detail": f"HTTP {status}"})
+            AUTO_LOG.append({"t": datetime.now(PARIS_TZ).strftime("%H:%M:%S"), "agent": a.get("name", "?"), "action": f"Release ({kind})", "ok": ok, "detail": f"HTTP {status}"})
             _auto_backoff(key, ok, now)
             if ok: AUTO_RT["consec_err"] = 0
             else: AUTO_RT["consec_err"] += 1
