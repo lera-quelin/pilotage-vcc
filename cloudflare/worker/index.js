@@ -28,10 +28,11 @@ export default {
       if (path === "/push" && request.headers.get("X-API-Key") !== env.PUSH_API_KEY) {
         return json({ error: "unauthorized" }, 401, CORS);
       }
-      const hubPath = path === "/state/ws" ? "/ws" : path;
+      // ⚠️ On passe la requête ORIGINALE au DO : une requête d'upgrade WebSocket
+      // ne peut pas être copiée (new Request) — le handshake cassait, ce qui
+      // polluait les connexions Edge (ERR_CONNECTION_CLOSED, bodies vides → "bad json").
       try {
-        return await env.STATE_HUB.get(env.STATE_HUB.idFromName("hub"))
-          .fetch(new Request("https://hub" + hubPath + url.search, request));
+        return await env.STATE_HUB.get(env.STATE_HUB.idFromName("hub")).fetch(request);
       } catch (e) {
         return json({ error: "hub_error", message: String(e) }, 500, CORS);
       }
@@ -298,7 +299,7 @@ export class StateHub {
       for (const ws of this.state.getWebSockets("collector")) { try { ws.send('{"type":"wake"}'); } catch (e) {} }
       return json({ ok: true }, 200, CORS);
     }
-    if (url.pathname === "/ws") {
+    if (url.pathname === "/ws" || url.pathname === "/state/ws") {
       if (request.headers.get("Upgrade") !== "websocket") return json({ error: "expected_websocket" }, 426, CORS);
       const pair = new WebSocketPair();
       const role = url.searchParams.get("role") === "collector" ? "collector" : "dash";
