@@ -1566,7 +1566,7 @@ async function applyChanges() {
     });
     const data = await res.json();
     if (res.ok) { toast(`Mise à jour en cours…`, "info", 3000); closeModal(); }
-    else toast(`Erreur: ${data.error}`, "err");
+    else toast(`Erreur: ${data.error}${data.detail ? " — " + data.detail : ""}${data.head !== undefined ? ` [${data.len}o: ${data.head}]` : ""}`, "err", 8000);
   } catch (e) { toast(`Erreur réseau: ${e.message}`, "err"); }
 }
 

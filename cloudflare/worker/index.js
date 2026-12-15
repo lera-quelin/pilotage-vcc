@@ -86,16 +86,26 @@ export default {
 
     // ─── POST /action_batch (Dashboard : commande de modification de skills) ───
     if (path === "/action_batch" && request.method === "POST") {
+      let rawBody = "";
+      let body = null;
       try {
-        const body = await request.json();
-        if (!body || !body.agent || !Array.isArray(body.changes)) {
-          return json({ error: "bad body" }, 400, CORS);
-        }
+        rawBody = await request.text();
+        body = JSON.parse(rawBody);
+      } catch (e) {
+        // Diagnostic : on renvoie ce qui est réellement arrivé (longueur + début du body)
+        return json({ error: "bad json", detail: String(e).slice(0, 80), len: rawBody.length, head: rawBody.slice(0, 120) }, 400, CORS);
+      }
+      if (!body || !body.agent || !Array.isArray(body.changes)) {
+        return json({ error: "bad body", len: rawBody.length, head: rawBody.slice(0, 120) }, 400, CORS);
+      }
+      try {
         const id = crypto.randomUUID().slice(0, 8);
-        await kvAppend(env, CMDS_KEY, { id, agent: body.agent, changes: body.changes, ts: Date.now() }); notifyHub(env);
+        await kvAppend(env, CMDS_KEY, { id, agent: body.agent, changes: body.changes, ts: Date.now() });
+        notifyHub(env);
         return json({ id, queued: true }, 200, CORS);
       } catch (e) {
-        return json({ error: "bad json" }, 400, CORS);
+        // Une erreur KV (quota…) ne doit plus être masquée en "bad json"
+        return json({ error: "kv_error", detail: String(e).slice(0, 120) }, 500, CORS);
       }
     }
 
@@ -273,8 +283,9 @@ export class StateHub {
     try { await this.env.STATE_KV.put(KV_KEY, raw); } catch (e) { /* quota : retenter au prochain push */ }
   }
   _broadcast(raw) {
+    // 🔥 Les dashboards reçoivent l'état ; le collector n'est réveillé QUE par
+    // /notify (commande/op écrite) — pas à chaque push, sinon /pull tourne à 2 s.
     for (const ws of this.state.getWebSockets("dash")) { try { ws.send(raw); } catch (e) {} }
-    for (const ws of this.state.getWebSockets("collector")) { try { ws.send('{"type":"wake"}'); } catch (e) {} }
   }
   async fetch(request) {
     const url = new URL(request.url);
