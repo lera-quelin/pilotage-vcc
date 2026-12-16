@@ -37,7 +37,7 @@ PUSH_INTERVAL = float(os.environ.get("PUSH_INTERVAL", "2"))
 PULL_INTERVAL = float(os.environ.get("PULL_INTERVAL", "60"))
 # 🔥 Rechargement de l'iframe Team toutes les 5 s : les skills modifiées par
 # quelqu'un d'autre dans l'admin apparaissent sans attendre notre propre action
-BROWSER_RELOAD_INTERVAL = float(os.environ.get("BROWSER_RELOAD_INTERVAL", "300"))
+BROWSER_RELOAD_INTERVAL = float(os.environ.get("BROWSER_RELOAD_INTERVAL", "20"))
 # Archive des timelines des jours passés : suffit à quelques minutes
 ARCHIVE_INTERVAL = float(os.environ.get("ARCHIVE_INTERVAL", "300"))
 # Planning assiduité : xlsx téléchargés du dépôt de données et poussés au Worker
