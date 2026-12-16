@@ -520,6 +520,7 @@ INTERACTIONS_TS = 0.0
 _HEAVY_LAST = {"perf": 0.0, "tl": 0.0, "dmt": 0.0, "auto": 0.0}   # dernier lancement des tâches lourdes
 _TL_PUSHED = {"data": None}   # dernière version de timelines poussée sur le canal dédié
 _TL_NEED = {"flag": False, "ts": 0.0}   # drapeau renvoyé par /push : un dashboard lit les timelines
+_TL_BACKOFF = {"until": 0.0}   # pause avant le prochain fetch : +2 s après un succès, +10 s après un échec
 INTERACTIONS_MAX_AGE = 60.0   # fraîcheur max des interactions pour autoriser une action auto (s)
 _FORCE_REAUTH = False         # un 401 interactions → re-login au prochain tick (token API expiré)
 _BG_TASKS: dict[str, bool] = {}
@@ -1622,6 +1623,8 @@ async def _tl_fetch_day(page, start_d: str) -> tuple[list, str]:
             break
         items_d.extend(r["data"].get("items") or []); meta = r["data"].get("meta") or {}
         if pg >= int(meta.get("pageCount", 1) or 1): break
+    if not err and pg >= 16 and int((meta or {}).get("pageCount", 1) or 1) > 16:
+        err = "cap 80k événements (16 pages)"   # troncature silencieuse → ne pas publier
     return items_d, err
 
 def _tl_events_for(items, today_prefix=None):
@@ -1737,6 +1740,15 @@ async def fetch_timelines(page, force=False):
     t_items, err2 = await _tl_fetch_day(page, starts[-1])
     if err2 and not api_error: api_error = err2
     all_items += t_items
+    if api_error:
+        # 🔥 Jamais de version tronquée sur le dash : une erreur de pagination
+        # (timeout, rate limit, 401, cap 80k) laisse des journées incomplètes →
+        # agents « déconnectés avant l'heure » et faux absents côté assiduité.
+        # On garde la dernière version complète ; le spawn retente après backoff.
+        _TL_BACKOFF["until"] = time.time() + 10.0
+        age = int(time.time() - _TL_CACHE["ts"]) if _TL_CACHE["ts"] else -1
+        log.warning("[AGENT-TIMELINES] fetch incomplet (%s) — version complète conservée (âge %d s), retry dans 10 s", api_error, age)
+        return _TL_CACHE["data"]
     by_agent = {}
     for it in all_items:
         aid = str(it.get("agentId") or "")
@@ -1751,9 +1763,10 @@ async def fetch_timelines(page, force=False):
         tl, sm = _tl_events_for(items, today_prefix)
         result.append({"agentId":aid,"name":name_map.get(aid, aid),"timeline":tl,"summary":sm})
     result.sort(key=lambda x: x["name"])
-    _TL_CACHE["data"] = {"agents": result, "server_ts": now, "total_events": len(all_items), "api_error": api_error, "start": starts[0]}
+    _TL_CACHE["data"] = {"agents": result, "server_ts": now, "total_events": len(all_items), "api_error": "", "start": starts[0]}
     _TL_CACHE["ts"] = now
-    log.info("[AGENT-TIMELINES] %d agents, %d events (error=%s)", len(result), len(all_items), api_error or "none")
+    _TL_BACKOFF["until"] = time.time() + 2.0   # petit souffle entre deux fetch back-to-back
+    log.info("[AGENT-TIMELINES] %d agents, %d events (error=none)", len(result), len(all_items))
     return _TL_CACHE["data"]
 
 async def fetch_alerts(agents):
@@ -2163,10 +2176,11 @@ async def run_session(start_time: float, restore: bool = True):
 
                     # 🔥 Fetch Timelines back-to-back quand un dashboard affiche un onglet
                     # qui en dépend (drapeau tl_needed renvoyé par /push) : une fetch Vonage
-                    # prend 10-20 s physiques, on enchaîne donc dès que la précédente finit —
-                    # c'est le maximum possible. Personne ne regarde → cadence 20 s.
+                    # prend 10-20 s physiques, on enchaîne dès que la précédente finit
+                    # (+2 s de souffle) — c'est le maximum possible. Personne ne regarde →
+                    # cadence 20 s. Un fetch échoué → backoff 10 s, version complète conservée.
                     tl_gap = 0.0 if (_TL_NEED["flag"] and time.time() - _TL_NEED["ts"] < 15) else _TL_TTL
-                    if time.time() - _HEAVY_LAST["tl"] >= tl_gap:
+                    if time.time() - _HEAVY_LAST["tl"] >= tl_gap and time.time() >= _TL_BACKOFF["until"]:
                         _HEAVY_LAST["tl"] = time.time()
                         _spawn_bg("timelines", fetch_timelines, c_team, True)
 
