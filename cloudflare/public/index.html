@@ -784,7 +784,7 @@
 // ═══════════════════════════════════════════════════════════════════
 const API_BASE = "https://pilotage-vcc.cnx-tmm.workers.dev";
 
-let STATE = { agents: [], queues: [], globals: {}, competency_skills: {}, all_skills: [] };
+let STATE = { agents: [], queues: [], globals: {}, competency_skills: {}, all_skills: [], mail_hist: null };
 let currentAgent = null;
 let currentAgentIdx = null;
 let changes = {};
@@ -2093,6 +2093,7 @@ function applyState(s) {
     if (Array.isArray(s.all_skills) && s.all_skills.length) STATE.all_skills = s.all_skills;
     if (s.flash_qs) STATE.flash_qs = s.flash_qs;
     if (s.flash_prev_capa) STATE.flash_prev_capa = s.flash_prev_capa;
+    if (s.mail_hist) STATE.mail_hist = s.mail_hist;   // historisation Case-SF par créneau, faite côté collector (continu 24/7)
     if (s.agent_perf) STATE.agent_perf = s.agent_perf;
     if (s.agent_timelines) {
       const changed = !STATE.agent_timelines || STATE.agent_timelines.server_ts !== s.agent_timelines.server_ts;
@@ -2738,10 +2739,23 @@ function sampleMailCreneaux() {
   b.backlog = Number(sf.currentlyWaiting) || 0;
   try { localStorage.setItem('mail_creneaux', JSON.stringify(s)); } catch(e) {}
 }
+function mailMergedBuckets(day) {
+  // Fusion des deux sources d'historisation : le COLLECTOR (continu 24/7, prioritaire —
+  // il voit les compteurs même quand aucun dashboard n'est ouvert) et le localStorage
+  // du navigateur (secours, utile si le collector a redémarré en cours de journée).
+  const lb = (() => { try { const s = JSON.parse(localStorage.getItem('mail_creneaux') || 'null'); return (s && s.date === day) ? (s.buckets || {}) : {}; } catch(e) { return {}; } })();
+  const mb = (STATE.mail_hist && STATE.mail_hist.date === day && STATE.mail_hist.buckets) || {};
+  const out = {};
+  for (let h = 8; h < 21; h++) {
+    const a = lb[h] || {}, b = mb[h] || {};
+    const src = ((b.recu || 0) >= (a.recu || 0)) ? b : a;
+    out[h] = { backlog: src.backlog, recu: src.recu, trait: src.trait };
+  }
+  return out;
+}
 function renderMailCreneaux() {
   const el = document.getElementById('flash-mail-creneaux'); if (!el) return;
-  let s; try { s = JSON.parse(localStorage.getItem('mail_creneaux') || 'null'); } catch(e) { s = null; }
-  const buckets = (s && s.buckets) || {};
+  const buckets = mailMergedBuckets(mailParisParts().day);
   const curH = mailParisParts().hour;
   const rows = []; let pRecu = 0, pTrait = 0, lastRecu = 0, lastTrait = 0, lastBacklog = null;
   for (let h = 8; h < 21; h++) {

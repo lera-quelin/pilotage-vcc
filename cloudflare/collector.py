@@ -483,6 +483,32 @@ HERE = Path(__file__).parent
 FLASH_QS = FlashQS(HERE / "flash_qs_prev.json", HERE / "flash_qs_manual.json", HERE / "flash_qs_snapshots.json")
 
 STATE: dict[str, Any] = {"agents": [], "queues": [], "globals": {}, "last_agent_scrape": 0.0, "last_queue_scrape": 0.0, "connected": False, "mode": "starting", "errors": []}
+_MAIL_HIST: dict[str, Any] = {"day": "", "buckets": {}}   # Case-SF par heure Paris : cumuls Offered/Answered (max vus) + dernier Backlog — poussé au DO chaque tick
+
+def _mail_hist_sample(sf: dict | None):
+    """Historise la file mails Case-SF par créneau horaire Paris (fenêtre 08h-21h).
+    Le widget « Media Type » expose des compteurs CUMULÉS sur le jour (Offered/Answered) :
+    on garde le max vu par heure (= valeur de fin de créneau, monotone) et la dernière
+    valeur de Backlog (instantanée). Tourné côté collector : continu 24/7, indépendant
+    du dashboard ouvert — les deltas par créneau sont calculés au rendu."""
+    if not sf:
+        return
+    now = datetime.now(PARIS_TZ)
+    hour = now.hour
+    if hour < 8 or hour >= 21:
+        return
+    day = now.strftime("%Y-%m-%d")
+    if _MAIL_HIST["day"] != day:
+        _MAIL_HIST["day"] = day
+        _MAIL_HIST["buckets"] = {}
+    b = _MAIL_HIST["buckets"].setdefault(str(hour), {"backlog": 0, "recu": 0, "trait": 0})
+    of = int(sf.get("offered") or 0); an = int(sf.get("answered") or 0)
+    if of > b["recu"]: b["recu"] = of
+    if an > b["trait"]: b["trait"] = an
+    b["backlog"] = int(sf.get("currentlyWaiting") or 0)
+
+def _mail_hist_payload() -> dict:
+    return {"day": _MAIL_HIST["day"], "buckets": {k: dict(v) for k, v in _MAIL_HIST["buckets"].items()}}
 TEAM_PAGE: Page | None = None
 RTA_PAGE_REF: list[Page] = []
 CONTAINER_CACHE: dict[str, tuple[Any, float]] = {}
@@ -1913,6 +1939,7 @@ def _note_tl_need(resp):
 async def _quick_push_tick():
     resp = await push_to_worker({
         "agents": STATE["agents"], "queues": STATE["queues"], "globals": STATE["globals"],
+        "mail_hist": _mail_hist_payload(),
         "connected": True, "mode": "cloud", "server_ts": time.time(),
         "last_agent_scrape": STATE["last_agent_scrape"],
         "last_queue_scrape": STATE["last_queue_scrape"],
@@ -2223,6 +2250,7 @@ async def run_session(start_time: float, restore: bool = True):
                     if rta.get("queues") or rta.get("globals"):
                         STATE["queues"] = rta["queues"]
                         STATE["globals"] = rta["globals"]
+                        _mail_hist_sample(rta["globals"].get("Case-SF"))
                         STATE["last_queue_scrape"] = time.time()
                         rta_fail = 0
                     else:
@@ -2306,6 +2334,7 @@ async def run_session(start_time: float, restore: bool = True):
                             "agents": STATE["agents"],
                             "queues": STATE["queues"],
                             "globals": STATE["globals"],
+                            "mail_hist": _mail_hist_payload(),
                             "connected": True,
                             "mode": "cloud",
                             "competency_skills": COMPETENCIES,
