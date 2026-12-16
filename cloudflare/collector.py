@@ -37,7 +37,7 @@ PUSH_INTERVAL = float(os.environ.get("PUSH_INTERVAL", "2"))
 PULL_INTERVAL = float(os.environ.get("PULL_INTERVAL", "60"))
 # 🔥 Rechargement de l'iframe Team toutes les 5 s : les skills modifiées par
 # quelqu'un d'autre dans l'admin apparaissent sans attendre notre propre action
-BROWSER_RELOAD_INTERVAL = float(os.environ.get("BROWSER_RELOAD_INTERVAL", "5"))
+BROWSER_RELOAD_INTERVAL = float(os.environ.get("BROWSER_RELOAD_INTERVAL", "300"))
 # Archive des timelines des jours passés : suffit à quelques minutes
 ARCHIVE_INTERVAL = float(os.environ.get("ARCHIVE_INTERVAL", "300"))
 # Planning assiduité : xlsx téléchargés du dépôt de données et poussés au Worker
@@ -876,8 +876,12 @@ async def refresh_team_dashboard(rid: str = "", hard: bool = False) -> bool:
 async def _auto_reload_team_iframe() -> bool:
     """Reload auto « soft » de l'iframe Team uniquement : jamais de goto complet.
     Si l'iframe n'est pas prête rapidement, on invalide simplement le container —
-    le tick suivant ré-acquiert, sans marteler le portail de navigations."""
+    le tick suivant ré-acquiert, sans marteler le portail de navigations.
+    🔥 Skip si un fetch API est en vol : un reload d'iframe détruit les fetchs en
+    cours (« Failed to fetch » statut 0) — c'est ce qui rendait les timelines
+    inatteignables quand le reload était déclenché toutes les 5 s."""
     global TEAM_CONTAINER
+    if _API_INFLIGHT["n"] > 0: return False
     if TEAM_PAGE is None: return False
     old = TEAM_CONTAINER
     if old is None: return False
@@ -1148,8 +1152,10 @@ async def _api_fetch(container, path: str, method: str = "GET", body: Any = None
         if (body !== null && body !== undefined) opts.body = JSON.stringify(body);
         try { const r = await fetch(url, opts); const text = await r.text(); let data = null; try { data = JSON.parse(text); } catch(e) { data = text; } return { ok: r.ok, status: r.status, data }; } catch(e) { return { ok: false, error: String(e), status: 0 }; }
     }"""
+    _API_INFLIGHT["n"] += 1
     try: return await asyncio.wait_for(container.evaluate(js, [url, method, body, hdrs]), timeout=timeout)
     except Exception as e: return {"ok": False, "error": str(e), "status": 0}
+    finally: _API_INFLIGHT["n"] -= 1
 
 async def _agent_status_map(c):
     r = await _api_fetch(c, "/stats/agent-status?limit=5000&page=1", "GET", None, timeout=12, extra_headers={"accept": "application/vnd.newvoicemedia.v3+json"})
@@ -1252,6 +1258,7 @@ SKILL_ENDPOINTS = [
 
 API_CACHE: dict[str, Any] = {"users": {}, "skills": {}, "ts": 0.0}
 API_CACHE_TTL = 300.0
+_API_INFLIGHT = {"n": 0}   # fetchs API en vol : le reload d'iframe les tuerait (« Failed to fetch »)
 
 async def _api_fetch_any(containers, path: str, method: str = "GET", body: Any = None, timeout: int = 20, extra_headers: dict | None = None) -> dict:
     last: dict = {"ok": False, "status": 0, "error": "no container"}
