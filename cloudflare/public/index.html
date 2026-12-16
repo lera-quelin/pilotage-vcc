@@ -1867,8 +1867,15 @@ async function loadTimelines(force = false) {
   try {
     if (force || !STATE.agent_timelines) await fetchTimelinesLive();   // canal dédié : fetch direct du DO
     if (!STATE.agent_timelines) return;
-    const data = STATE.agent_timelines;   // poussé par collector.py via le Worker (/state)
+    const data = STATE.agent_timelines;   // canal dédié : GET /timelines (mémoire du DO)
     if (data.error) { el.innerHTML = `<div class="text-[11px] text-rose-500 py-4">${data.error}</div>`; return; }
+    if (!Array.isArray(data.agents) || !data.agents.length) {
+      // version vide (collector en attente d'une fetch complète) : on garde l'affichage
+      // existant s'il y en a un, sinon spinner — jamais de « Aucune timeline » figé
+      if (TL_DATA && Array.isArray(TL_DATA.agents) && TL_DATA.agents.length) { setTlBusy(true); return; }
+      if (tabVisible) el.innerHTML = TL_SPINNER + 'Chargement des timelines…</div>';
+      return;
+    }
     TL_DATA = data;
     renderTimelines(data);
     const upd = document.getElementById('tl-updated');

@@ -1619,7 +1619,9 @@ async def _tl_fetch_day(page, start_d: str) -> tuple[list, str]:
         except Exception as e:
             err = f"fetch exc: {str(e)[:60]}"; break
         if not r.get("ok") or not isinstance(r.get("data"), dict):
-            err = ("HTTP " + str(r.get("status"))) if not r.get("ok") else ""
+            # 200 non JSON (page de login après expiration de session) = PAS un succès :
+            # traité comme vide, il faisait disparaître des journées entières du dash.
+            err = ("HTTP " + str(r.get("status"))) if not r.get("ok") else "réponse 200 non JSON (session expirée ?)"
             break
         items_d.extend(r["data"].get("items") or []); meta = r["data"].get("meta") or {}
         if pg >= int(meta.get("pageCount", 1) or 1): break
@@ -1713,6 +1715,7 @@ async def fetch_timelines(page, force=False):
     """Identique pilot.py /agent_timelines : chronologies de TOUS les agents du dashboard.
     Filtre LoggedOut sauf entre périodes de travail · pauses (Away ≠ Connexion) en jaune.
     force=True → ignore le cache TTL (mode back-to-back : le spawn cadence déjà)."""
+    global _FORCE_REAUTH
     now = time.time()
     if not force and now - _TL_CACHE["ts"] < _TL_TTL:
         return _TL_CACHE["data"]
@@ -1733,6 +1736,9 @@ async def fetch_timelines(page, force=False):
             items_d, err = await _tl_fetch_day(page, si)
             if err:
                 if not api_error: api_error = err
+            elif not items_d:
+                # une journée terminée ne peut pas être vide : réponse dégradée, pas une vérité terrain
+                if not api_error: api_error = "journée " + si[:10] + " vide (réponse dégradée)"
             else:
                 _TL_PAST[si] = {"items": items_d, "ok": True}
                 for k in [k for k in _TL_PAST if k < si]: del _TL_PAST[k]
@@ -1745,6 +1751,8 @@ async def fetch_timelines(page, force=False):
         # (timeout, rate limit, 401, cap 80k) laisse des journées incomplètes →
         # agents « déconnectés avant l'heure » et faux absents côté assiduité.
         # On garde la dernière version complète ; le spawn retente après backoff.
+        if "401" in api_error:
+            _FORCE_REAUTH = True   # token API expiré : re-login au prochain tick (même mécanisme qu'interactions)
         _TL_BACKOFF["until"] = time.time() + 10.0
         age = int(time.time() - _TL_CACHE["ts"]) if _TL_CACHE["ts"] else -1
         log.warning("[AGENT-TIMELINES] fetch incomplet (%s) — version complète conservée (âge %d s), retry dans 10 s", api_error, age)
@@ -1754,6 +1762,10 @@ async def fetch_timelines(page, force=False):
         aid = str(it.get("agentId") or "")
         if aid: by_agent.setdefault(aid, []).append(it)
     known_ids = {str(a.get("agentNumber")) for a in STATE.get("agents", [])}
+    if not known_ids:
+        # pas encore de scrape agents : publier maintenant figerait une version vide
+        log.info("[AGENT-TIMELINES] aucun agent scrapé — publication reportée")
+        return _TL_CACHE["data"]
     name_map = {str(a.get("agentNumber")): a.get("name", "") for a in STATE.get("agents", [])}
     result = []
     for aid in known_ids:
@@ -1763,6 +1775,12 @@ async def fetch_timelines(page, force=False):
         tl, sm = _tl_events_for(items, today_prefix)
         result.append({"agentId":aid,"name":name_map.get(aid, aid),"timeline":tl,"summary":sm})
     result.sort(key=lambda x: x["name"])
+    if not result:
+        # une fenêtre de 3 jours sans AUCUN événement pour tous les agents = réponse
+        # dégradée (sinon « Aucune timeline » se figeait sans spinner côté dash)
+        _TL_BACKOFF["until"] = time.time() + 10.0
+        log.warning("[AGENT-TIMELINES] fenêtre 3 jours vide pour %d agents connus — publication annulée, retry dans 10 s", len(known_ids))
+        return _TL_CACHE["data"]
     _TL_CACHE["data"] = {"agents": result, "server_ts": now, "total_events": len(all_items), "api_error": "", "start": starts[0]}
     _TL_CACHE["ts"] = now
     _TL_BACKOFF["until"] = time.time() + 2.0   # petit souffle entre deux fetch back-to-back
