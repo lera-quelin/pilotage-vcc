@@ -2218,7 +2218,8 @@ function init() {
     if (S.date === todayISO(tzName())) render();
   }, 5000);
 }
-window.ASSIDUITE = { init, S, parseHoraireRows, parseProfilRows, buildPlan, classify, connStatus, toAbs, detectKind, FAMILIES, _render: render };
+window.ASSIDUITE = { init, S, parseHoraireRows, parseProfilRows, buildPlan, classify, connStatus, toAbs, detectKind, FAMILIES, _render: render,
+  resolveNiceId, listeActiveEntry, LISTE_ACTIVE_AGENTS };
 document.addEventListener('DOMContentLoaded', () => {
   const btn = document.querySelector('[data-tab="assiduite"]');
   if (btn) btn.addEventListener('click', () => { if (!S.built) init(); else render(); });

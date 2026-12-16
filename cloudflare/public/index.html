@@ -950,14 +950,16 @@ function filteredAgents() {
   });
 }
 
-/* Lot de l'agent via la Liste Active (assiduite.js chargé globalement).
+/* Lot de l'agent via la Liste Active (assiduite.js — tout est dans une IIFE,
+   donc passé par window.ASSIDUITE, exposé en fin de ce script).
    resolveNiceId (nom Vonage → Nice ID) puis LISTE_ACTIVE_AGENTS[nice].c ;
    fallback listeActiveEntry (matching nom civil / nom de famille). */
 function agentLotOf(a) {
   try {
-    const wd = typeof resolveNiceId === "function" ? resolveNiceId(a && a.name) : null;
-    let la = (wd && typeof LISTE_ACTIVE_AGENTS !== "undefined" && LISTE_ACTIVE_AGENTS[wd]) ? LISTE_ACTIVE_AGENTS[wd] : null;
-    if (!la && typeof listeActiveEntry === "function") la = listeActiveEntry({ name: (a && a.name) || "" });
+    const A = window.ASSIDUITE || {};
+    const nice = typeof A.resolveNiceId === "function" ? A.resolveNiceId((a && a.name) || "") : null;
+    let la = (nice && A.LISTE_ACTIVE_AGENTS && A.LISTE_ACTIVE_AGENTS[nice]) ? A.LISTE_ACTIVE_AGENTS[nice] : null;
+    if (!la && typeof A.listeActiveEntry === "function") la = A.listeActiveEntry({ name: (a && a.name) || "" });
     return la ? String(la.c || "").trim() : "";
   } catch (e) { return ""; }
 }
@@ -3149,6 +3151,6 @@ alertsLoad();
 setInterval(alertsTick, 3000);
 
 </script>
-<script src="assiduite.js?v=31"></script>
+<script src="assiduite.js?v=32"></script>
 </body>
 </html>
