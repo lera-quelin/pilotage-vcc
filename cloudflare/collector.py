@@ -483,6 +483,32 @@ HERE = Path(__file__).parent
 FLASH_QS = FlashQS(HERE / "flash_qs_prev.json", HERE / "flash_qs_manual.json", HERE / "flash_qs_snapshots.json")
 
 STATE: dict[str, Any] = {"agents": [], "queues": [], "globals": {}, "last_agent_scrape": 0.0, "last_queue_scrape": 0.0, "connected": False, "mode": "starting", "errors": []}
+_MAIL_HIST: dict[str, Any] = {"day": "", "buckets": {}}   # Case-SF par heure Paris : cumuls Offered/Answered (max vus) + dernier Backlog — poussé au DO chaque tick
+
+def _mail_hist_sample(sf: dict | None):
+    """Historise la file mails Case-SF par créneau horaire Paris (fenêtre 08h-21h).
+    Le widget « Media Type » expose des compteurs CUMULÉS sur le jour (Offered/Answered) :
+    on garde le max vu par heure (= valeur de fin de créneau, monotone) et la dernière
+    valeur de Backlog (instantanée). Tourné côté collector : continu 24/7, indépendant
+    du dashboard ouvert — les deltas par créneau sont calculés au rendu."""
+    if not sf:
+        return
+    now = datetime.now(PARIS_TZ)
+    hour = now.hour
+    if hour < 8 or hour >= 21:
+        return
+    day = now.strftime("%Y-%m-%d")
+    if _MAIL_HIST["day"] != day:
+        _MAIL_HIST["day"] = day
+        _MAIL_HIST["buckets"] = {}
+    b = _MAIL_HIST["buckets"].setdefault(str(hour), {"backlog": 0, "recu": 0, "trait": 0})
+    of = int(sf.get("offered") or 0); an = int(sf.get("answered") or 0)
+    if of > b["recu"]: b["recu"] = of
+    if an > b["trait"]: b["trait"] = an
+    b["backlog"] = int(sf.get("currentlyWaiting") or 0)
+
+def _mail_hist_payload() -> dict:
+    return {"day": _MAIL_HIST["day"], "buckets": {k: dict(v) for k, v in _MAIL_HIST["buckets"].items()}}
 TEAM_PAGE: Page | None = None
 RTA_PAGE_REF: list[Page] = []
 CONTAINER_CACHE: dict[str, tuple[Any, float]] = {}
@@ -943,16 +969,33 @@ _RTA_JS = r"""
     });
     if (mt) {
       let cw = null, of = null, an = null;
-      const row = Array.from(mt.querySelectorAll('tr')).find(tr => {
-        const c = tr.cells && tr.cells[0];
-        return c && (c.textContent || '').trim() === 'Case-SF';
-      });
-      if (row && row.cells.length >= 4) {
-        const val = i => (parseInt((row.cells[i].textContent || '').replace(/[^0-9]/g, ''), 10) || 0);
-        cw = val(1); of = val(2); an = val(3);
-      } else {
-        // fallback : pas de <table>/<tr> exploitable → parsing du texte du widget
-        // (« …Case-SF 72 0 0 N/A… », innerText = cellules séparées par \n ou espaces)
+      const num = (el) => (el ? (parseInt((el.textContent || '').replace(/[^0-9]/g, ''), 10) || 0) : null);
+      // 1) ReactTable (DOM réel du widget « Media Type ») : ids de cellules déterministes
+      //    <widgetId>-CURRENTLY_WAITING-Case-SF / -OFFERED- / -ANSWERED-
+      cw = num(mt.querySelector('[id$="-CURRENTLY_WAITING-Case-SF"]'));
+      of = num(mt.querySelector('[id$="-OFFERED-Case-SF"]'));
+      an = num(mt.querySelector('[id$="-ANSWERED-Case-SF"]'));
+      // 2) table HTML classique
+      if (cw == null) {
+        const row = Array.from(mt.querySelectorAll('tr')).find(tr => {
+          const c = tr.cells && tr.cells[0];
+          return c && (c.textContent || '').trim() === 'Case-SF';
+        });
+        if (row && row.cells.length >= 4) { cw = num(row.cells[1]); of = num(row.cells[2]); an = num(row.cells[3]); }
+      }
+      // 3) lignes .rt-td sans id exploitable
+      if (cw == null) {
+        const rt = Array.from(mt.querySelectorAll('.rt-tbody .rt-tr')).find(tr => {
+          const c = tr.querySelector('.rt-td');
+          return c && (c.textContent || '').trim() === 'Case-SF';
+        });
+        if (rt) {
+          const cells = rt.querySelectorAll('.rt-td');
+          if (cells.length >= 4) { cw = num(cells[1]); of = num(cells[2]); an = num(cells[3]); }
+        }
+      }
+      // 4) texte du widget (dernier recours ; échoue si l'innerText ressort collé)
+      if (cw == null) {
         const m = ((mt.innerText) || '').match(/Case-SF\D+(\d+)\D+(\d+)\D+(\d+)/);
         if (m) { cw = parseInt(m[1], 10) || 0; of = parseInt(m[2], 10) || 0; an = parseInt(m[3], 10) || 0; }
       }
@@ -1913,6 +1956,7 @@ def _note_tl_need(resp):
 async def _quick_push_tick():
     resp = await push_to_worker({
         "agents": STATE["agents"], "queues": STATE["queues"], "globals": STATE["globals"],
+        "mail_hist": _mail_hist_payload(),
         "connected": True, "mode": "cloud", "server_ts": time.time(),
         "last_agent_scrape": STATE["last_agent_scrape"],
         "last_queue_scrape": STATE["last_queue_scrape"],
@@ -2223,6 +2267,7 @@ async def run_session(start_time: float, restore: bool = True):
                     if rta.get("queues") or rta.get("globals"):
                         STATE["queues"] = rta["queues"]
                         STATE["globals"] = rta["globals"]
+                        _mail_hist_sample(rta["globals"].get("Case-SF"))
                         STATE["last_queue_scrape"] = time.time()
                         rta_fail = 0
                     else:
@@ -2306,6 +2351,7 @@ async def run_session(start_time: float, restore: bool = True):
                             "agents": STATE["agents"],
                             "queues": STATE["queues"],
                             "globals": STATE["globals"],
+                            "mail_hist": _mail_hist_payload(),
                             "connected": True,
                             "mode": "cloud",
                             "competency_skills": COMPETENCIES,
