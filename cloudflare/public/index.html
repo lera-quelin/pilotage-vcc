@@ -1873,7 +1873,11 @@ async function loadTimelines(force = false) {
   if (!el) return;
   const tabVisible = !document.getElementById('tab-timelines').classList.contains('hidden');
   // 🔥 Spinner pleine zone si aucune donnée · indicateur « Actualisation… » sinon
-  if (!TL_DATA) { if (tabVisible) el.innerHTML = TL_SPINNER + 'Chargement des timelines…</div>'; }
+  if (!TL_DATA) {
+    if (tabVisible) el.innerHTML = TL_SPINNER + (STATE.tl_unavailable
+      ? 'En attente du collector — aucune version complète des timelines disponible pour l\u2019instant (retry automatique en cours)…</div>'
+      : 'Chargement des timelines…</div>');
+  }
   else setTlBusy(true);
   try {
     if (force || !STATE.agent_timelines) await fetchTimelinesLive();   // canal dédié : fetch direct du DO
@@ -2125,12 +2129,18 @@ async function fetchData(force = false) {
 // plus les timelines (1-3 Mo) — on fetch à la demande, 2 s, quand un onglet en dépend
 // (Timelines ou Check assiduité) ; les onglets fermés ne consomment rien. ───
 // (TL_FETCHING déclaré plus haut : showTab au chargement peut passer ici avant)
+let TL_RETRY_UNTIL = 0;   // backoff 503 (pas de version disponible) : réessai 10 s, pas de martèlement 1/s
 async function fetchTimelinesLive() {
-  if (TL_FETCHING) return;
+  if (TL_FETCHING || Date.now() < TL_RETRY_UNTIL) return;
   TL_FETCHING = true;
   try {
     const res = await fetch(API_BASE + "/timelines", { cache: "no-store" });
-    if (!res.ok) return;
+    if (!res.ok) {
+      STATE.tl_unavailable = true;                    // collector en attente d'une version complète : message dédié au lieu d'un échec muet
+      if (res.status === 503) TL_RETRY_UNTIL = Date.now() + 10000;
+      return;
+    }
+    STATE.tl_unavailable = false; TL_RETRY_UNTIL = 0;
     const data = await res.json();
     if (!data || !Array.isArray(data.agents)) return;
     const changed = !STATE.agent_timelines || STATE.agent_timelines.server_ts !== data.server_ts;
