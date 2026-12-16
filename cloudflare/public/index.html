@@ -950,6 +950,22 @@ function filteredAgents() {
   });
 }
 
+/* Lot de l'agent via la Liste Active (assiduite.js chargé globalement).
+   resolveNiceId (nom Vonage → Nice ID) puis LISTE_ACTIVE_AGENTS[nice].c ;
+   fallback listeActiveEntry (matching nom civil / nom de famille). */
+function agentLotOf(a) {
+  try {
+    const wd = typeof resolveNiceId === "function" ? resolveNiceId(a && a.name) : null;
+    let la = (wd && typeof LISTE_ACTIVE_AGENTS !== "undefined" && LISTE_ACTIVE_AGENTS[wd]) ? LISTE_ACTIVE_AGENTS[wd] : null;
+    if (!la && typeof listeActiveEntry === "function") la = listeActiveEntry({ name: (a && a.name) || "" });
+    return la ? String(la.c || "").trim() : "";
+  } catch (e) { return ""; }
+}
+function agentLotBadge(a) {
+  const lot = agentLotOf(a);
+  if (!lot) return "";
+  return `<span class="inline-flex items-center text-[8px] font-bold px-1.5 py-0.5 rounded-md" style="background:rgba(99,102,241,.12);color:#6366f1;border:1px solid rgba(99,102,241,.35)" title="Lot (Liste Active)">${lot}</span>`;
+}
 
 /* ═══════════════════════════════════════════════════════════
    RÉSERVE MOBILISABLE : agents par compétence pouvant être remis
@@ -1400,6 +1416,7 @@ function render() {
         <div class="flex items-center gap-2 flex-wrap">
           <span class="w-2 h-2 rounded-full ${stateStyle.dot}"></span>
           <span class="agent-name hover:text-blue-600 transition">${a.name}</span>
+          ${agentLotBadge(a)}
           ${ccaseBadge}
         </div>
       </td>
