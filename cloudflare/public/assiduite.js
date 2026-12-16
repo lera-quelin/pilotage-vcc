@@ -1665,6 +1665,8 @@ function buildShell() {
     <div id="as-main"></div>
   </div>
   <div id="as-qa" class="as-card"></div>`;
+  const tzSel = $('as-tz');
+  if (tzSel) tzSel.value = S.cfg.tz;   // défaut Madagascar (DEFAULT_CFG.tz) : le navigateur affichait sinon la 1re option (Paris)
   bind();
   S.built = true;
 }
