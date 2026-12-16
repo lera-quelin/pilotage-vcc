@@ -1830,7 +1830,8 @@ function paintKpis(recs, iso) {
       ${cardC('LATE', 'En retard', c('LATE'), delays.length ? `moy. ${fmtDelta(avgLate)} · max ${fmtDelta(Math.max(...delays))}` : 'connectés après la tolérance')}
       ${cardC('UPCOMING', 'À venir', c('UPCOMING'), 'shift pas encore commencé')}
       ${cardC('EARLYOUT', 'Déconnectés avant fin de shift', c('EARLYOUT'), 'départ anticipé constaté')}
-      <div class="as-kpi" style="--c:#175b69"><span class="as-kpi-l">Taux d'assiduité</span><span class="as-kpi-v">${rate == null ? '—' : rate + '%'}</span><span class="as-kpi-s">${present}/${due} agents dont le shift a démarré</span></div>
+      <div class="as-kpi" style="--c:#175b69"><span class="as-kpi-l">Taux d'adhérence au planning</span><span class="as-kpi-v">${rate == null ? '—' : rate + '%'}</span><span class="as-kpi-s">${present}/${due} agents dont le shift a démarré</span></div>
+      <div class="as-kpi" style="--c:${CONN.MISSING.color}"><span class="as-kpi-l">Taux d'absentéisme</span><span class="as-kpi-v">${rate == null ? '—' : Math.round(c('MISSING') / due * 100) + '%'}</span><span class="as-kpi-s">${c('MISSING')}/${due} non connectés (shift démarré)</span></div>
     </div>`;
   }
   $('as-kpis').innerHTML = html;
