@@ -1625,8 +1625,13 @@ async def _tl_fetch_day(page, start_d: str) -> tuple[list, str]:
             break
         items_d.extend(r["data"].get("items") or []); meta = r["data"].get("meta") or {}
         if pg >= int(meta.get("pageCount", 1) or 1): break
-    if not err and pg >= 16 and int((meta or {}).get("pageCount", 1) or 1) > 16:
-        err = "cap 80k événements (16 pages)"   # troncature silencieuse → ne pas publier
+    if not err:
+        if pg >= 16 and int((meta or {}).get("pageCount", 1) or 1) > 16:
+            err = "cap 80k événements (16 pages)"   # troncature silencieuse → ne pas publier
+        else:
+            total = int((meta or {}).get("total", 0) or 0)
+            if total and len(items_d) < total:
+                err = f"tronqué ({len(items_d)}/{total})"   # toute pagination incomplète → ne pas publier
     return items_d, err
 
 def _tl_events_for(items, today_prefix=None):
@@ -1751,8 +1756,8 @@ async def fetch_timelines(page, force=False):
         # (timeout, rate limit, 401, cap 80k) laisse des journées incomplètes →
         # agents « déconnectés avant l'heure » et faux absents côté assiduité.
         # On garde la dernière version complète ; le spawn retente après backoff.
-        if "401" in api_error:
-            _FORCE_REAUTH = True   # token API expiré : re-login au prochain tick (même mécanisme qu'interactions)
+        if "401" in api_error or "session expirée" in api_error:
+            _FORCE_REAUTH = True   # token/session API expirés : re-login au prochain tick (même mécanisme qu'interactions)
         _TL_BACKOFF["until"] = time.time() + 10.0
         age = int(time.time() - _TL_CACHE["ts"]) if _TL_CACHE["ts"] else -1
         log.warning("[AGENT-TIMELINES] fetch incomplet (%s) — version complète conservée (âge %d s), retry dans 10 s", api_error, age)
@@ -1869,8 +1874,12 @@ async def push_timelines_to_worker(data) -> bool:
         async with httpx.AsyncClient(timeout=15) as c:
             r = await c.post(f"{WORKER_URL}/timelines", json=data,
                              headers={"Content-Type": "application/json", "X-API-Key": PUSH_KEY})
-            return r.status_code == 200
-    except Exception:
+            if r.status_code != 200:
+                log.warning("[TL-PUSH] POST /timelines KO HTTP %s", r.status_code)
+                return False
+            return True
+    except Exception as e:
+        log.warning("[TL-PUSH] POST /timelines exc: %s", str(e)[:80])
         return False
 
 async def push_planning_to_worker() -> bool:
