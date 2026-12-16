@@ -311,10 +311,12 @@ class FlashQS:
         if cur_idx > self.last_snap_cre_idx:
             for comp in self.competencies:
                 self.snapshots[comp][cur_idx] = {"ts": self._now_paris().isoformat(), "offered": self.current_cumuls[comp]["offered"], "answered": self.current_cumuls[comp]["answered"], "answered_lt60": self.current_cumuls[comp].get("answered_lt60", 0), "sla": self.current_cumuls[comp].get("sla"), "dmt_actual": self.current_cumuls[comp].get("dmt_actual")}
-            for missing_idx in range(self.last_snap_cre_idx + 1, cur_idx):
-                if self.snapshots[self.competencies[0]][missing_idx] is None:
-                    for comp in self.competencies:
-                        self.snapshots[comp][missing_idx] = {"ts": self.creneau_start_paris(missing_idx).isoformat(), "offered": self.current_cumuls[comp]["offered"], "answered": self.current_cumuls[comp]["answered"], "dmt_actual": self.current_cumuls[comp].get("dmt_actual")}
+            missing = [i for i in range(self.last_snap_cre_idx + 1, cur_idx) if self.snapshots[self.competencies[0]][i] is None]
+            if missing:
+                # Pas de backfill fictif : les créneaux écoulés pendant un arrêt du
+                # collector restent vides (affichés « – » côté dashboard). Remplir avec
+                # le cumul courant écraserait l'historique par une valeur unique.
+                log.warning("[FLASH-QS] créneau(x) %s non collecté(s) (collector arrêté) — laissés vides, affichés « – »", missing)
             self.last_snap_cre_idx = cur_idx
         self._save_snapshots()
 
@@ -414,6 +416,16 @@ class FlashQS:
         start = {"offered": 0, "answered": 0, "answered_lt60": 0} if idx == 0 else self._creneau_cumul(comp, idx - 1)
         return max(0, end["offered"] - start["offered"]), max(0, end["answered"] - start["answered"]), max(0, end["answered_lt60"] - start["answered_lt60"])
 
+    def _creneau_collected(self, comp: str, idx: int) -> bool:
+        """True si le cumul de fin de créneau est réellement connu : saisie manuelle,
+        créneau en cours (valeurs live), ou snapshot de fin (créneau suivant) existant.
+        Un créneau écoulé pendant un arrêt du collector n'est PAS collecté → le
+        dashboard affiche « – » au lieu d'une valeur inventée."""
+        if self.manual.get(comp, {}).get(str(idx)): return True
+        cur_idx = self.current_creneau_idx()
+        if idx == cur_idx: return True
+        return bool(self.snapshots[comp][idx + 1]) if 0 <= idx + 1 < self.creneaux_count else False
+
     def _creneau_sla(self, comp: str, idx: int) -> float | None:
         cur_idx = self.current_creneau_idx()
         if cur_idx < 0 or idx > cur_idx: return None
@@ -471,7 +483,7 @@ class FlashQS:
             out[comp] = {
                 "prev": prev, "capa": capa, "recus": recus, "traites": traites, "traites_lt60": lt60,
                 "cum_off": cumuls["offered"], "cum_ans": cumuls["answered"], "cum_lt60": cumuls["answered_lt60"],
-                "cum_prev": cum_prev, "has_manual": has_manual,
+                "cum_prev": cum_prev, "has_manual": has_manual, "collected": self._creneau_collected(comp, idx),
                 "qs": round(qs * 100, 1) if qs is not None else None, "qp": round(qp * 100, 1) if qp is not None else None,
                 "tp": round(tp * 100, 1) if tp is not None else None, "qs_60": round(qs_60 * 100, 1) if qs_60 is not None else None,
                 "qs_115": round(qs_115 * 100, 1) if qs_115 is not None else None, "adh_pen": round(adh_pen * 100, 1) if adh_pen is not None else None,
@@ -2290,30 +2302,37 @@ async def run_session(start_time: float, restore: bool = True):
     last_browser_reload = 0.0; last_archive_time = 0.0; last_quick_push = 0.0
     last_login_ts = 0.0   # anti-tempête : jamais plus d'un login toutes les 180 s
     
-    # 🔥 Chargement initial de l'état (snapshots) depuis le Worker
+    # 🔥 Chargement initial de l'état (snapshots) depuis le Worker — 3 tentatives :
+    # un échec de restauration = historique Flash QS perdu pour la journée (créneaux « – »)
     if restore:
-        try:
-            async with httpx.AsyncClient(timeout=10) as client:
-                r = await client.get(f"{WORKER_URL}/state")
-                if r.status_code == 200:
-                    prev_state = r.json()
-                    if "flash_qs_internal" in prev_state:
-                        (HERE / "flash_qs_snapshots.json").write_text(json.dumps(prev_state["flash_qs_internal"]), encoding="utf-8")
-                        FLASH_QS._load_snapshots()
-                        fqi = prev_state["flash_qs_internal"] or {}
-                        # 🔥 Ne restaurer que les saisies manuelles du JOUR (jamais celles d'hier)
-                        if (fqi.get("date") == FLASH_QS._today_paris()
-                                and isinstance(fqi.get("manual"), dict) and fqi["manual"]):
-                            FLASH_QS.manual = fqi["manual"]
-                            FLASH_QS._save_manual()
-                            log.info("✅ %d saisie(s) manuelle(s) du jour restaurée(s) depuis le Worker.",
-                                     sum(len(v) for v in FLASH_QS.manual.values()))
-                        elif isinstance(fqi.get("manual"), dict) and fqi["manual"]:
-                            log.info("🧹 Saisies manuelles datées %s ignorées (on est le %s).",
-                                     fqi.get("date"), FLASH_QS._today_paris())
-                        log.info("✅ État Flash QS restauré depuis le Worker.")
-        except Exception as e:
-            log.warning(f"⚠️ Impossible de restaurer l'état : {e}")
+        for attempt in range(3):
+            restored = False
+            try:
+                async with httpx.AsyncClient(timeout=10) as client:
+                    r = await client.get(f"{WORKER_URL}/state")
+                    if r.status_code == 200:
+                        prev_state = r.json()
+                        if "flash_qs_internal" in prev_state:
+                            (HERE / "flash_qs_snapshots.json").write_text(json.dumps(prev_state["flash_qs_internal"]), encoding="utf-8")
+                            FLASH_QS._load_snapshots()
+                            fqi = prev_state["flash_qs_internal"] or {}
+                            # 🔥 Ne restaurer que les saisies manuelles du JOUR (jamais celles d'hier)
+                            if (fqi.get("date") == FLASH_QS._today_paris()
+                                    and isinstance(fqi.get("manual"), dict) and fqi["manual"]):
+                                FLASH_QS.manual = fqi["manual"]
+                                FLASH_QS._save_manual()
+                                log.info("✅ %d saisie(s) manuelle(s) du jour restaurée(s) depuis le Worker.",
+                                         sum(len(v) for v in FLASH_QS.manual.values()))
+                            elif isinstance(fqi.get("manual"), dict) and fqi["manual"]:
+                                log.info("🧹 Saisies manuelles datées %s ignorées (on est le %s).",
+                                         fqi.get("date"), FLASH_QS._today_paris())
+                            log.info("✅ État Flash QS restauré depuis le Worker.")
+                        restored = True
+            except Exception as e:
+                log.warning(f"⚠️ Restauration état ({attempt + 1}/3) : {e}")
+            if restored:
+                break
+            await asyncio.sleep(2)
 
     try:
         async with async_playwright() as p:

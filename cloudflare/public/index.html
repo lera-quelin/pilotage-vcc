@@ -2644,10 +2644,15 @@ function renderFlashDeltas(f) {
   function subHdr() { return comps.map(c => `<th class="px-1 py-1 text-center text-[8px] font-bold" style="color:${FLASH_COLORS[c]||'#64748b'}">${c}</th>`).join('') + '<th class="px-1 py-1 text-center text-[8px] font-bold text-slate-600" style="background:var(--tint-blue)">Global</th>'; }
   const rows = f.creneaux.map(c => {
     function deltaCells(key) {
+      const isPrev = key === 'prev';
       const vals = comps.map(comp => { const d=(c.data||{})[comp]||{}; return d[key] ?? 0; });
-      const global = vals.reduce((a,b) => a + b, 0);
-      return comps.map((comp, i) => `<td class="px-1 py-1 text-center text-[10px] font-bold text-slate-800">${vals[i]}</td>`).join('') +
-             `<td class="px-1 py-1 text-center text-[10px] font-black" style="background:var(--tint-blue);color:var(--ink-blue)">${global}</td>`;
+      const missing = comps.map(comp => { const d=(c.data||{})[comp]||{}; return !isPrev && d.collected === false && !d.has_manual; });
+      const global = vals.reduce((a,b,i) => a + (missing[i] ? 0 : b), 0);
+      const allMissing = missing.every(m => m);
+      return comps.map((comp, i) => missing[i]
+        ? `<td class="px-1 py-1 text-center text-[10px] text-slate-300" title="Non collecté (collector arrêté sur ce créneau)">–</td>`
+        : `<td class="px-1 py-1 text-center text-[10px] font-bold text-slate-800">${vals[i]}</td>`).join('') +
+             `<td class="px-1 py-1 text-center text-[10px] font-black" style="background:var(--tint-blue);color:var(--ink-blue)">${allMissing ? '–' : global}</td>`;
     }
     const rowBg = c.is_current ? 'bg-amber-50' : c.is_realisees ? '' : 'bg-slate-50/30';
     return `<tr class="${rowBg}">
@@ -2701,6 +2706,7 @@ function renderFlashSaisie(f) {
       return comps.map(comp => {
         const d = (c.data||{})[comp]||{};
         const numColor = d.has_manual ? 'color:var(--ink-blue-strong)' : 'color:var(--ink-slate)';   // dark blue / slate-800
+        if (d.collected === false && !d.has_manual) return `<td class="px-0.5 py-1 text-center cursor-pointer hover:ring-2 ${ringColor}" style="min-width:32px" onclick="flashEditCumul(${c.idx}, '${comp}', '${field}')" title="Non collecté (collector arrêté sur ce créneau). Clic pour saisir un cumul manuel."><span class="text-[10px] text-slate-300">–</span></td>`;
         return `<td class="px-0.5 py-1 text-center cursor-pointer hover:ring-2 ${ringColor}" style="min-width:32px" onclick="flashEditCumul(${c.idx}, '${comp}', '${field}')" title="CUMUL=${d[cumKey]??0}. Clic éditer.${d.has_manual?' [MANUEL]':''}"><span class="text-[10px] font-black" style="${numColor}">${d[cumKey]??0}</span></td>`;
       }).join('');
     }
