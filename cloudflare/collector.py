@@ -103,6 +103,7 @@ class FlashQS:
         self.snapshots: dict[str, list] = {c: [None]*self.creneaux_count for c in self.competencies}
         self.last_snap_cre_idx = -1
         self.current_cumuls: dict[str, dict[str, int]] = {c: {"offered": 0, "answered": 0} for c in self.competencies}
+        self.dmt_creneau_events: dict[str, dict[int, int]] = {c: {} for c in self.competencies}   # DMT par créneau calculé DIRECTEMENT depuis les événements du jour (rétroactif)
         self.last_queues_seen_at = 0.0
         self._dmt_api_last = 0.0
         self._load_snapshots()
@@ -339,6 +340,8 @@ class FlashQS:
                 if comp in skills or any(s in req for s in skills):
                     agent_comp_map[aid] = comp; break
         comp_stats = {}
+        cre_events: dict[str, dict[int, list]] = {c: {} for c in self.competencies}
+        start_today = self._start_today_paris()
         for item in all_items:
             aid = str(item.get("agentId") or ""); comp = agent_comp_map.get(aid)
             if not comp: continue
@@ -347,10 +350,33 @@ class FlashQS:
             medium = (inter.get("medium") or "").lower(); mmgr = (inter.get("mediumManager") or "").lower()
             if "case" in medium or "salesforce" in mmgr: continue
             state = item.get("state") or item.get("category") or ""; dur = item.get("duration") or 0
+            is_ans = state == "Connected" and item.get("status") == "Completed"
+            is_wrap = state == "Wrap"
             if comp not in comp_stats: comp_stats[comp] = [0, 0]
-            if state == "Connected" and item.get("status") == "Completed":
+            if is_ans:
                 comp_stats[comp][0] += int(dur); comp_stats[comp][1] += 1
-            elif state == "Wrap": comp_stats[comp][0] += int(dur)
+            elif is_wrap:
+                comp_stats[comp][0] += int(dur)
+            # DMT par créneau reconstruit DIRECTEMENT depuis les événements horodatés :
+            # rétroactif — un créneau où la fetch DMT a échoué (snapshot manquant) est
+            # recalculé ici à chaque passe au lieu de rester « - » toute la journée.
+            st = str(item.get("start") or "")
+            if (is_ans or is_wrap) and st:
+                try:
+                    dt = datetime.fromisoformat(st.replace("Z", "+00:00"))
+                    if dt.tzinfo:
+                        dt_par = dt.astimezone(PARIS_TZ)
+                        if dt_par >= start_today:
+                            idx = int((dt_par - start_today).total_seconds() // 60 // self.creneau_minutes)
+                            if 0 <= idx < self.creneaux_count:
+                                acc = cre_events[comp].setdefault(idx, [0, 0])
+                                acc[0] += int(dur)
+                                if is_ans: acc[1] += 1
+                except Exception: pass
+        for comp in self.competencies:
+            for idx, (dur_ms, cnt) in cre_events[comp].items():
+                if cnt > 0 and dur_ms > 0:
+                    self.dmt_creneau_events[comp][idx] = int(round(dur_ms / 1000 / cnt))
         
         for comp in self.competencies:
             s = comp_stats.get(comp)
@@ -407,15 +433,16 @@ class FlashQS:
         return None
 
     def _creneau_dmt(self, comp: str, idx: int) -> int | None:
+        ev = self.dmt_creneau_events.get(comp, {}).get(idx)
         dmt_end = self._creneau_dmt_cumul(comp, idx); vol_end = self._creneau_cumul(comp, idx)["answered"]
-        if dmt_end is None or vol_end <= 0: return None
+        if dmt_end is None or vol_end <= 0: return ev
         if idx == 0: return int(round(dmt_end))
         dmt_start = self._creneau_dmt_cumul(comp, idx - 1); vol_start = self._creneau_cumul(comp, idx - 1)["answered"]
-        if dmt_start is None or vol_start < 0: return None
+        if dmt_start is None or vol_start < 0: return ev
         vol_delta = vol_end - vol_start
-        if vol_delta <= 0: return None
+        if vol_delta <= 0: return ev
         dmt_creneau = (dmt_end * vol_end - dmt_start * vol_start) / vol_delta
-        return int(round(dmt_creneau)) if dmt_creneau >= 0 else None
+        return int(round(dmt_creneau)) if dmt_creneau >= 0 else ev
 
     def get_creneau_data(self, idx: int) -> dict:
         out = {}
