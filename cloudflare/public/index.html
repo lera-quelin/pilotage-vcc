@@ -1920,19 +1920,21 @@ const TL_COLORS = {
 function renderTimelines(data, banner) {
   const el = document.getElementById('tl-container');
   if (!el) return;
-  const agentsAll = (data.agents || []).slice();
-  TL_ARCH.forEach(ag => agentsAll.push(...ag));
-  if (!agentsAll.length) {
-    el.innerHTML = (banner || '') + '<div class="text-[11px] text-slate-400 py-4 text-center">Aucune timeline</div>';
-    return;
-  }
-  // Jour affiché : défaut aujourd'hui (fuseau du navigateur) · live = 3 jours · historique = archives 60 jours
+  // Jour affiché : défaut aujourd'hui (fuseau du navigateur) — synchronisé AVANT tout
+  // retour anticipé, sinon l'input restait vide (« jj/mm/aaaa ») tant qu'aucune donnée
+  // n'était chargée (503 collector, journée sans timeline, archives en cours…)
   if (!TL_DATE) TL_DATE = new Date().toLocaleDateString('sv-SE');
   const dIn = document.getElementById('tl-date');
   if (dIn) {
     const minD = new Date(); minD.setDate(minD.getDate() - 60);
     dIn.min = minD.toLocaleDateString('sv-SE'); dIn.max = new Date().toLocaleDateString('sv-SE');
     if (dIn.value !== TL_DATE) dIn.value = TL_DATE;
+  }
+  const agentsAll = (data.agents || []).slice();
+  TL_ARCH.forEach(ag => agentsAll.push(...ag));
+  if (!agentsAll.length) {
+    el.innerHTML = (banner || '') + '<div class="text-[11px] text-slate-400 py-4 text-center">Aucune timeline</div>';
+    return;
   }
   const dayOf = (ev) => { try { return new Date(ev.s).toLocaleDateString('sv-SE'); } catch(e) { return ''; } };
   const agents = agentsAll.map(a => ({ a, tl: (a.timeline || []).filter(ev => ev.s && dayOf(ev) === TL_DATE) })).filter(x => x.tl.length);
@@ -3114,6 +3116,6 @@ alertsLoad();
 setInterval(alertsTick, 3000);
 
 </script>
-<script src="assiduite.js?v=29"></script>
+<script src="assiduite.js?v=30"></script>
 </body>
 </html>
