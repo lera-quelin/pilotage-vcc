@@ -2052,6 +2052,7 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 let TL_FETCHING = false;   // déclaré tôt : showTab(location.hash) au chargement peut appeler fetchTimelinesLive avant la section canal dédié
+let TL_RETRY_UNTIL = 0;    // backoff 503 (pas de version disponible) : réessai 10 s, pas de martèlement 1/s — même raison de déclaration précoce
 
 function showTab(name) {
   if (!document.getElementById("tab-" + name)) name = "agents";
@@ -2063,8 +2064,8 @@ function showTab(name) {
   document.querySelectorAll(".tab-panel").forEach(p => p.classList.toggle("hidden", p.id !== "tab-" + name));
   try { history.replaceState(null, "", "#" + name); } catch (e) {}
   window.scrollTo({ top: 0 });
-  if (name === 'timelines') { fetchTimelinesLive(); loadTimelines(); }   // fetch dédié + re-render à l'ouverture
-  else if (name === 'assiduite') fetchTimelinesLive();
+  if (name === 'timelines') { try { fetchTimelinesLive(); } catch (e) {} loadTimelines(); }   // fetch dédié + re-render à l'ouverture (try : l'appel initial au chargement précède des déclarations plus bas)
+  else if (name === 'assiduite') { try { fetchTimelinesLive(); } catch (e) {} }
 }
 document.querySelectorAll(".tab-btn").forEach(btn => { btn.onclick = () => showTab(btn.dataset.tab); });
 window.addEventListener("hashchange", () => showTab(location.hash.slice(1)));
@@ -2131,7 +2132,7 @@ async function fetchData(force = false) {
 // plus les timelines (1-3 Mo) — on fetch à la demande, 2 s, quand un onglet en dépend
 // (Timelines ou Check assiduité) ; les onglets fermés ne consomment rien. ───
 // (TL_FETCHING déclaré plus haut : showTab au chargement peut passer ici avant)
-let TL_RETRY_UNTIL = 0;   // backoff 503 (pas de version disponible) : réessai 10 s, pas de martèlement 1/s
+// (TL_RETRY_UNTIL déclaré plus haut : showTab au chargement peut passer ici avant)
 async function fetchTimelinesLive() {
   if (TL_FETCHING || Date.now() < TL_RETRY_UNTIL) return;
   TL_FETCHING = true;
