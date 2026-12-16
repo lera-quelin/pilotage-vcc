@@ -273,6 +273,21 @@ export default {
       return json({ ok: true }, 200, CORS);
     }
 
+    // POST /mail_manual : override manuel d'un cumul mail Case-SF {hour, field, value}
+    if (path === "/mail_manual" && request.method === "POST") {
+      const b = await request.json().catch(() => null);
+      if (!b || b.hour === undefined || !b.field) return json({ error: "bad body" }, 400, CORS);
+      await hubOp(env, { op: "mail_set", hour: b.hour, field: b.field, value: b.value });
+      return json({ ok: true }, 200, CORS);
+    }
+
+    // DELETE /mail_manual : supprime un override mail {hour, field?}
+    if (path === "/mail_manual" && request.method === "DELETE") {
+      const b = await request.json().catch(() => ({}));
+      await hubOp(env, { op: "mail_clear", hour: b.hour, field: b.field || null });
+      return json({ ok: true }, 200, CORS);
+    }
+
     // POST /flash_qs/clear_all_manual : efface toutes les saisies manuelles
     if (path === "/flash_qs/clear_all_manual" && request.method === "POST") {
       await hubOp(env, { op: "clear_all" });
