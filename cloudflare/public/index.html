@@ -2111,7 +2111,6 @@ function applyState(s) {
     if (m) m.textContent = STATE.mode;
     paintLive();
     render();
-    sampleMailCreneaux();
     renderMailCreneaux();
 }
 
@@ -2744,18 +2743,10 @@ function sampleMailCreneaux() {
   try { localStorage.setItem('mail_creneaux', JSON.stringify(s)); } catch(e) {}
 }
 function mailMergedBuckets(day) {
-  // Fusion des deux sources d'historisation : le COLLECTOR (continu 24/7, prioritaire —
-  // il voit les compteurs même quand aucun dashboard n'est ouvert) et le localStorage
-  // du navigateur (secours, utile si le collector a redémarré en cours de journée).
-  const lb = (() => { try { const s = JSON.parse(localStorage.getItem('mail_creneaux') || 'null'); return (s && s.date === day) ? (s.buckets || {}) : {}; } catch(e) { return {}; } })();
-  const mb = (STATE.mail_hist && STATE.mail_hist.date === day && STATE.mail_hist.buckets) || {};
-  const out = {};
-  for (let h = 8; h < 21; h++) {
-    const a = lb[h] || {}, b = mb[h] || {};
-    const src = ((b.recu || 0) >= (a.recu || 0)) ? b : a;
-    out[h] = { backlog: src.backlog, recu: src.recu, trait: src.trait };
-  }
-  return out;
+  // Source UNIQUE : le COLLECTOR (continu 24/7) — mêmes données pour tous les
+  // utilisateurs, comme le cumul appels. (L'ancienne fusion avec le localStorage
+  // du navigateur donnait un historique différent selon la machine.)
+  return (STATE.mail_hist && STATE.mail_hist.date === day && STATE.mail_hist.buckets) || {};
 }
 function renderMailCreneaux() {
   const el = document.getElementById('flash-mail-creneaux'); if (!el) return;

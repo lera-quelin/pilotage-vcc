@@ -433,8 +433,12 @@ class FlashQS:
         return None
 
     def _creneau_dmt(self, comp: str, idx: int) -> int | None:
+        cur_idx = self.current_creneau_idx()
         ev = self.dmt_creneau_events.get(comp, {}).get(idx)
         dmt_end = self._creneau_dmt_cumul(comp, idx); vol_end = self._creneau_cumul(comp, idx)["answered"]
+        # Créneau terminé : la mesure DIRECTE par événements prime (les snapshots
+        # « backfillés » d'un redémarrage donnent des approximations ou du vide).
+        if cur_idx >= 0 and idx < cur_idx and ev is not None: return ev
         if dmt_end is None or vol_end <= 0: return ev
         if idx == 0: return int(round(dmt_end))
         dmt_start = self._creneau_dmt_cumul(comp, idx - 1); vol_start = self._creneau_cumul(comp, idx - 1)["answered"]
@@ -1862,6 +1866,49 @@ async def archive_past_days(page):
         except Exception:
             pass
 
+def _agent_comp_map() -> dict:
+    m = {}
+    for a in STATE.get("agents", []):
+        aid = str(a.get("agentNumber") or "")
+        skills = {str(x).strip() for x in (a.get("skills") or [])}
+        for comp, req in COMPETENCIES.items():
+            if comp in skills or any(s in req for s in skills):
+                m[aid] = comp; break
+    return m
+
+def _feed_dmt_creneaux(items) -> None:
+    """DMT par créneau (APPELS uniquement : hors outbound et mails case/salesforce)
+    calculé depuis les événements agent-activities du jour (start + category +
+    duration). Rétroactif et indépendant des snapshots Flash QS : un créneau dont
+    la fetch DMT a échoué est reconstruit au lieu de rester « - »."""
+    comp_map = _agent_comp_map()
+    if not comp_map: return
+    start_today = FLASH_QS._start_today_paris()
+    cre_min = FLASH_QS.creneau_minutes; n_cre = FLASH_QS.creneaux_count
+    acc: dict = {}
+    for it in items:
+        s = str(it.get("start") or "")[:19]
+        if not s: continue
+        comp = comp_map.get(str(it.get("agentId") or ""))
+        if not comp: continue
+        inter = it.get("interaction") or {}
+        if (inter.get("direction") or "").lower() == "outbound": continue
+        med = (inter.get("medium") or "").lower(); mm = (inter.get("mediumManager") or "").lower()
+        if "case" in med or "salesforce" in mm: continue
+        cat = it.get("category") or ""
+        if cat not in ("Connected", "Wrap"): continue
+        try: dt_par = datetime.fromisoformat(s).replace(tzinfo=timezone.utc).astimezone(PARIS_TZ)
+        except Exception: continue
+        if dt_par < start_today: continue
+        idx = int((dt_par - start_today).total_seconds() // 60 // cre_min)
+        if not (0 <= idx < n_cre): continue
+        a = acc.setdefault((comp, idx), [0, 0])
+        a[0] += int(it.get("duration") or 0)
+        if cat == "Connected": a[1] += 1
+    for (comp, idx), (dur_ms, cnt) in acc.items():
+        if cnt > 0 and dur_ms > 0:
+            FLASH_QS.dmt_creneau_events.setdefault(comp, {})[idx] = int(round(dur_ms / 1000 / cnt))
+
 async def fetch_timelines(page, force=False):
     """Identique pilot.py /agent_timelines : chronologies de TOUS les agents du dashboard.
     Filtre LoggedOut sauf entre périodes de travail · pauses (Away ≠ Connexion) en jaune.
@@ -1935,6 +1982,8 @@ async def fetch_timelines(page, force=False):
             all_items.extend(it for it in items_w if w_lo <= str(it.get("start") or "")[:19] < w_hi)
         except Exception:
             pass
+    try: _feed_dmt_creneaux(all_items)   # DMT par créneau (appels) reconstruit depuis les événements
+    except Exception: pass
     if "401" in api_error or "session expirée" in api_error:
         _FORCE_REAUTH = True   # token/session API expirés : re-login au prochain tick (même mécanisme qu'interactions)
     by_agent = {}
