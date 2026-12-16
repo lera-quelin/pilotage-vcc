@@ -1876,8 +1876,11 @@ async function loadTimelines(force = false) {
       if (tabVisible) el.innerHTML = TL_SPINNER + 'Chargement des timelines…</div>';
       return;
     }
+    // Version ancienne (collector ne rafraîchit plus) : on affiche quand même les
+    // données, avec un bandeau d'âge honnête au lieu d'un spinner éternel.
+    const ageS = data.server_ts ? Math.max(0, Math.round((Date.now() + (LIVE.offset || 0) - data.server_ts * 1000) / 1000)) : 0;
     TL_DATA = data;
-    renderTimelines(data);
+    renderTimelines(data, ageS > 90 ? `<div class="text-[11px] text-amber-600 py-1">⚠ Données anciennes (${ageS >= 3600 ? Math.floor(ageS/3600) + 'h' + Math.floor((ageS%3600)/60) + 'm' : ageS + ' s'}) — le collector ne rafraîchit pas les timelines (voir logs)</div>` : '');
     const upd = document.getElementById('tl-updated');
     if (upd) upd.textContent = new Date().toLocaleTimeString('fr-FR');
   } catch(e) {
@@ -1899,13 +1902,13 @@ const TL_COLORS = {
   slate:  {bg:'bg-slate-300',   text:'text-slate-600',   border:'border-slate-300'},
 };
 
-function renderTimelines(data) {
+function renderTimelines(data, banner) {
   const el = document.getElementById('tl-container');
   if (!el) return;
   const agentsAll = (data.agents || []).slice();
   TL_ARCH.forEach(ag => agentsAll.push(...ag));
   if (!agentsAll.length) {
-    el.innerHTML = '<div class="text-[11px] text-slate-400 py-4 text-center">Aucune timeline</div>';
+    el.innerHTML = (banner || '') + '<div class="text-[11px] text-slate-400 py-4 text-center">Aucune timeline</div>';
     return;
   }
   // Jour affiché : défaut aujourd'hui (fuseau du navigateur) · live = 3 jours · historique = archives 60 jours
@@ -1929,7 +1932,7 @@ function renderTimelines(data) {
     el.innerHTML = `<div class="text-[11px] text-slate-400 py-4 text-center">Aucun événement pour le ${TL_DATE} · fenêtre live 3 jours · historique 60 jours consulté</div>`;
     return;
   }
-  el.innerHTML = agents.map(({ a, tl }) => {
+  el.innerHTML = (banner || '') + agents.map(({ a, tl }) => {
     // Résumé recalculé sur le jour affiché (le summary du payload couvre toute la fenêtre collectée)
     const s = { ready_ms:0, pause_ms:0, connected_ms:0, wrap_ms:0, connexion_ms:0, loggedout_ms:0, ringing_ms:0, pause_count:0, has_pause:false };
     tl.forEach(ev => { const d = ev.d || 0;

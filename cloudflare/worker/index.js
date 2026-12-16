@@ -51,6 +51,7 @@ export default {
       try {
         const probe = JSON.parse(raw);
         if (!probe || !Array.isArray(probe.agents)) return json({ error: "bad_body" }, 400, CORS);
+        if (!probe.agents.length) return json({ error: "empty_agents" }, 400, CORS);   // ne jamais remplacer une version bonne par du vide
       } catch (e) { return json({ error: "bad_json" }, 400, CORS); }
       try {
         const r = await hubFetch(env, "/tl_live", { method: "POST", headers: { "Content-Type": "application/json" }, body: raw });
@@ -436,7 +437,12 @@ export class StateHub {
         if (part == null) return;
         raw += part;
       }
-      if (raw) this.tlRaw = raw;
+      if (raw) {
+        try {
+          const p = JSON.parse(raw);
+          if (p && Array.isArray(p.agents) && p.agents.length) this.tlRaw = raw;
+        } catch (e) { /* version illisible : ignorée */ }
+      }
     } catch (e) { /* SQL indisponible : mémoire seule */ }
   }
   async _persistTl(raw) {
@@ -605,11 +611,16 @@ export class StateHub {
     if (url.pathname === "/tl_live" && request.method === "POST") {
       const raw = await request.text();
       if (raw && raw.length > 2) {
-        this.tlRaw = raw;
-        const now = Date.now();
-        if (now - this.lastTlPersist >= 60000) {
-          this.lastTlPersist = now;
-          try { this.state.waitUntil(this._persistTl(raw)); } catch (e) { await this._persistTl(raw); }
+        let ok = true;
+        try { const p = JSON.parse(raw); if (!p || !Array.isArray(p.agents) || !p.agents.length) ok = false; }
+        catch (e) { ok = false; }
+        if (ok) {
+          this.tlRaw = raw;
+          const now = Date.now();
+          if (now - this.lastTlPersist >= 60000) {
+            this.lastTlPersist = now;
+            try { this.state.waitUntil(this._persistTl(raw)); } catch (e) { await this._persistTl(raw); }
+          }
         }
       }
       return json({ ok: true }, 200, CORS);
