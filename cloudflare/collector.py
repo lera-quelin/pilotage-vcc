@@ -942,13 +942,22 @@ _RTA_JS = r"""
       if (txt.includes('Media Type') && txt.includes('Currently Waiting') && (!mt || txt.length < mt.length)) mt = w;
     });
     if (mt) {
+      let cw = null, of = null, an = null;
       const row = Array.from(mt.querySelectorAll('tr')).find(tr => {
         const c = tr.cells && tr.cells[0];
         return c && (c.textContent || '').trim() === 'Case-SF';
       });
       if (row && row.cells.length >= 4) {
         const val = i => (parseInt((row.cells[i].textContent || '').replace(/[^0-9]/g, ''), 10) || 0);
-        byTitle['Media Type'] = { titre: 'Media Type', texte: 'Currently Waiting\n' + val(1) + '\nOffered\n' + val(2) + '\nAnswered\n' + val(3), length: 60 };
+        cw = val(1); of = val(2); an = val(3);
+      } else {
+        // fallback : pas de <table>/<tr> exploitable → parsing du texte du widget
+        // (« …Case-SF 72 0 0 N/A… », innerText = cellules séparées par \n ou espaces)
+        const m = ((mt.innerText) || '').match(/Case-SF\D+(\d+)\D+(\d+)\D+(\d+)/);
+        if (m) { cw = parseInt(m[1], 10) || 0; of = parseInt(m[2], 10) || 0; an = parseInt(m[3], 10) || 0; }
+      }
+      if (cw != null) {
+        byTitle['Media Type'] = { titre: 'Media Type', texte: 'Currently Waiting\n' + cw + '\nOffered\n' + of + '\nAnswered\n' + an, length: 60 };
       }
     }
     return Object.values(byTitle);
