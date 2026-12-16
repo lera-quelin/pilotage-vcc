@@ -256,6 +256,10 @@
 
   @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
   .spin { animation: spin 1s linear infinite; display: inline-block; }
+  /* Pastille d'attente (données pas encore à jour) : CSS pur, ne dépend pas du
+     générateur Tailwind CDN — les classes animate-spin injectées dynamiquement
+     via innerHTML n'étaient jamais générées → cercle figé */
+  .wait-spin { display: inline-block; width: 9px; height: 9px; border: 2px solid #cbd5e1; border-top-color: #475569; border-radius: 9999px; animation: spin 0.9s linear infinite; flex: none; }
 
   /* Highlight "En attente" dans Global Appel/Mail */
   .highlight-wait { transition: all 0.3s ease; }
@@ -827,6 +831,7 @@ const STATE_PRIORITY = {
 function statusPriority(s) { return STATE_PRIORITY[s] ?? 50; }
 function isOffline(s) { const t = (s || "").toLowerCase(); return t.includes("éconnexion") || t.includes("deconnexion") || t.includes("logged out") || t.includes("logout") || t === "offline"; }
 function getStateStyle(s) { return STATE_STYLES[s] || { bg: "bg-slate-100 text-slate-700 border-slate-200", dot: "bg-slate-400" }; }
+function isNaState(s) { return (s || "").toUpperCase().includes("N/A"); }   // scrapé tel quel quand les widgets Vonage sont en retard
 
 /* ═══════════════════════════════════════════════════════════
    MISE EN FORME CONDITIONNELLE DES APPELS EN ATTENTE
@@ -1392,15 +1397,14 @@ function render() {
         </div>
       </td>
       <td class="px-3 py-1.5">
-        <span class="badge-sm text-[8px] font-bold px-1.5 py-0.5 rounded-md ${stateStyle.bg} border inline-flex items-center gap-1 shadow-sm">
-          <span class="w-1 h-1 rounded-full ${stateStyle.dot}"></span>${a.agentState}
-        </span>
-        <span class="duration-text text-[8px] text-slate-400 ml-1 font-medium">${a.agentStateDuration || ""}</span>
+        ${isNaState(a.agentState)
+          ? `<span class="badge-sm text-[8px] font-bold px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-500 border border-slate-200 inline-flex items-center gap-1.5 shadow-sm" title="Données en attente — le portail Vonage n'a pas encore d'état à jour"><span class="wait-spin"></span>En attente…</span>`
+          : `<span class="badge-sm text-[8px] font-bold px-1.5 py-0.5 rounded-md ${stateStyle.bg} border inline-flex items-center gap-1 shadow-sm"><span class="w-1 h-1 rounded-full ${stateStyle.dot}"></span>${a.agentState}</span><span class="duration-text text-[8px] text-slate-400 ml-1 font-medium">${a.agentStateDuration || ""}</span>`}
       </td>
       <td class="px-3 py-1.5">
-        <span class="badge-sm text-[8px] font-bold px-1.5 py-0.5 rounded-md ${presenceStyle.bg} border inline-flex items-center gap-1 shadow-sm">
-          <span class="w-1 h-1 rounded-full ${presenceStyle.dot}"></span>${a.presenceState}
-        </span>
+        ${isNaState(a.presenceState)
+          ? `<span class="badge-sm text-[8px] font-bold px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-500 border border-slate-200 inline-flex items-center gap-1.5 shadow-sm" title="Données en attente — le portail Vonage n'a pas encore d'état à jour"><span class="wait-spin"></span>En attente…</span>`
+          : `<span class="badge-sm text-[8px] font-bold px-1.5 py-0.5 rounded-md ${presenceStyle.bg} border inline-flex items-center gap-1 shadow-sm"><span class="w-1 h-1 rounded-full ${presenceStyle.dot}"></span>${a.presenceState}</span>`}
       </td>
       <td class="px-3 py-1.5 interaction-text text-[8px] font-medium text-slate-600">${a.interactionState || "-"}${interactionBadges(a) ? `<div class="mt-0.5 flex flex-wrap gap-1">${interactionBadges(a)}</div>` : ""}</td>
       <td class="px-3 py-1.5">${comps}</td>
@@ -1678,7 +1682,7 @@ let PERF_DATA = null;
 let PERF_TIMER = null;
 let TL_DATA = null;
 let TL_DATE = null;   // jour affiché (sv-SE) · défaut : aujourd'hui
-const TL_SPINNER = '<div class="flex items-center justify-center gap-2 py-6 text-[11px] text-slate-400"><span class="inline-block w-4 h-4 border-2 border-slate-300 border-t-slate-500 rounded-full animate-spin"></span>';
+const TL_SPINNER = '<div class="flex items-center justify-center gap-2 py-6 text-[11px] text-slate-400"><span class="spin w-4 h-4 border-2 border-slate-300 border-t-slate-500 rounded-full"></span>';
 const TL_ARCH = new Map();        // jour Paris → agents[] (historique au-delà de la fenêtre live)
 const TL_ARCH_EMPTY = new Set();  // jours Paris consultés sans archive disponible
 const TL_ARCH_PENDING = new Set();
@@ -1855,7 +1859,7 @@ function renderAgentRanking(data) {
 function setTlBusy(on) {
   const upd = document.getElementById('tl-updated');
   if (!upd || !on) return;
-  upd.innerHTML = '<span class="inline-flex items-center gap-1.5"><span class="inline-block w-2.5 h-2.5 border-2 border-slate-300 border-t-slate-500 rounded-full animate-spin"></span>Actualisation…</span>';
+  upd.innerHTML = '<span class="inline-flex items-center gap-1.5"><span class="spin w-2.5 h-2.5 border-2 border-slate-300 border-t-slate-500 rounded-full"></span>Actualisation…</span>';
 }
 async function loadTimelines(force = false) {
   const el = document.getElementById('tl-container');
