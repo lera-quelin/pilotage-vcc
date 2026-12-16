@@ -963,10 +963,29 @@ function agentLotOf(a) {
     return la ? String(la.c || "").trim() : "";
   } catch (e) { return ""; }
 }
+/* Une couleur par lot (pas de rouge — réservé aux alertes).
+   LOT 3 - Acte et LOT 3 - Heure partagent la même couleur. */
+const LOT_COLORS = {
+  "LOT 1":         ["#eef2ff", "#4338ca", "#c7d2fe"],
+  "LOT 1 & LOT 2": ["#f5f3ff", "#7c3aed", "#ddd6fe"],
+  "LOT 3 - Acte":  ["#ecfeff", "#0e7490", "#a5f3fc"],
+  "LOT 3 - Heure": ["#ecfeff", "#0e7490", "#a5f3fc"],
+  "LOT 4":         ["#fffbeb", "#b45309", "#fde68a"],
+  "LOT UNIQUE":    ["#f0fdf4", "#15803d", "#bbf7d0"],
+  "HELPER":        ["#f8fafc", "#475569", "#e2e8f0"],
+};
+function lotColor(lot) {
+  if (LOT_COLORS[lot]) return LOT_COLORS[lot];
+  if (/^LOT 3/.test(lot)) return LOT_COLORS["LOT 3 - Acte"];
+  if (/^LOT 1/.test(lot)) return LOT_COLORS["LOT 1"];
+  if (/^LOT 4/.test(lot)) return LOT_COLORS["LOT 4"];
+  return ["#f1f5f9", "#475569", "#e2e8f0"];
+}
 function agentLotBadge(a) {
   const lot = agentLotOf(a);
   if (!lot) return "";
-  return `<span class="inline-flex items-center text-[8px] font-bold px-1.5 py-0.5 rounded-md" style="background:rgba(99,102,241,.12);color:#6366f1;border:1px solid rgba(99,102,241,.35)" title="Lot (Liste Active)">${lot}</span>`;
+  const [bg, fg, bd] = lotColor(lot);
+  return `<span class="inline-flex items-center text-[8px] font-bold px-1.5 py-0.5 rounded-md" style="background:${bg};color:${fg};border:1px solid ${bd}" title="Lot (Liste Active)">${lot}</span>`;
 }
 
 /* ═══════════════════════════════════════════════════════════
@@ -2784,13 +2803,49 @@ function renderMailCreneaux() {
     const recu = (b.recu != null) ? b.recu : null, trait = (b.trait != null) ? b.trait : null;
     const dRecu = recu != null ? recu - pRecu : null;
     const dTrait = trait != null ? trait - pTrait : null;
+    const man = Array.isArray(b.manual) ? b.manual : [];
+    const cumCell = (field, val) => {
+      const isMan = man.includes(field);
+      const color = isMan ? 'var(--ink-blue-strong)' : 'var(--ink-slate)';
+      return `<td class="px-2 py-1 text-center cursor-pointer hover:ring-2 ring-orange-400" title="CUMUL=${val ?? '-'}. Clic éditer.${isMan ? ' [MANUEL]' : ''}" onclick="flashEditMailCumul(${h}, '${field}')"><span class="text-[10px] font-black" style="color:${color}">${val ?? '-'}</span></td>`;
+    };
     const rowBg = h === curH ? 'bg-amber-50' : (h % 2 ? '' : 'bg-slate-50');
-    rows.push(`<tr class="${rowBg}"><td class="px-2 py-1 text-[10px] font-bold text-slate-700 whitespace-nowrap">${String(h).padStart(2,'0')}h - ${String(h+1).padStart(2,'0')}h</td><td class="px-2 py-1 text-center text-[10px] font-bold text-slate-800">${b.backlog ?? '-'}</td><td class="px-2 py-1 text-center text-[10px] font-bold text-slate-800">${recu ?? '-'}</td><td class="px-2 py-1 text-center text-[10px] font-bold text-slate-800">${trait ?? '-'}</td><td class="px-2 py-1 text-center text-[10px] font-bold text-slate-800">${dRecu ?? '-'}</td><td class="px-2 py-1 text-center text-[10px] font-bold text-slate-800">${dTrait ?? '-'}</td></tr>`);
+    rows.push(`<tr class="${rowBg}"><td class="px-2 py-1 text-[10px] font-bold text-slate-700 whitespace-nowrap">${String(h).padStart(2,'0')}h - ${String(h+1).padStart(2,'0')}h</td><td class="px-2 py-1 text-center text-[10px] font-bold text-slate-800">${b.backlog ?? '-'}</td>${cumCell('recu', recu)}${cumCell('trait', trait)}<td class="px-2 py-1 text-center text-[10px] font-bold text-slate-800">${dRecu ?? '-'}</td><td class="px-2 py-1 text-center text-[10px] font-bold text-slate-800">${dTrait ?? '-'}</td></tr>`);
     if (recu != null) { lastRecu = recu; lastTrait = trait ?? lastTrait; lastBacklog = b.backlog; }
     pRecu = recu != null ? recu : pRecu; pTrait = trait != null ? trait : pTrait;
   }
   el.innerHTML = `<table class="w-full" style="border-collapse:collapse;min-width:560px"><thead><tr><th colspan="3" class="px-2 py-1 text-center text-[10px] font-extrabold uppercase text-white" style="background:#f97316">DETAIL MAIL AU CUMUL</th><th colspan="2" class="px-2 py-1 text-center text-[10px] font-extrabold uppercase text-white" style="background:#f97316">DETAIL DELTA MAIL</th></tr><tr><th class="px-2 py-1 text-left text-[9px] font-extrabold uppercase text-white" style="background:#dc2626">Créneau PT</th><th class="px-2 py-1 text-center text-[9px] font-extrabold uppercase text-white" style="background:#dc2626">Backlog</th><th class="px-2 py-1 text-center text-[9px] font-extrabold uppercase text-white" style="background:#dc2626">Recu</th><th class="px-2 py-1 text-center text-[9px] font-extrabold uppercase text-white" style="background:#dc2626">Traite</th><th class="px-2 py-1 text-center text-[9px] font-extrabold uppercase text-white" style="background:#dc2626">Recus</th><th class="px-2 py-1 text-center text-[9px] font-extrabold uppercase text-white" style="background:#dc2626">Traite</th></tr></thead><tbody>${rows.join('')}</tbody><tfoot><tr class="bg-slate-200 border-t-2 border-slate-400 font-extrabold"><td class="px-2 py-1.5 text-[10px] font-black text-slate-900">GLOBAL</td><td class="px-2 py-1.5 text-center text-[11px] font-black text-slate-900">${lastBacklog ?? '-'}</td><td class="px-2 py-1.5 text-center text-[11px] font-black text-slate-900">${lastRecu}</td><td class="px-2 py-1.5 text-center text-[11px] font-black text-slate-900">${lastTrait}</td><td class="px-2 py-1.5 text-center text-[11px] font-black text-slate-900">${lastRecu}</td><td class="px-2 py-1.5 text-center text-[11px] font-black text-slate-900">${lastTrait}</td></tr></tfoot></table>`;
 }
+
+// ─── Édition manuelle d'un cumul mail Case-SF (modal inline) ───
+function flashEditMailCumul(hour, field) {
+  const labelMap = {recu: 'CUMUL REÇUS', trait: 'CUMUL TRAITÉS'};
+  const label = labelMap[field] || field;
+  const b = (mailMergedBuckets(mailParisParts().day) || {})[hour] || {};
+  const currentVal = b[field];
+  const isMan = Array.isArray(b.manual) && b.manual.includes(field);
+  const modal = document.createElement('div');
+  modal.className = 'fixed inset-0 bg-slate-900/60 flex items-center justify-center z-50';
+  modal.innerHTML = `<div class="bg-white rounded-2xl shadow-2xl p-4 w-80 border-t-4" style="border-color:#f97316"><div class="text-[10px] font-bold uppercase tracking-wide" style="color:#f97316">Case-SF · ${label}</div><div class="text-sm font-extrabold text-slate-900 mt-1">${String(hour).padStart(2,'0')}h - ${String(hour+1).padStart(2,'0')}h</div><div class="text-[10px] text-slate-500 mt-1"><b>Saisie du CUMUL</b> en fin de créneau. Delta recalculé au rendu.</div><div class="text-[10px] text-slate-600 mt-2">Cumul actuel: <b>${currentVal ?? '-'}</b>${isMan ? ' · <span class="text-blue-600 font-bold">Override manuel actif</span>' : ''}</div><input id="mail-edit-input" type="number" min="0" value="${currentVal ?? 0}" class="w-full mt-2 px-2 py-1.5 border-2 rounded-lg text-sm font-bold focus:outline-none focus:ring-2" style="border-color:#f97316"><div class="flex gap-2 mt-3"><button id="mail-edit-ok" class="flex-1 px-2 py-1.5 rounded-lg text-white font-bold text-[11px]" style="background:#f97316">Sauver</button>${isMan ? '<button id="mail-edit-clear" class="px-2 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-300 font-bold text-[11px]">Effacer override</button>' : ''}<button id="mail-edit-cancel" class="px-2 py-1.5 rounded-lg bg-slate-100 text-slate-600 font-bold text-[11px]">Annuler</button></div></div>`;
+  document.body.appendChild(modal);
+  const input = modal.querySelector('#mail-edit-input'); input.focus(); input.select();
+  const close = () => modal.remove();
+  modal.querySelector('#mail-edit-cancel').onclick = close;
+  modal.querySelector('#mail-edit-ok').onclick = async () => {
+    const v = parseInt(input.value || '0', 10);
+    if (isNaN(v) || v < 0) { input.classList.add('border-rose-500'); return; }
+    try { const res = await fetch(API_BASE + '/mail_manual', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({hour, field, value: v})}); if (res.ok) await flashQsLoad(); else toast('Endpoint /mail_manual indisponible', 'warn', 4000); } catch(e) { console.warn(e); toast('Endpoint /mail_manual indisponible', 'warn', 4000); }
+    close();
+  };
+  const clrBtn = modal.querySelector('#mail-edit-clear');
+  if (clrBtn) clrBtn.onclick = async () => {
+    try { const res = await fetch(API_BASE + '/mail_manual', {method:'DELETE', headers:{'Content-Type':'application/json'}, body: JSON.stringify({hour, field})}); if (res.ok) await flashQsLoad(); else toast('Endpoint /mail_manual indisponible', 'warn', 4000); } catch(e) { console.warn(e); toast('Endpoint /mail_manual indisponible', 'warn', 4000); }
+    close();
+  };
+  input.onkeydown = (e) => { if (e.key==='Enter') modal.querySelector('#mail-edit-ok').click(); if (e.key==='Escape') close(); };
+  modal.onclick = (e) => { if (e.target===modal) close(); };
+}
+window.flashEditMailCumul = flashEditMailCumul;
 
 // ═══ Tableau 4: TOTAL APPELS PAR CRENEAU ═══
 function renderFlashTotalCreneaux(f) {

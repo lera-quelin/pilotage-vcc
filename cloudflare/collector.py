@@ -454,11 +454,15 @@ class FlashQS:
         if dmt_end is None or vol_end <= 0: return ev
         if idx == 0: return int(round(dmt_end))
         dmt_start = self._creneau_dmt_cumul(comp, idx - 1); vol_start = self._creneau_cumul(comp, idx - 1)["answered"]
-        if dmt_start is None or vol_start < 0: return ev
+        # Repli : sans point de départ (snapshot manquant) ni événements, on renvoie
+        # la DMT cumulée de fin de créneau plutôt que « - » pour un créneau écoulé
+        # ayant eu du trafic (approximation, jamais d'invention si vol_end = 0).
+        approx = int(round(dmt_end)) if (idx < cur_idx and vol_end > 0) else ev
+        if dmt_start is None or vol_start < 0: return approx
         vol_delta = vol_end - vol_start
-        if vol_delta <= 0: return ev
+        if vol_delta <= 0: return approx
         dmt_creneau = (dmt_end * vol_end - dmt_start * vol_start) / vol_delta
-        return int(round(dmt_creneau)) if dmt_creneau >= 0 else ev
+        return int(round(dmt_creneau)) if dmt_creneau >= 0 else approx
 
     def get_creneau_data(self, idx: int) -> dict:
         out = {}
@@ -552,6 +556,72 @@ def _mail_hist_sample(sf: dict | None):
 
 def _mail_hist_payload() -> dict:
     return {"day": _MAIL_HIST["day"], "buckets": {k: dict(v) for k, v in _MAIL_HIST["buckets"].items()}}
+
+# ─── Saisies manuelles des cumuls mails Case-SF (éditables depuis le dash) ───
+# {jour: {heure: {"recu": n, "trait": n}}} — persistées pour survivre aux
+# redémarrages et visibles par tous les utilisateurs (source collector).
+_MAIL_MANUAL_PATH = HERE / "flash_mail_manual.json"
+_MAIL_MANUAL: dict[str, Any] = {"day": "", "data": {}}
+
+def _mail_manual_load():
+    try:
+        if _MAIL_MANUAL_PATH.exists():
+            d = json.loads(_MAIL_MANUAL_PATH.read_text(encoding="utf-8"))
+            if d.get("day") == _MAIL_HIST.get("day") or d.get("day"):
+                _MAIL_MANUAL["day"] = d.get("day", "")
+                _MAIL_MANUAL["data"] = d.get("data") if isinstance(d.get("data"), dict) else {}
+    except Exception as e:
+        log.warning("[MAIL-MANUAL] chargement KO: %s", str(e)[:80])
+
+def _mail_manual_save():
+    try: _MAIL_MANUAL_PATH.write_text(json.dumps(_MAIL_MANUAL, ensure_ascii=False), encoding="utf-8")
+    except Exception: pass
+
+def _mail_manual_purge_old_day():
+    today = datetime.now(PARIS_TZ).strftime("%Y-%m-%d")
+    if _MAIL_MANUAL["day"] and _MAIL_MANUAL["day"] != today:
+        log.info("[MAIL-MANUAL] 📅 changement de jour (%s → %s) : saisies manuelles mails purgées", _MAIL_MANUAL["day"], today)
+        _MAIL_MANUAL["day"] = today; _MAIL_MANUAL["data"] = {}; _mail_manual_save()
+
+def mail_manual_set(hour: int, field: str, value) -> bool:
+    try:
+        h = int(hour)
+        if not (8 <= h < 21): return False
+        if field not in ("recu", "trait"): return False
+        _mail_manual_purge_old_day()
+        _MAIL_MANUAL["day"] = datetime.now(PARIS_TZ).strftime("%Y-%m-%d")
+        _MAIL_MANUAL["data"].setdefault(str(h), {})[field] = int(value)
+        _mail_manual_save()
+        return True
+    except Exception as e:
+        log.warning("[MAIL-MANUAL] set KO: %s", str(e)[:80]); return False
+
+def mail_manual_clear(hour: int, field: str | None = None) -> bool:
+    try:
+        h = str(int(hour))
+        if h in _MAIL_MANUAL["data"]:
+            if field and field in _MAIL_MANUAL["data"][h]:
+                del _MAIL_MANUAL["data"][h][field]
+                if not _MAIL_MANUAL["data"][h]: del _MAIL_MANUAL["data"][h]
+            else:
+                del _MAIL_MANUAL["data"][h]
+            _mail_manual_save(); return True
+        return False
+    except Exception as e:
+        log.warning("[MAIL-MANUAL] clear KO: %s", str(e)[:80]); return False
+
+def _mail_hist_payload() -> dict:
+    _mail_manual_purge_old_day()
+    buckets = {k: dict(v) for k, v in _MAIL_HIST["buckets"].items()}
+    manual_data = _MAIL_MANUAL["data"] if _MAIL_MANUAL["day"] == datetime.now(PARIS_TZ).strftime("%Y-%m-%d") else {}
+    for h, fields in (manual_data or {}).items():
+        b = buckets.setdefault(str(h), {"backlog": 0, "recu": 0, "trait": 0})
+        for f, v in fields.items():
+            if f in ("recu", "trait"): b[f] = int(v)
+        b["manual"] = sorted(fields.keys())
+    return {"day": _MAIL_HIST["day"] or datetime.now(PARIS_TZ).strftime("%Y-%m-%d"), "buckets": buckets}
+
+_mail_manual_load()
 TEAM_PAGE: Page | None = None
 RTA_PAGE_REF: list[Page] = []
 CONTAINER_CACHE: dict[str, tuple[Any, float]] = {}
@@ -1652,6 +1722,12 @@ def _apply_pulled(data: dict) -> bool:
                 FLASH_QS.update_prev_capa(previsions=op.get("previsions"), capacitaire=op.get("capacitaire"))
             elif kind == "reload":
                 FLASH_QS.reload_prev()
+            elif kind == "mail_set":
+                ok = mail_manual_set(op.get("hour"), op.get("field"), op.get("value"))
+                log.info("[MAIL-MANUAL] set %s h%s=%s → %s", op.get("field"), op.get("hour"), op.get("value"), ok)
+            elif kind == "mail_clear":
+                ok = mail_manual_clear(op.get("hour"), op.get("field"))
+                log.info("[MAIL-MANUAL] clear h%s/%s → %s", op.get("hour"), op.get("field"), ok)
             applied = True
     except Exception as e:
         log.warning("apply pulled KO: %s", str(e)[:80])
