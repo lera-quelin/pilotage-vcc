@@ -1085,20 +1085,37 @@ async def refresh_interactions(container) -> bool:
     global INTERACTIONS, INTERACTIONS_TS, _FORCE_REAUTH
     nums = [a.get("agentNumber") for a in STATE.get("agents", []) if a.get("agentNumber")]
     if not nums: return False
-    fresh: dict[str, list] = {}
-    for i in range(0, len(nums), 100):
-        r = await _api_fetch(container, "/interaction-control/interactions", "POST", {"agents": nums[i:i + 100]}, timeout=10, extra_headers=INTERACTIONS_HEADERS)
-        data = r.get("data")
-        if not r.get("ok") or not isinstance(data, list):
-            log.warning("[INTERACTIONS] fetch KO status=%s err=%s body=%s", r.get("status"), str(r.get("error"))[:80], str(data)[:150])
-            _FORCE_REAUTH = True          # token API expiré : re-login au prochain tick
-            return False
-        for row in data:
-            if isinstance(row, dict) and row.get("agentId") is not None:
-                fresh[str(row["agentId"])] = [_light_interaction(it) for it in (row.get("interactions") or [])]
-    INTERACTIONS = fresh; INTERACTIONS_TS = time.time()
-    log.info("[INTERACTIONS] %d agents interrogés, %d avec interaction(s), %d interactions", len(nums), sum(1 for v in fresh.values() if v), sum(len(v) for v in fresh.values()))
-    return True
+    # 2 tentatives : un « Failed to fetch » (iframe rechargée en plein appel) est
+    # TRANSITOIRE — réacquisition du container puis retry, au lieu d'abandonner
+    # et d'armer un re-login qui déstabilise la session à son tour.
+    for attempt in range(2):
+        if attempt:
+            await asyncio.sleep(1.5)
+            try: container = await _get_team_container(max_wait=8) or container
+            except Exception: pass
+        fresh: dict[str, list] = {}
+        failed: dict | None = None
+        for i in range(0, len(nums), 100):
+            r = await _api_fetch(container, "/interaction-control/interactions", "POST", {"agents": nums[i:i + 100]}, timeout=10, extra_headers=INTERACTIONS_HEADERS)
+            data = r.get("data")
+            if not r.get("ok") or not isinstance(data, list):
+                failed = r
+                break
+            for row in data:
+                if isinstance(row, dict) and row.get("agentId") is not None:
+                    fresh[str(row["agentId"])] = [_light_interaction(it) for it in (row.get("interactions") or [])]
+        if failed is None:
+            INTERACTIONS = fresh; INTERACTIONS_TS = time.time()
+            log.info("[INTERACTIONS] %d agents interrogés, %d avec interaction(s), %d interactions", len(nums), sum(1 for v in fresh.values() if v), sum(len(v) for v in fresh.values()))
+            return True
+        log.warning("[INTERACTIONS] fetch KO status=%s err=%s body=%s", failed.get("status"), str(failed.get("error"))[:80], str(failed.get("data"))[:150])
+        # Seul un vrai 401 prouve une session expirée : re-login. Un statut 0
+        # (frame détachée / navigation en cours) ne doit PAS déclencher de login —
+        # chaque login recharge le portail et fragilise les fetchs en cours.
+        if failed.get("status") == 401:
+            _FORCE_REAUTH = True
+            break
+    return False
 
 def _attach_interactions(agents: list) -> None:
     """Recopie le cache INTERACTIONS sur chaque agent. À appeler à CHAQUE tick : STATE["agents"]
@@ -1695,8 +1712,16 @@ async def _tl_fetch_day(page, start_d: str) -> tuple[list, str]:
     for pg in range(1, 17):
         r: dict = {}
         for attempt in range(3):
+            # La page Team est la cible principale ; le container RTA (même origine
+            # portail, même session) sert de relais quand l'iframe Team est en cours
+            # de rechargement — un « Failed to fetch » ne tue plus tout le passage.
+            frames = [page]
             try:
-                r = await _api_fetch(page, f"/stats/agent-activities?include=Processed&start={start_d}&limit=5000&page={pg}", "GET", None, timeout=15, extra_headers=STATS_HEADERS)
+                c_rta = await _get_rta_container(max_wait=1)
+                if c_rta: frames.append(c_rta)
+            except Exception: pass
+            try:
+                r = await _api_fetch_any(frames, f"/stats/agent-activities?include=Processed&start={start_d}&limit=5000&page={pg}", "GET", None, timeout=15, extra_headers=STATS_HEADERS)
             except Exception as e:
                 r = {"ok": False, "error": str(e)[:60], "status": 0}
             if r.get("ok") and isinstance(r.get("data"), dict):
@@ -2150,6 +2175,7 @@ async def run_session(start_time: float, restore: bool = True):
     team_empty_fails = 0   # container Team OK mais scrape vide (frame sur page d'erreur, filtre modifié…)
     last_planning_time = 0.0
     last_browser_reload = 0.0; last_archive_time = 0.0; last_quick_push = 0.0
+    last_login_ts = 0.0   # anti-tempête : jamais plus d'un login toutes les 180 s
     
     # 🔥 Chargement initial de l'état (snapshots) depuis le Worker
     if restore:
@@ -2187,6 +2213,7 @@ async def run_session(start_time: float, restore: bool = True):
                 await asyncio.sleep(3)
             else:
                 raise SessionDead("login impossible après 3 tentatives")
+            last_login_ts = time.time()
                 
             log.info("✅ Authentifié")
             
@@ -2214,8 +2241,13 @@ async def run_session(start_time: float, restore: bool = True):
                 tick_start = time.time()
                 tick_count += 1
                 try:
-                    if _FORCE_REAUTH or time.time() - last_auth_check > 1800:
-                        if await login(context): last_auth_check = time.time()
+                    if (_FORCE_REAUTH or time.time() - last_auth_check > 1800) and time.time() - last_login_ts >= 180:
+                        # Un login recharge le portail et peut casser les fetchs en
+                        # cours : espacé au minimum de 180 s, même si un 401 ré-arme
+                        # _FORCE_REAUTH entre-temps (il sera tenté au prochain tick).
+                        if await login(context):
+                            last_auth_check = time.time()
+                        last_login_ts = time.time()
                         _FORCE_REAUTH = False   # tenté une fois ; un nouveau 401 ré-armera
                     
                     # 🔥 Containers ré-résolus à CHAQUE tick (une frame rechargée/détachée change d'objet)
