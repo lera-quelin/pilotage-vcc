@@ -545,7 +545,7 @@ def _auto_status() -> dict:
 INTERACTIONS_TS = 0.0
 _HEAVY_LAST = {"perf": 0.0, "tl": 0.0, "dmt": 0.0, "auto": 0.0}   # dernier lancement des tâches lourdes
 _TL_PUSHED = {"data": None}   # dernière version de timelines poussée sur le canal dédié
-_TL_NEED = {"flag": False, "ts": 0.0}   # drapeau renvoyé par /push : un dashboard lit les timelines
+_TL_NEED = {"flag": False, "ts": 0.0, "date": ""}   # drapeau + jour affiché renvoyés par /push : fetch à la demande
 _TL_BACKOFF = {"until": 0.0}   # pause avant le prochain fetch : +2 s après un succès, progressive après un échec
 _TL_FAILS = {"n": 0}           # échecs consécutifs : backoff 10·n s (cap 60 s) quand le portail est instable
 INTERACTIONS_MAX_AGE = 60.0   # fraîcheur max des interactions pour autoriser une action auto (s)
@@ -1838,7 +1838,12 @@ async def archive_past_days(page):
 async def fetch_timelines(page, force=False):
     """Identique pilot.py /agent_timelines : chronologies de TOUS les agents du dashboard.
     Filtre LoggedOut sauf entre périodes de travail · pauses (Away ≠ Connexion) en jaune.
-    force=True → ignore le cache TTL (mode back-to-back : le spawn cadence déjà)."""
+    force=True → ignore le cache TTL (mode back-to-back : le spawn cadence déjà).
+    Méthode d'origine (celle qui fonctionnait) : on PUBLIE ce qu'on a, même si une
+    journée a échoué (api_error renseigné dans le payload) — refuser de publier
+    figeait le dash sur un 503 éternel quand une page Vonage échouait.
+    Le jour affiché par le dashboard (_TL_NEED['date'], renvoyé par le DO) est
+    fetché à la demande s'il est hors de la fenêtre D-2..aujourd'hui."""
     global _FORCE_REAUTH
     now = time.time()
     if not force and now - _TL_CACHE["ts"] < _TL_TTL:
@@ -1849,7 +1854,7 @@ async def fetch_timelines(page, force=False):
     #    récent et plafonne par requête ; en une seule requête multi-jours, les jours les plus récents
     #    étaient entièrement tronqués. Journée chargée ≈ 50k événements → 16 pages (80k) par passe ;
     #    les jours terminés (immuables) ne sont fetched qu'une fois par jour Paris (cache _TL_PAST).
-    #    Au-delà de D-2 : historique illimité via archive_past_days (KV Worker, lu par le dashboard).
+    #    Au-delà de D-2 : historique via archive_past_days (KV) ou fetch à la demande (jour affiché).
     all_items = []; api_error = ""
     for i, si in enumerate(starts[:-1]):
         lo, hi = si[:19], starts[i + 1][:19]
@@ -1876,19 +1881,35 @@ async def fetch_timelines(page, force=False):
     t_items, err2 = await _tl_fetch_day(page, starts[-1])
     if err2 and not api_error: api_error = err2
     all_items += t_items
-    if api_error:
-        # 🔥 Jamais de version tronquée sur le dash : une erreur de pagination
-        # (timeout, rate limit, 401, cap 80k) laisse des journées incomplètes →
-        # agents « déconnectés avant l'heure » et faux absents côté assiduité.
-        # On garde la dernière version complète ; le spawn retente après backoff.
-        if "401" in api_error or "session expirée" in api_error:
-            _FORCE_REAUTH = True   # token/session API expirés : re-login au prochain tick (même mécanisme qu'interactions)
-        _TL_FAILS["n"] += 1
-        wait = min(60.0, 10.0 * _TL_FAILS["n"])   # portail instable (reloads iframe) : on souffle, pas de martèlement
-        _TL_BACKOFF["until"] = time.time() + wait
-        age = int(time.time() - _TL_CACHE["ts"]) if _TL_CACHE["ts"] else -1
-        log.warning("[AGENT-TIMELINES] fetch incomplet (%s) — version complète conservée (âge %d s), retry dans %.0f s", api_error, age, wait)
-        return _TL_CACHE["data"]
+    # 🔥 Jour affiché par le dashboard, hors fenêtre D-2..J : fetch à la demande
+    #    (jamais en auto — c'est l'affichage qui décide). Journée terminée = immuable,
+    #    mise en cache _TL_PAST comme les autres (plafonné aux 7 derniers jours).
+    want = _TL_NEED.get("date") or ""
+    if want and want < starts[0][:10]:
+        try:
+            sdt = datetime.strptime(want, "%Y-%m-%d").replace(tzinfo=PARIS_TZ)
+            w_lo = sdt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")[:19]
+            w_hi = (sdt + timedelta(days=1)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")[:19]
+            c = _TL_PAST.get(w_lo)
+            if c and c.get("ok"):
+                items_w = c["items"]
+            else:
+                try: page = await _get_team_container(max_wait=8) or page
+                except Exception: pass
+                items_w, errw = await _tl_fetch_day(page, w_lo)
+                if errw:
+                    if not api_error: api_error = errw
+                elif not items_w:
+                    if not api_error: api_error = "journée " + want + " vide (réponse dégradée)"
+                else:
+                    _TL_PAST[w_lo] = {"items": items_w, "ok": True}
+                    if len(_TL_PAST) > 7:
+                        for k in sorted(_TL_PAST)[:-7]: del _TL_PAST[k]
+            all_items.extend(it for it in items_w if w_lo <= str(it.get("start") or "")[:19] < w_hi)
+        except Exception:
+            pass
+    if "401" in api_error or "session expirée" in api_error:
+        _FORCE_REAUTH = True   # token/session API expirés : re-login au prochain tick (même mécanisme qu'interactions)
     by_agent = {}
     for it in all_items:
         aid = str(it.get("agentId") or "")
@@ -1908,17 +1929,24 @@ async def fetch_timelines(page, force=False):
         result.append({"agentId":aid,"name":name_map.get(aid, aid),"timeline":tl,"summary":sm})
     result.sort(key=lambda x: x["name"])
     if not result:
-        # une fenêtre de 3 jours sans AUCUN événement pour tous les agents = réponse
-        # dégradée (sinon « Aucune timeline » se figeait sans spinner côté dash)
+        # fenêtre sans AUCUN événement pour tous les agents = réponse dégradée
+        # (le DO refuse empty_agents de toute façon) : on garde l'ancienne version
         _TL_FAILS["n"] += 1
         _TL_BACKOFF["until"] = time.time() + min(60.0, 10.0 * _TL_FAILS["n"])
-        log.warning("[AGENT-TIMELINES] fenêtre 3 jours vide pour %d agents connus — publication annulée, retry dans %.0f s", len(known_ids), min(60.0, 10.0 * _TL_FAILS["n"]))
+        log.warning("[AGENT-TIMELINES] aucun événement pour %d agents connus (err=%s) — publication reportée, retry dans %.0f s", len(known_ids), api_error or "none", min(60.0, 10.0 * _TL_FAILS["n"]))
         return _TL_CACHE["data"]
-    _TL_CACHE["data"] = {"agents": result, "server_ts": now, "total_events": len(all_items), "api_error": "", "start": starts[0]}
+    # Méthode d'origine : une erreur partielle (timeout, cap 80k, reload iframe…) ne
+    # bloque PLUS la publication — le dash reçoit ce qu'on a, avec api_error.
+    if api_error:
+        _TL_FAILS["n"] += 1
+        _TL_BACKOFF["until"] = time.time() + min(60.0, 10.0 * _TL_FAILS["n"])
+        log.warning("[AGENT-TIMELINES] %d agents, %d events, erreur partielle (%s) — publié quand même", len(result), len(all_items), api_error)
+    else:
+        _TL_FAILS["n"] = 0
+        _TL_BACKOFF["until"] = time.time() + 2.0   # petit souffle entre deux fetch back-to-back
+        log.info("[AGENT-TIMELINES] %d agents, %d events (error=none)", len(result), len(all_items))
+    _TL_CACHE["data"] = {"agents": result, "server_ts": now, "total_events": len(all_items), "api_error": api_error, "start": starts[0]}
     _TL_CACHE["ts"] = now
-    _TL_FAILS["n"] = 0
-    _TL_BACKOFF["until"] = time.time() + 2.0   # petit souffle entre deux fetch back-to-back
-    log.info("[AGENT-TIMELINES] %d agents, %d events (error=none)", len(result), len(all_items))
     return _TL_CACHE["data"]
 
 async def fetch_alerts(agents):
@@ -1980,10 +2008,12 @@ async def push_to_worker(data, partial: bool = False):
         return None
 
 def _note_tl_need(resp):
-    """Le /push (partiel ou complet) répond avec le drapeau tl_needed du DO."""
+    """Le /push (partiel ou complet) répond avec le drapeau tl_needed du DO (+ le jour affiché par le dashboard)."""
     if resp and "tl_needed" in resp:
         _TL_NEED["flag"] = bool(resp["tl_needed"])
         _TL_NEED["ts"] = time.time()
+        d = str(resp.get("tl_want") or "")
+        if re.match(r"^\d{4}-\d{2}-\d{2}$", d): _TL_NEED["date"] = d
 
 async def _quick_push_tick():
     resp = await push_to_worker({

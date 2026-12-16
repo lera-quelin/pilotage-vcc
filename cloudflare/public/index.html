@@ -2023,7 +2023,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const tlRefBtn = document.getElementById('tl-refresh');
   if (tlRefBtn) tlRefBtn.onclick = () => loadTimelines(true);
   const tlDateIn = document.getElementById('tl-date');
-  if (tlDateIn) tlDateIn.addEventListener('change', () => { TL_DATE = tlDateIn.value || null; if (TL_DATA) renderTimelines(TL_DATA); });
+  if (tlDateIn) tlDateIn.addEventListener('change', () => { TL_DATE = tlDateIn.value || null; TL_RETRY_UNTIL = 0; fetchTimelinesLive(); if (TL_DATA) renderTimelines(TL_DATA); });
   // Sous-onglets Performance
   const subTab = document.getElementById('perf-sub-tab');
   const subRank = document.getElementById('perf-sub-ranking');
@@ -2138,7 +2138,10 @@ async function fetchTimelinesLive() {
   if (TL_FETCHING || Date.now() < TL_RETRY_UNTIL) return;
   TL_FETCHING = true;
   try {
-    const res = await fetch(API_BASE + "/timelines", { cache: "no-store" });
+    // La date affichée accompagne chaque poll : le DO la garde 10 s et le
+    // collector fetch ce jour à la demande s'il est hors fenêtre D-2..aujourd'hui.
+    const d = TL_DATE || new Date().toLocaleDateString('sv-SE');
+    const res = await fetch(API_BASE + "/timelines?date=" + encodeURIComponent(d), { cache: "no-store" });
     if (!res.ok) {
       STATE.tl_unavailable = true;                    // collector en attente d'une version complète : message dédié au lieu d'un échec muet
       if (res.status === 503) TL_RETRY_UNTIL = Date.now() + 10000;
