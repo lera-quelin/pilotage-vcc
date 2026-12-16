@@ -2769,7 +2769,8 @@ function mailMergedBuckets(day) {
   // Source UNIQUE : le COLLECTOR (continu 24/7) — mêmes données pour tous les
   // utilisateurs, comme le cumul appels. (L'ancienne fusion avec le localStorage
   // du navigateur donnait un historique différent selon la machine.)
-  return (STATE.mail_hist && STATE.mail_hist.date === day && STATE.mail_hist.buckets) || {};
+  const mh = STATE.mail_hist || {};
+  return (((mh.day || mh.date) === day) && mh.buckets) || {};
 }
 function renderMailCreneaux() {
   const el = document.getElementById('flash-mail-creneaux'); if (!el) return;
