@@ -934,6 +934,23 @@ _RTA_JS = r"""
       if (!txt || txt.length < 5) return;
       if (!byTitle[title] || byTitle[title].length > txt.length) byTitle[title] = { titre: title, texte: txt, length: txt.length };
     });
+    // Widget « Media Type » (sans titre, donc absent de byTitle) : file mails Case-SF
+    // (Backlog = Currently Waiting, Reçu = Offered, Traité = Answered — compteurs cumulés du jour)
+    let mt = null;
+    document.querySelectorAll('.widget[id]').forEach(w => {
+      const txt = (w.innerText || '');
+      if (txt.includes('Media Type') && txt.includes('Currently Waiting') && (!mt || txt.length < mt.length)) mt = w;
+    });
+    if (mt) {
+      const row = Array.from(mt.querySelectorAll('tr')).find(tr => {
+        const c = tr.cells && tr.cells[0];
+        return c && (c.textContent || '').trim() === 'Case-SF';
+      });
+      if (row && row.cells.length >= 4) {
+        const val = i => (parseInt((row.cells[i].textContent || '').replace(/[^0-9]/g, ''), 10) || 0);
+        byTitle['Media Type'] = { titre: 'Media Type', texte: 'Currently Waiting\n' + val(1) + '\nOffered\n' + val(2) + '\nAnswered\n' + val(3), length: 60 };
+      }
+    }
     return Object.values(byTitle);
 }
 """
@@ -988,6 +1005,10 @@ async def scrape_rta(container) -> dict:
         if t.startswith("Stock ") or t in ["Hyper","SAV","AFR","Drive","C2E","SAM","BCN FR","BCN EN"]:
             k = _parse_kpis(txt)
             if k: queues.append({"name": t, **k})
+        elif t == "Media Type":
+            k = _parse_kpis(txt)
+            if k and "currentlyWaiting" in k:
+                globals_["Case-SF"] = {"currentlyWaiting": k["currentlyWaiting"], "offered": k.get("offered", 0), "answered": k.get("answered", 0)}
         elif t in ("Global Appel", "Global Mail"):
             globals_[t] = _parse_kpis(txt)
     return {"queues": queues, "globals": globals_}
