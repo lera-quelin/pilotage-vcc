@@ -606,6 +606,12 @@
         <div id="flash-dmt-creneaux" class="overflow-x-auto"></div>
       </div>
     </div>
+
+    <!-- ═══ Tableau 7: MAILS TRAITÉS PAR CRÉNEAU (Case-SF, global) ═══ -->
+    <div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-4">
+      <div class="flex items-center gap-2 mb-2"><h3 class="text-sm font-extrabold text-slate-900">MAILS TRAITÉS PAR CRÉNEAU (Case-SF)</h3><span class="text-[9px] font-medium text-slate-400">Backlog = Currently Waiting · Reçu = Offered · Traité = Answered · cumul + delta par heure · Paris Time</span><div class="flex-1"></div><span class="text-[9px] font-bold px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-600 hover:bg-indigo-100 border border-indigo-200 cursor-pointer" onclick="captureElement(document.getElementById('flash-mail-creneaux'),'mail_creneaux')">📸</span><span class="text-[9px] font-bold px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-600 hover:bg-emerald-100 border border-emerald-200 cursor-pointer" onclick="copyTableToClipboard(document.querySelector('#flash-mail-creneaux table'))">📋</span></div>
+      <div id="flash-mail-creneaux" class="overflow-x-auto"></div>
+    </div>
   </div>
 
   <!-- ═══ Onglet ALERTE ═══ -->
@@ -2094,6 +2100,8 @@ function applyState(s) {
     if (m) m.textContent = STATE.mode;
     paintLive();
     render();
+    sampleMailCreneaux();
+    renderMailCreneaux();
 }
 
 async function fetchData(force = false) {
@@ -2691,6 +2699,49 @@ function renderFlashKpisCreneaux(f) {
   el.innerHTML = `<table class="w-full" style="border-collapse:separate;border-spacing:0 1px;min-width:1000px"><thead><tr><th rowspan="2" class="px-1 py-1 text-left text-[9px] font-bold uppercase text-slate-600" style="min-width:70px">Créneau PT</th>${kpiSec('QP','#0ea5e9')}${kpiSec('QS','#10b981')}${kpiSec('QS&lt;60s','#8b5cf6')}${kpiSec('QS/115%prev','#f59e0b')}</tr><tr>${compsSub()}${compsSub()}${compsSub()}${compsSub()}</tr></thead><tbody>${rows}<tr class="bg-slate-200 border-t-2 border-slate-400 font-extrabold"><td class="px-1 py-1"><div class="text-[9px] font-black text-slate-900">GLOBAL</div></td>${kpiTotals('qp')}${kpiTotals('qs')}${kpiTotals('qs_60')}${kpiTotals('qs_115')}</tr></tbody></table>`;
 }
 
+// ═══ Tableau 7: MAILS TRAITÉS PAR CRENEAU (Case-SF, global) ═══
+// Le widget « Media Type » expose des compteurs CUMULÉS du jour (Offered/Answered) :
+// échantillonnage à chaque tick — par heure Paris on garde le max vu (= valeur de fin
+// de créneau, les compteurs sont monotones) et la dernière valeur de Backlog
+// (instantanée). Stockage localStorage, remis à zéro chaque jour Paris.
+function mailParisParts() {
+  const p = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' }).formatToParts(new Date());
+  const g = t => (p.find(x => x.type === t) || {}).value || '';
+  return { day: `${g('year')}-${g('month')}-${g('day')}`, hour: parseInt(g('hour'), 10) || 0 };
+}
+function sampleMailCreneaux() {
+  const sf = (STATE.globals || {})['Case-SF'];
+  if (!sf) return;
+  const { day, hour } = mailParisParts();
+  if (hour < 8 || hour >= 21) return;   // fenêtre de production 08h-21h PT
+  let s; try { s = JSON.parse(localStorage.getItem('mail_creneaux') || 'null'); } catch(e) { s = null; }
+  if (!s || s.date !== day) s = { date: day, buckets: {} };
+  const b = s.buckets[hour] || (s.buckets[hour] = { backlog: 0, recu: 0, trait: 0 });
+  const of = Number(sf.offered) || 0, an = Number(sf.answered) || 0;
+  if (of > b.recu) b.recu = of;
+  if (an > b.trait) b.trait = an;
+  b.backlog = Number(sf.currentlyWaiting) || 0;
+  try { localStorage.setItem('mail_creneaux', JSON.stringify(s)); } catch(e) {}
+}
+function renderMailCreneaux() {
+  const el = document.getElementById('flash-mail-creneaux'); if (!el) return;
+  let s; try { s = JSON.parse(localStorage.getItem('mail_creneaux') || 'null'); } catch(e) { s = null; }
+  const buckets = (s && s.buckets) || {};
+  const curH = mailParisParts().hour;
+  const rows = []; let pRecu = 0, pTrait = 0, lastRecu = 0, lastTrait = 0, lastBacklog = null;
+  for (let h = 8; h < 21; h++) {
+    const b = buckets[h] || {};
+    const recu = (b.recu != null) ? b.recu : null, trait = (b.trait != null) ? b.trait : null;
+    const dRecu = recu != null ? recu - pRecu : null;
+    const dTrait = trait != null ? trait - pTrait : null;
+    const rowBg = h === curH ? 'bg-amber-50' : (h % 2 ? '' : 'bg-slate-50');
+    rows.push(`<tr class="${rowBg}"><td class="px-2 py-1 text-[10px] font-bold text-slate-700 whitespace-nowrap">${String(h).padStart(2,'0')}h - ${String(h+1).padStart(2,'0')}h</td><td class="px-2 py-1 text-center text-[10px] font-bold text-slate-800">${b.backlog ?? '-'}</td><td class="px-2 py-1 text-center text-[10px] font-bold text-slate-800">${recu ?? '-'}</td><td class="px-2 py-1 text-center text-[10px] font-bold text-slate-800">${trait ?? '-'}</td><td class="px-2 py-1 text-center text-[10px] font-bold text-slate-800">${dRecu ?? '-'}</td><td class="px-2 py-1 text-center text-[10px] font-bold text-slate-800">${dTrait ?? '-'}</td></tr>`);
+    if (recu != null) { lastRecu = recu; lastTrait = trait ?? lastTrait; lastBacklog = b.backlog; }
+    pRecu = recu != null ? recu : pRecu; pTrait = trait != null ? trait : pTrait;
+  }
+  el.innerHTML = `<table class="w-full" style="border-collapse:collapse;min-width:560px"><thead><tr><th colspan="3" class="px-2 py-1 text-center text-[10px] font-extrabold uppercase text-white" style="background:#f97316">DETAIL MAIL AU CUMUL</th><th colspan="2" class="px-2 py-1 text-center text-[10px] font-extrabold uppercase text-white" style="background:#f97316">DETAIL DELTA MAIL</th></tr><tr><th class="px-2 py-1 text-left text-[9px] font-extrabold uppercase text-white" style="background:#dc2626">Créneau PT</th><th class="px-2 py-1 text-center text-[9px] font-extrabold uppercase text-white" style="background:#dc2626">Backlog</th><th class="px-2 py-1 text-center text-[9px] font-extrabold uppercase text-white" style="background:#dc2626">Recu</th><th class="px-2 py-1 text-center text-[9px] font-extrabold uppercase text-white" style="background:#dc2626">Traite</th><th class="px-2 py-1 text-center text-[9px] font-extrabold uppercase text-white" style="background:#dc2626">Recus</th><th class="px-2 py-1 text-center text-[9px] font-extrabold uppercase text-white" style="background:#dc2626">Traite</th></tr></thead><tbody>${rows.join('')}</tbody><tfoot><tr class="bg-slate-200 border-t-2 border-slate-400 font-extrabold"><td class="px-2 py-1.5 text-[10px] font-black text-slate-900">GLOBAL</td><td class="px-2 py-1.5 text-center text-[11px] font-black text-slate-900">${lastBacklog ?? '-'}</td><td class="px-2 py-1.5 text-center text-[11px] font-black text-slate-900">${lastRecu}</td><td class="px-2 py-1.5 text-center text-[11px] font-black text-slate-900">${lastTrait}</td><td class="px-2 py-1.5 text-center text-[11px] font-black text-slate-900">${lastRecu}</td><td class="px-2 py-1.5 text-center text-[11px] font-black text-slate-900">${lastTrait}</td></tr></tfoot></table>`;
+}
+
 // ═══ Tableau 4: TOTAL APPELS PAR CRENEAU ═══
 function renderFlashTotalCreneaux(f) {
   const el = document.getElementById('flash-total-creneaux'); if (!el) return;
@@ -2842,6 +2893,7 @@ function renderFlashQS() {
   renderFlashTotalCreneaux(f);
   renderFlashDMT(f);
   renderFlashDMTCreneaux(f);
+  renderMailCreneaux();
 }
 
 // ─── Rendu onglet Prévision ───
