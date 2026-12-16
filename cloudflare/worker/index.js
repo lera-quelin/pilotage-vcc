@@ -63,7 +63,7 @@ export default {
     }
     if (path === "/timelines" && request.method === "GET") {
       try {
-        const r = await hubFetch(env, "/tl_live");
+        const r = await hubFetch(env, "/tl_live" + (url.search || ""));
         if (r.ok) return new Response(r.body, { status: 200, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...CORS } });
       } catch (e) { /* DO indisponible : erreur explicite ci-dessous */ }
       return json({ error: "no_timelines" }, 503, CORS);
@@ -354,6 +354,7 @@ export class StateHub {
     // découvre dans la réponse de son /push (sans requête supplémentaire) et
     // passe les fetch Vonage en back-to-back tant que la demande est vivante.
     this.tlNeededUntil = 0;
+    this.tlWantDate = "";   // jour affiché par le dashboard (GET /tl_live?date=) — fetch à la demande
     // Files hors quota KV : commandes skills, ops Flash QS, config automation,
     // résultats de commandes. Persistées dans le stockage SQLite du DO.
     this.cmds = []; this.ops = []; this.autoCfg = null;
@@ -496,7 +497,7 @@ export class StateHub {
         }
         this._broadcast(raw);
       }
-      return json({ ok: true, ts: Date.now(), tl_needed: Date.now() < this.tlNeededUntil }, 200, CORS);
+      return json({ ok: true, ts: Date.now(), tl_needed: Date.now() < this.tlNeededUntil, tl_want: Date.now() < this.tlNeededUntil ? (this.tlWantDate || "") : "" }, 200, CORS);
     }
     if (url.pathname === "/state") {
       if (!this.raw) return json({ connected: false, stale: true, error: "no_state" }, 503, CORS);
@@ -627,6 +628,8 @@ export class StateHub {
     }
     if (url.pathname === "/tl_live" && request.method === "GET") {
       this.tlNeededUntil = Date.now() + 10000;   // demande vivante 10 s après le dernier poll dashboard
+      const wantDate = url.searchParams.get("date") || "";
+      if (/^\d{4}-\d{2}-\d{2}$/.test(wantDate)) this.tlWantDate = wantDate;   // jour affiché par le dashboard : le collector fetch à la demande
       if (!this.tlRaw) await this._restoreTl();
       if (!this.tlRaw) return json({ error: "no_timelines" }, 404, CORS);
       return new Response(this.tlRaw, { status: 200, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...CORS } });
