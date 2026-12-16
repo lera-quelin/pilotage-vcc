@@ -520,7 +520,8 @@ INTERACTIONS_TS = 0.0
 _HEAVY_LAST = {"perf": 0.0, "tl": 0.0, "dmt": 0.0, "auto": 0.0}   # dernier lancement des tâches lourdes
 _TL_PUSHED = {"data": None}   # dernière version de timelines poussée sur le canal dédié
 _TL_NEED = {"flag": False, "ts": 0.0}   # drapeau renvoyé par /push : un dashboard lit les timelines
-_TL_BACKOFF = {"until": 0.0}   # pause avant le prochain fetch : +2 s après un succès, +10 s après un échec
+_TL_BACKOFF = {"until": 0.0}   # pause avant le prochain fetch : +2 s après un succès, progressive après un échec
+_TL_FAILS = {"n": 0}           # échecs consécutifs : backoff 10·n s (cap 60 s) quand le portail est instable
 INTERACTIONS_MAX_AGE = 60.0   # fraîcheur max des interactions pour autoriser une action auto (s)
 _FORCE_REAUTH = False         # un 401 interactions → re-login au prochain tick (token API expiré)
 _BG_TASKS: dict[str, bool] = {}
@@ -1611,13 +1612,26 @@ def _new_stats():
     return {"call_offered":0,"call_answered":0,"call_talk_ms":0,"call_wrap_ms":0,"mail_offered":0,"mail_answered":0,"mail_talk_ms":0,"mail_wrap_ms":0,"outbound_calls":0}
 
 async def _tl_fetch_day(page, start_d: str) -> tuple[list, str]:
-    """Requête paginée /stats/agent-activities pour une journée (16 pages max = 80k événements)."""
+    """Requête paginée /stats/agent-activities pour une journée (16 pages max = 80k événements).
+
+    Chaque page est retentée ×3 avec réacquisition du container : le portail recharge
+    souvent son iframe (scrape vide → reload) et une fetch en cours meurt avec
+    « Failed to fetch » / « Frame was detached » — sans retry, la fetch complète
+    n'aboutit jamais et aucune timeline n'est publiée."""
     items_d: list = []; err = ""
     for pg in range(1, 17):
-        try:
-            r = await _api_fetch(page, f"/stats/agent-activities?include=Processed&start={start_d}&limit=5000&page={pg}", "GET", None, timeout=15, extra_headers=STATS_HEADERS)
-        except Exception as e:
-            err = f"fetch exc: {str(e)[:60]}"; break
+        r: dict = {}
+        for attempt in range(3):
+            try:
+                r = await _api_fetch(page, f"/stats/agent-activities?include=Processed&start={start_d}&limit=5000&page={pg}", "GET", None, timeout=15, extra_headers=STATS_HEADERS)
+            except Exception as e:
+                r = {"ok": False, "error": str(e)[:60], "status": 0}
+            if r.get("ok") and isinstance(r.get("data"), dict):
+                break
+            if attempt < 2:
+                await asyncio.sleep(2)
+                try: page = await _get_team_container(max_wait=8) or page
+                except Exception: pass
         if not r.get("ok") or not isinstance(r.get("data"), dict):
             # 200 non JSON (page de login après expiration de session) = PAS un succès :
             # traité comme vide, il faisait disparaître des journées entières du dash.
@@ -1738,6 +1752,10 @@ async def fetch_timelines(page, force=False):
         if c and c.get("ok"):
             items_d = c["items"]
         else:
+            # container réacquis avant chaque journée : le spawn capture la page au tick T,
+            # mais une fetch dure 30-50 s et le portail recharge son iframe entre-temps
+            try: page = await _get_team_container(max_wait=8) or page
+            except Exception: pass
             items_d, err = await _tl_fetch_day(page, si)
             if err:
                 if not api_error: api_error = err
@@ -1748,6 +1766,8 @@ async def fetch_timelines(page, force=False):
                 _TL_PAST[si] = {"items": items_d, "ok": True}
                 for k in [k for k in _TL_PAST if k < si]: del _TL_PAST[k]
         all_items.extend(it for it in items_d if lo <= str(it.get("start") or "")[:19] < hi)
+    try: page = await _get_team_container(max_wait=8) or page
+    except Exception: pass
     t_items, err2 = await _tl_fetch_day(page, starts[-1])
     if err2 and not api_error: api_error = err2
     all_items += t_items
@@ -1758,9 +1778,11 @@ async def fetch_timelines(page, force=False):
         # On garde la dernière version complète ; le spawn retente après backoff.
         if "401" in api_error or "session expirée" in api_error:
             _FORCE_REAUTH = True   # token/session API expirés : re-login au prochain tick (même mécanisme qu'interactions)
-        _TL_BACKOFF["until"] = time.time() + 10.0
+        _TL_FAILS["n"] += 1
+        wait = min(60.0, 10.0 * _TL_FAILS["n"])   # portail instable (reloads iframe) : on souffle, pas de martèlement
+        _TL_BACKOFF["until"] = time.time() + wait
         age = int(time.time() - _TL_CACHE["ts"]) if _TL_CACHE["ts"] else -1
-        log.warning("[AGENT-TIMELINES] fetch incomplet (%s) — version complète conservée (âge %d s), retry dans 10 s", api_error, age)
+        log.warning("[AGENT-TIMELINES] fetch incomplet (%s) — version complète conservée (âge %d s), retry dans %.0f s", api_error, age, wait)
         return _TL_CACHE["data"]
     by_agent = {}
     for it in all_items:
@@ -1783,11 +1805,13 @@ async def fetch_timelines(page, force=False):
     if not result:
         # une fenêtre de 3 jours sans AUCUN événement pour tous les agents = réponse
         # dégradée (sinon « Aucune timeline » se figeait sans spinner côté dash)
-        _TL_BACKOFF["until"] = time.time() + 10.0
-        log.warning("[AGENT-TIMELINES] fenêtre 3 jours vide pour %d agents connus — publication annulée, retry dans 10 s", len(known_ids))
+        _TL_FAILS["n"] += 1
+        _TL_BACKOFF["until"] = time.time() + min(60.0, 10.0 * _TL_FAILS["n"])
+        log.warning("[AGENT-TIMELINES] fenêtre 3 jours vide pour %d agents connus — publication annulée, retry dans %.0f s", len(known_ids), min(60.0, 10.0 * _TL_FAILS["n"]))
         return _TL_CACHE["data"]
     _TL_CACHE["data"] = {"agents": result, "server_ts": now, "total_events": len(all_items), "api_error": "", "start": starts[0]}
     _TL_CACHE["ts"] = now
+    _TL_FAILS["n"] = 0
     _TL_BACKOFF["until"] = time.time() + 2.0   # petit souffle entre deux fetch back-to-back
     log.info("[AGENT-TIMELINES] %d agents, %d events (error=none)", len(result), len(all_items))
     return _TL_CACHE["data"]

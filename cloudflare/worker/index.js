@@ -437,7 +437,12 @@ export class StateHub {
         if (part == null) return;
         raw += part;
       }
-      if (raw) this.tlRaw = raw;
+      if (raw) {
+        try {
+          const p = JSON.parse(raw);
+          if (p && Array.isArray(p.agents) && p.agents.length) this.tlRaw = raw;
+        } catch (e) { /* version illisible : ignorée */ }
+      }
     } catch (e) { /* SQL indisponible : mémoire seule */ }
   }
   async _persistTl(raw) {
