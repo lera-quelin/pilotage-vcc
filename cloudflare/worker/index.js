@@ -108,6 +108,38 @@ export default {
       return json({ days }, 200, CORS);
     }
 
+    // ─── POST /day_arch (Collector : snapshot quotidien Flash QS / Perf pour export) ───
+    if (path === "/day_arch" && request.method === "POST") {
+      if (request.headers.get("X-API-Key") !== env.PUSH_API_KEY) {
+        return json({ error: "unauthorized" }, 401, CORS);
+      }
+      try {
+        const body = await request.json();
+        const kind = String(body.kind || "");
+        const d = String(body.date || "");
+        if (!["flash", "perf"].includes(kind)) return json({ error: "bad_kind" }, 400, CORS);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return json({ error: "bad_date" }, 400, CORS);
+        const r = await hubPost(env, "/dayarch", { kind, date: d, data: body.data || {} });
+        if (!r.ok) throw new Error("hub /dayarch status " + r.status);
+        return json({ ok: true }, 200, CORS);
+      } catch (e) {
+        return json({ error: "hub_error", message: String(e) }, 500, CORS);
+      }
+    }
+
+    // ─── GET /day_arch?kind=flash&dates=a,b,c (Dashboard : archives export) ───
+    if (path === "/day_arch" && request.method === "GET") {
+      const kind = url.searchParams.get("kind") || "";
+      if (!["flash", "perf"].includes(kind)) return json({ error: "bad_kind" }, 400, CORS);
+      const dates = (url.searchParams.get("dates") || "")
+        .split(",").map(s => s.trim()).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).slice(0, 10);
+      try {
+        const r = await hubFetch(env, "/dayarch?kind=" + kind + "&dates=" + encodeURIComponent(dates.join(",")));
+        if (r.ok) return new Response(r.body, { status: 200, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...CORS } });
+      } catch (e) { /* DO indisponible */ }
+      return json({ days: {} }, 200, CORS);
+    }
+
     // ─── GET /tl_arch_list (Collector : jours déjà archivés, pour ne pas re-fetcher) ───
     if (path === "/tl_arch_list" && request.method === "GET") {
       let dates = [];
@@ -599,6 +631,38 @@ export class StateHub {
         this._sqlSet("tl_arch_dates", JSON.stringify(dates));
       }
       return json({ ok: true }, 200, CORS);
+    }
+    // ─── Archives quotidiennes Flash QS / Perf (export multi-dates) ───
+    // POST /dayarch {kind, date, data} — upsert (le collector réécrit la journée en cours)
+    if (url.pathname === "/dayarch" && request.method === "POST") {
+      const b = await request.json().catch(() => null);
+      if (!b || !["flash", "perf"].includes(b.kind || "") || !/^\d{4}-\d{2}-\d{2}$/.test(b.date || "")) return json({ error: "bad body" }, 400, CORS);
+      if (!this._ensureTable()) return json({ error: "sql_unavailable" }, 500, CORS);
+      const v = JSON.stringify(b.data || {});
+      if (v.length > 7 * 1024 * 1024) return json({ error: "too_large" }, 413, CORS);
+      this._sqlSet(b.kind + "_arch:" + b.date, v);
+      let dates = [];
+      const m = this._sqlGet("dayarch_dates");
+      if (m) { try { dates = JSON.parse(m) || []; } catch (e) {} }
+      if (!dates.includes(b.date)) {
+        dates.push(b.date); dates.sort();
+        this._sqlSet("dayarch_dates", JSON.stringify(dates));
+      }
+      return json({ ok: true }, 200, CORS);
+    }
+    // GET /dayarch?kind=flash&dates=a,b : {days: {date: data}}
+    if (url.pathname === "/dayarch" && request.method === "GET") {
+      const kind = new URL(request.url).searchParams.get("kind") || "";
+      if (!["flash", "perf"].includes(kind)) return json({ error: "bad_kind" }, 400, CORS);
+      const dates = (new URL(request.url).searchParams.get("dates") || "")
+        .split(",").map(s => s.trim()).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).slice(0, 10);
+      if (!this._ensureTable()) return json({ error: "sql_unavailable" }, 500, CORS);
+      const days = {};
+      for (const d of dates) {
+        const v = this._sqlGet(kind + "_arch:" + d);
+        if (v) { try { days[d] = JSON.parse(v); } catch (e) {} }
+      }
+      return json({ days }, 200, CORS);
     }
     if (url.pathname === "/arch_dates" && request.method === "GET") {
       if (!this._ensureTable()) return json({ error: "sql_unavailable" }, 500, CORS);
