@@ -538,6 +538,7 @@
         <span id="flash-cur-cre" class="text-[10px] font-bold px-3 py-1 rounded-xl bg-amber-50 text-amber-700 border border-amber-200"></span>
         <span id="flash-weight-type" class="text-[10px] font-bold px-3 py-1 rounded-xl bg-violet-50 text-violet-700 border border-violet-200"></span>
         <button id="flash-reload" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200" title="Recharger les prévisions depuis flash_qs_prev.json">↻ Prévisions</button>
+        <button id="flash-export" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200">⬇ Export</button>
         <button id="flash-clear-manual" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-300" title="Effacer toutes les saisies manuelles">🗑 Effacer saisies manuelles</button>
         <button id="flash-reset-all" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-red-600 text-white hover:bg-red-700 border border-red-700" title="RESET COMPLET : efface snapshots + cumuls + cache Worker KV (repart à zéro)">♻️ Reset cumuls</button>
         <button id="flash-undo-clear" class="hidden text-[10px] font-bold px-3 py-1 rounded-lg bg-amber-500 text-white hover:bg-amber-600 border border-amber-600" title="Restaurer les saisies manuelles effacées">↩ Annuler (Undo)</button>
@@ -655,6 +656,7 @@
         <span class="text-[10px] font-medium text-slate-400">Appels (VCC) / Mails (Salesforce) / Outbound · depuis début de journée Paris</span>
         <div class="flex-1"></div>
         <button id="perf-refresh" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200">↻ Actualiser</button>
+        <button id="perf-export" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200">⬇ Export</button>
         <span id="perf-updated" class="text-[10px] font-bold px-2 py-1 rounded bg-slate-100 text-slate-500 border border-slate-200"></span>
       </div>
       <!-- Sous-onglets -->
@@ -679,6 +681,7 @@
         <div class="flex-1"></div>
         <input id="tl-date" type="date" class="text-[10px] font-bold px-2 py-1 rounded-lg border border-slate-200 bg-white text-slate-600">
         <button id="tl-refresh" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200">↻ Actualiser</button>
+        <button id="tl-export" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200">⬇ Export</button>
         <span id="tl-updated" class="text-[10px] font-bold px-2 py-1 rounded bg-slate-100 text-slate-500 border border-slate-200"></span>
       </div>
       <div id="tl-container" class="space-y-2"></div>
@@ -693,6 +696,7 @@
         <span class="text-[10px] font-medium text-slate-400">Source: flash_qs_prev.json (extrait du fichier Excel FLASH QS File.xlsx) · 13 créneaux 1h · Paris Time</span>
         <div class="flex-1"></div>
         <button id="prev-edit-toggle" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200">✏️ Éditer</button>
+        <button id="prev-export" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200">⬇ Export</button>
         <button id="prev-save" class="hidden text-[10px] font-bold px-3 py-1 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 border border-emerald-700">💾 Sauvegarder</button>
         <button id="prev-cancel" class="hidden text-[10px] font-bold px-3 py-1 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200">Annuler</button>
       </div>
@@ -2847,6 +2851,243 @@ function flashEditMailCumul(hour, field) {
 }
 window.flashEditMailCumul = flashEditMailCumul;
 
+// ═══ EXPORT MULTI-DATES (Flash QS · Détail Perf · Timelines · Prévision) ═══
+// CSV Excel-compatible (BOM UTF-8, séparateur ;) · plage de dates · données du
+// jour en live, jours passés via les archives du Worker (flash_arch / perf_arch
+// / tl_arch) · prévisions de toute date reconstituées via flash_prev_all.
+function exportSvToday() { return new Date().toLocaleDateString('sv-SE'); }
+function exportRangeDays(d1, d2) {
+  const out = []; const end = new Date(d2 + 'T12:00:00'); const cur = new Date(d1 + 'T12:00:00');
+  if (isNaN(cur) || isNaN(end) || cur > end) return [exportSvToday()];
+  for (let i = 0; i < 40 && cur <= end; i++) { out.push(cur.toLocaleDateString('sv-SE')); cur.setDate(cur.getDate() + 1); }
+  return out;
+}
+function exportCsv(rows) {
+  return '\ufeff' + rows.map(r => r.map(c => { const s = String(c ?? ''); return /[;"\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }).join(';')).join('\r\n');
+}
+function exportDownload(name, csv) {
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+function exportFmtMs(ms) {
+  const s = Math.max(0, Math.round((ms || 0) / 1000));
+  return Math.floor(s / 3600) + ':' + String(Math.floor((s % 3600) / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+}
+async function exportFetchDayArch(kind, dates) {
+  const days = {};
+  for (let i = 0; i < dates.length; i += 10) {
+    const chunk = dates.slice(i, i + 10);
+    try { const r = await fetch(API_BASE + '/day_arch?kind=' + kind + '&dates=' + encodeURIComponent(chunk.join(','))); if (r.ok) { const j = await r.json(); Object.assign(days, j.days || {}); } } catch (e) { console.warn(e); }
+  }
+  return days;
+}
+async function exportFetchTlArch(dates) {
+  const days = {};
+  for (let i = 0; i < dates.length; i += 5) {
+    const chunk = dates.slice(i, i + 5);
+    try { const r = await fetch(API_BASE + '/tl_arch?dates=' + encodeURIComponent(chunk.join(','))); if (r.ok) { const j = await r.json(); Object.assign(days, j.days || {}); } } catch (e) { console.warn(e); }
+  }
+  return days;
+}
+
+function buildFlashExportRows(dates, arch) {
+  const today = exportSvToday();
+  const rows = [['Date', 'Créneau', 'Compétence', 'Prévu', 'Reçus', 'Traités', 'Traités <60s', 'DMT créneau (s)', 'Cumul Reçus', 'Cumul Traités', 'Statut']];
+  for (const d of dates) {
+    const f = (d === today) ? (FLASH || STATE.flash_qs) : arch[d];
+    if (!f || !Array.isArray(f.creneaux)) { rows.push([d, '-', '-', '-', '-', '-', '-', '-', '-', '-', 'Non archivé']); continue; }
+    const comps = f.competencies || [];
+    for (const c of f.creneaux) {
+      for (const comp of comps) {
+        const x = (c.data || {})[comp] || {};
+        rows.push([d, c.label || (c.start + '-' + c.end), comp, x.cum_prev ?? '', x.recus ?? '', x.traites ?? '', x.traites_lt60 ?? '', x.dmt_creneau ?? '-', x.cum_off ?? '', x.cum_ans ?? '', c.is_current ? 'En cours' : (c.is_past ? 'Réalisé' : 'À venir')]);
+      }
+    }
+    for (const comp of comps) { const t = (f.totals || {})[comp] || {}; rows.push([d, 'TOTAL', comp, t.prev ?? '', t.recus ?? '', t.traites ?? '', t.traites_lt60 ?? '', t.dmt_actual ?? '-', '', '', '']); }
+  }
+  return rows;
+}
+function buildPerfExportRows(dates, arch) {
+  const today = exportSvToday();
+  const rows = [['Date', 'Agent', 'Appels Off', 'Appels Trait', 'Appels DMT (s)', 'Appels QS %', 'Mails Off', 'Mails Trait', 'Mails DMT (s)', 'Mails QS %', 'Outbound', 'QS Total %']];
+  for (const d of dates) {
+    const src = (d === today) ? (PERF_DATA || STATE.agent_perf) : arch[d];
+    const agents = (src && (src.agents || src)) || [];
+    if (!Array.isArray(agents) || !agents.length) { rows.push([d, '- données non archivées -', '', '', '', '', '', '', '', '', '', '']); continue; }
+    for (const a of agents) rows.push([d, a.name || a.agentId || '', a.call_offered ?? '', a.call_answered ?? '', a.call_dmt ?? '', a.call_qs ?? '', a.mail_offered ?? '', a.mail_answered ?? '', a.mail_dmt ?? '', a.mail_qs ?? '', a.outbound_calls ?? '', a.qs ?? '']);
+  }
+  return rows;
+}
+function exportTlEventType(ev) {
+  if (ev.p) return 'Pause';
+  if (ev.c === 'orange') return 'Connexion';
+  if (ev.w) return 'Prêt';
+  if (ev.lo) return 'LogOut';
+  if (ev.c === 'blue') return 'Appel';
+  if (ev.c === 'violet') return 'Wrap';
+  if (ev.c === 'cyan') return 'Sonnerie';
+  return ev.k || ev.c || 'État';
+}
+function buildTlExportRows(dates, archDays) {
+  const today = exportSvToday();
+  const rows = [['Date', 'Agent', 'Début', 'Fin', 'Durée', 'Type']];
+  for (const d of dates) {
+    const src = (d === today && TL_DATA) ? TL_DATA : archDays[d];
+    const agents = (src && src.agents) || [];
+    let n = 0;
+    for (const a of agents) {
+      for (const ev of (a.timeline || [])) {
+        let day = ''; try { day = new Date(ev.s).toLocaleDateString('sv-SE'); } catch (e) {}
+        if (day !== d) continue;
+        const start = new Date(ev.s);
+        const dur = ev.d || 0;
+        rows.push([d, a.name || a.agentId || '', start.toLocaleTimeString('fr-FR'), new Date(start.getTime() + dur).toLocaleTimeString('fr-FR'), exportFmtMs(dur), exportTlEventType(ev)]);
+        n++;
+      }
+    }
+    if (!n) rows.push([d, '- aucun événement -', '', '', '', '']);
+  }
+  return rows;
+}
+function buildPrevExportRows(dates) {
+  const all = STATE.flash_prev_all || {};
+  const daily = all.daily_previsions || {};
+  const wm = all.weight_matrix || {};
+  const capaSlots = all.capacitaire_slots || [];
+  const comps = all.competencies || (PREV_DATA && PREV_DATA.competencies) || [];
+  const nCre = all.creneaux_count || (PREV_DATA && PREV_DATA.creneaux_count) || 13;
+  const startH = all.start_hour_paris != null ? all.start_hour_paris : 8;
+  const rows = [['Date', 'Créneau', 'Compétence', 'Prévision', 'Capacitaire']];
+  const creLabel = i => String((startH + i) % 24).padStart(2, '0') + 'h - ' + String((startH + i + 1) % 24).padStart(2, '0') + 'h';
+  for (const d of dates) {
+    const isSunday = new Date(d + 'T12:00:00').getDay() === 0;
+    const slots = wm[isSunday ? 'sunday' : 'weekday'] || wm.weekday || [];
+    const dailyFor = daily[d] || (d === exportSvToday() ? (PREV_DATA && PREV_DATA.daily_totals) : null);
+    if (!dailyFor && !Object.keys(daily).length) { rows.push([d, '- prévisions indisponibles -', '', '', '']); continue; }
+    // Jour courant : prévisions réelles par créneau (poussées par le collector) en priorité
+    const realPrev = (d === exportSvToday() && PREV_DATA && PREV_DATA.previsions) || null;
+    for (let i = 0; i < nCre; i++) {
+      for (const comp of comps) {
+        const vol = (dailyFor || {})[comp] ?? 0;
+        let prevVal;
+        if (realPrev && realPrev[comp]) prevVal = realPrev[comp][i] ?? '';
+        else if (slots.length) {
+          const w1 = (slots[i * 2] || {})[comp] ?? 0;
+          const w2 = (slots[i * 2 + 1] || {})[comp] ?? 0;
+          prevVal = Math.round((vol || 0) * ((w1 || 0) + (w2 || 0)));
+        } else prevVal = '-';
+        const c1 = (capaSlots[i * 2] || {})[comp] ?? 0;
+        const c2 = (capaSlots[i * 2 + 1] || {})[comp] ?? 0;
+        rows.push([d, creLabel(i), comp, prevVal, (c1 || 0) + (c2 || 0)]);
+      }
+    }
+    for (const comp of comps) rows.push([d, 'TOTAL JOUR', comp, (dailyFor || {})[comp] ?? '', '']);
+  }
+  return rows;
+}
+
+function exportXlsxDownload(name, rows) {
+  if (typeof XLSX === 'undefined') {
+    exportDownload(name.replace(/\.xlsx$/, '.csv'), exportCsv(rows));
+    toast('Bibliothèque Excel indisponible (CDN bloqué) → CSV téléchargé à la place', 'warn', 5000);
+    return;
+  }
+  const header = rows[0];
+  const groups = new Map();
+  for (const r of rows.slice(1)) { const k = String(r[0] ?? 'Données'); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
+  const wb = XLSX.utils.book_new();
+  const used = new Set();
+  for (const [k, rs] of groups) {
+    let nm = String(k).slice(0, 31).replace(/[\\\/\?\*\[\]:]/g, '-') || 'Données';
+    const base = nm; let i = 2;
+    while (used.has(nm)) nm = (base.slice(0, 27) + ' (' + (i++) + ')'); used.add(nm);
+    const ws = XLSX.utils.aoa_to_sheet([header, ...rs]);
+    ws['!cols'] = header.map((h, ci) => ({ wch: Math.min(30, Math.max(8, String(h).length + 2, ...rs.slice(0, 300).map(r => String(r[ci] ?? '').length + 2))) }));
+    ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: rs.length, c: header.length - 1 } }) };
+    XLSX.utils.book_append_sheet(wb, ws, nm);
+  }
+  XLSX.writeFile(wb, name);
+}
+
+function openExportModal(kind) {
+  const titles = { flash: 'Flash QS', perf: 'Détail Perf', timelines: 'Timelines', prev: 'Prévision' };
+  const notes = {
+    flash: 'Cumuls/deltas/DMT par créneau. Le jour courant est exporté en live ; les jours passés depuis la mise en place de l\u2019archivage sont servis depuis les archives.',
+    perf: 'Performance par agent. Le jour courant est exporté en live ; les jours passés depuis la mise en place de l\u2019archivage sont servis depuis les archives.',
+    timelines: 'Événements par agent (fenêtre live 3 jours + historique 60 jours).',
+    prev: 'Prévisions & capacitaire par créneau pour chaque date de la plage (reconstituées depuis le fichier FLASH QS).'
+  };
+  const today = exportSvToday();
+  const modal = document.createElement('div');
+  modal.className = 'fixed inset-0 bg-slate-900/60 flex items-center justify-center z-50';
+  modal.innerHTML = `<div class="bg-white rounded-2xl shadow-2xl p-5 w-[420px] border-t-4" style="border-color:#10b981">
+    <div class="text-sm font-extrabold text-slate-900">⬇ Export — ${titles[kind] || kind}</div>
+    <div class="text-[10px] text-slate-500 mt-1">${notes[kind] || ''}</div>
+    <div class="flex gap-2 mt-3">
+      <label class="flex-1 text-[10px] font-bold text-slate-500">Du <input id="exp-from" type="date" value="${today}" class="w-full mt-0.5 px-2 py-1.5 border-2 border-slate-200 rounded-lg text-[11px] font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-300"></label>
+      <label class="flex-1 text-[10px] font-bold text-slate-500">Au <input id="exp-to" type="date" value="${today}" class="w-full mt-0.5 px-2 py-1.5 border-2 border-slate-200 rounded-lg text-[11px] font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-300"></label>
+    </div>
+    <div id="exp-status" class="text-[10px] text-slate-400 mt-2 min-h-[14px]"></div>
+    <div class="flex gap-2 mt-2">
+      <button id="exp-xlsx" class="flex-1 px-2 py-1.5 rounded-lg text-white font-bold text-[11px]" style="background:#10b981">📊 Excel (.xlsx)</button>
+      <button id="exp-csv" class="flex-1 px-2 py-1.5 rounded-lg bg-slate-100 text-slate-700 border border-slate-300 font-bold text-[11px]">⬇ CSV</button>
+      <button id="exp-copy" class="px-2 py-1.5 rounded-lg bg-slate-100 text-slate-700 border border-slate-300 font-bold text-[11px]">📋</button>
+      <button id="exp-cancel" class="px-2 py-1.5 rounded-lg bg-slate-100 text-slate-600 font-bold text-[11px]">Annuler</button>
+    </div></div>`;
+  document.body.appendChild(modal);
+  const close = () => modal.remove();
+  modal.querySelector('#exp-cancel').onclick = close;
+  modal.onclick = (e) => { if (e.target === modal) close(); };
+  const status = () => modal.querySelector('#exp-status');
+  const gather = async () => {
+    const d1 = modal.querySelector('#exp-from').value || today;
+    const d2 = modal.querySelector('#exp-to').value || today;
+    const dates = exportRangeDays(d1, d2);
+    status().textContent = 'Collecte des données…';
+    let rows;
+    if (kind === 'flash') rows = buildFlashExportRows(dates, await exportFetchDayArch('flash', dates));
+    else if (kind === 'perf') rows = buildPerfExportRows(dates, await exportFetchDayArch('perf', dates));
+    else if (kind === 'timelines') rows = buildTlExportRows(dates, await exportFetchTlArch(dates));
+    else rows = buildPrevExportRows(dates);
+    return { rows, dates };
+  };
+  modal.querySelector('#exp-csv').onclick = async () => {
+    try {
+      const { rows, dates } = await gather();
+      exportDownload('export_' + kind + '_' + dates[0] + (dates.length > 1 ? '_' + dates[dates.length - 1] : '') + '.csv', exportCsv(rows));
+      status().textContent = rows.length - 1 + ' ligne(s) exportée(s).';
+      toast(rows.length - 1 + ' ligne(s) exportée(s)', 'ok', 3000);
+    } catch (e) { console.warn(e); status().textContent = 'Erreur : ' + e.message; }
+  };
+  modal.querySelector('#exp-xlsx').onclick = async () => {
+    try {
+      const { rows, dates } = await gather();
+      exportXlsxDownload('export_' + kind + '_' + dates[0] + (dates.length > 1 ? '_' + dates[dates.length - 1] : '') + '.xlsx', rows);
+      status().textContent = rows.length - 1 + ' ligne(s) exportée(s) en Excel.';
+      toast(rows.length - 1 + ' ligne(s) exportée(s) en .xlsx', 'ok', 3000);
+    } catch (e) { console.warn(e); status().textContent = 'Erreur : ' + e.message; }
+  };
+  modal.querySelector('#exp-copy').onclick = async () => {
+    try {
+      const { rows } = await gather();
+      await navigator.clipboard.writeText(exportCsv(rows));
+      status().textContent = rows.length - 1 + ' ligne(s) copiée(s) dans le presse-papiers.';
+      toast('Copié dans le presse-papiers', 'ok', 3000);
+    } catch (e) { console.warn(e); status().textContent = 'Erreur : ' + e.message; }
+  };
+}
+
+function bindExportButtons() {
+  const map = { 'flash-export': 'flash', 'perf-export': 'perf', 'tl-export': 'timelines', 'prev-export': 'prev' };
+  for (const [id, kind] of Object.entries(map)) {
+    const b = document.getElementById(id);
+    if (b) b.onclick = () => openExportModal(kind);
+  }
+}
+document.addEventListener('DOMContentLoaded', bindExportButtons);
+
 // ═══ Tableau 4: TOTAL APPELS PAR CRENEAU ═══
 function renderFlashTotalCreneaux(f) {
   const el = document.getElementById('flash-total-creneaux'); if (!el) return;
@@ -3206,6 +3447,7 @@ alertsLoad();
 setInterval(alertsTick, 3000);
 
 </script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="assiduite.js?v=32"></script>
 </body>
 </html>

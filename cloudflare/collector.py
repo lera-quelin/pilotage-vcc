@@ -2190,6 +2190,30 @@ async def _quick_push_tick():
     }, partial=True)
     _note_tl_need(resp)
 
+async def push_day_arch(kind: str, date: str, data) -> bool:
+    """Snapshot quotidien (Flash QS / Perf) vers le Worker pour l'export multi-dates.
+    Upsert : la journée en cours est réécrite à chaque passe, la dernière version
+    du jour (= cumuls finaux) reste disponible pour les exports."""
+    try:
+        async with httpx.AsyncClient(timeout=15) as c:
+            r = await c.post(f"{WORKER_URL}/day_arch", json={"kind": kind, "date": date, "data": data},
+                             headers={"Content-Type": "application/json", "X-API-Key": PUSH_KEY})
+            return r.status_code == 200
+    except Exception as e:
+        log.warning("[DAY-ARCH %s] push KO: %s", kind, str(e)[:80])
+        return False
+
+async def archive_today_snapshots():
+    """Archive le jour courant (Flash QS + Perf) toutes les ARCHIVE_INTERVAL secondes."""
+    try:
+        today = FLASH_QS._today_paris()
+        await push_day_arch("flash", today, FLASH_QS.get_state())
+        perf = _PERF_CACHE.get("data")
+        if perf and isinstance(perf, dict) and perf.get("agents"):
+            await push_day_arch("perf", today, perf)
+    except Exception as e:
+        log.warning("[DAY-ARCH] KO: %s", str(e)[:80])
+
 async def push_timelines_to_worker(data) -> bool:
     """Canal dédié Timelines : POST /timelines → mémoire du DO (+ SQLite throttlée).
     Hors WebSocket : le dashboard fetch GET /timelines à la demande (onglets
@@ -2604,6 +2628,16 @@ async def run_session(start_time: float, restore: bool = True):
                             "automation": _auto_status(),
                             "flash_qs": FLASH_QS.get_state(),
                             "flash_prev_capa": prev_capa,
+                            "flash_prev_all": {
+                                "daily_previsions": FLASH_QS.prev.get("daily_previsions", {}),
+                                "weight_matrix": FLASH_QS.prev.get("weight_matrix", {}),
+                                "capacitaire_slots": FLASH_QS.prev.get("capacitaire_slots", []),
+                                "start_hour_paris": FLASH_QS.start_hour_paris,
+                                "start_minute_paris": FLASH_QS.start_minute_paris,
+                                "creneaux_count": FLASH_QS.creneaux_count,
+                                "creneau_minutes": FLASH_QS.creneau_minutes,
+                                "competencies": FLASH_QS.competencies,
+                            },
                             "flash_qs_internal": {
                                 "date": FLASH_QS._today_paris(),
                                 "saved_at": FLASH_QS._now_paris().isoformat(),
@@ -2621,6 +2655,7 @@ async def run_session(start_time: float, restore: bool = True):
                             if time.time() - last_archive_time >= ARCHIVE_INTERVAL:
                                 last_archive_time = time.time()
                                 _spawn_bg("archive", archive_past_days, c_team)
+                                _spawn_bg("dayarch", archive_today_snapshots)
 
                     # 🔥 Reload auto de l'iframe Team (soft uniquement) : les skills modifiées
                     # par d'autres utilisateurs apparaissent sans attendre une action locale.
