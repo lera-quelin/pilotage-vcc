@@ -2988,6 +2988,29 @@ function buildPrevExportRows(dates) {
   return rows;
 }
 
+function exportXlsxDownload(name, rows) {
+  if (typeof XLSX === 'undefined') {
+    exportDownload(name.replace(/\.xlsx$/, '.csv'), exportCsv(rows));
+    toast('Bibliothèque Excel indisponible (CDN bloqué) → CSV téléchargé à la place', 'warn', 5000);
+    return;
+  }
+  const header = rows[0];
+  const groups = new Map();
+  for (const r of rows.slice(1)) { const k = String(r[0] ?? 'Données'); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
+  const wb = XLSX.utils.book_new();
+  const used = new Set();
+  for (const [k, rs] of groups) {
+    let nm = String(k).slice(0, 31).replace(/[\\\/\?\*\[\]:]/g, '-') || 'Données';
+    const base = nm; let i = 2;
+    while (used.has(nm)) nm = (base.slice(0, 27) + ' (' + (i++) + ')'); used.add(nm);
+    const ws = XLSX.utils.aoa_to_sheet([header, ...rs]);
+    ws['!cols'] = header.map((h, ci) => ({ wch: Math.min(30, Math.max(8, String(h).length + 2, ...rs.slice(0, 300).map(r => String(r[ci] ?? '').length + 2))) }));
+    ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: rs.length, c: header.length - 1 } }) };
+    XLSX.utils.book_append_sheet(wb, ws, nm);
+  }
+  XLSX.writeFile(wb, name);
+}
+
 function openExportModal(kind) {
   const titles = { flash: 'Flash QS', perf: 'Détail Perf', timelines: 'Timelines', prev: 'Prévision' };
   const notes = {
@@ -3008,8 +3031,9 @@ function openExportModal(kind) {
     </div>
     <div id="exp-status" class="text-[10px] text-slate-400 mt-2 min-h-[14px]"></div>
     <div class="flex gap-2 mt-2">
-      <button id="exp-csv" class="flex-1 px-2 py-1.5 rounded-lg text-white font-bold text-[11px]" style="background:#10b981">⬇ Fichier CSV</button>
-      <button id="exp-copy" class="flex-1 px-2 py-1.5 rounded-lg bg-slate-100 text-slate-700 border border-slate-300 font-bold text-[11px]">📋 Copier</button>
+      <button id="exp-xlsx" class="flex-1 px-2 py-1.5 rounded-lg text-white font-bold text-[11px]" style="background:#10b981">📊 Excel (.xlsx)</button>
+      <button id="exp-csv" class="flex-1 px-2 py-1.5 rounded-lg bg-slate-100 text-slate-700 border border-slate-300 font-bold text-[11px]">⬇ CSV</button>
+      <button id="exp-copy" class="px-2 py-1.5 rounded-lg bg-slate-100 text-slate-700 border border-slate-300 font-bold text-[11px]">📋</button>
       <button id="exp-cancel" class="px-2 py-1.5 rounded-lg bg-slate-100 text-slate-600 font-bold text-[11px]">Annuler</button>
     </div></div>`;
   document.body.appendChild(modal);
@@ -3035,6 +3059,14 @@ function openExportModal(kind) {
       exportDownload('export_' + kind + '_' + dates[0] + (dates.length > 1 ? '_' + dates[dates.length - 1] : '') + '.csv', exportCsv(rows));
       status().textContent = rows.length - 1 + ' ligne(s) exportée(s).';
       toast(rows.length - 1 + ' ligne(s) exportée(s)', 'ok', 3000);
+    } catch (e) { console.warn(e); status().textContent = 'Erreur : ' + e.message; }
+  };
+  modal.querySelector('#exp-xlsx').onclick = async () => {
+    try {
+      const { rows, dates } = await gather();
+      exportXlsxDownload('export_' + kind + '_' + dates[0] + (dates.length > 1 ? '_' + dates[dates.length - 1] : '') + '.xlsx', rows);
+      status().textContent = rows.length - 1 + ' ligne(s) exportée(s) en Excel.';
+      toast(rows.length - 1 + ' ligne(s) exportée(s) en .xlsx', 'ok', 3000);
     } catch (e) { console.warn(e); status().textContent = 'Erreur : ' + e.message; }
   };
   modal.querySelector('#exp-copy').onclick = async () => {
@@ -3415,6 +3447,7 @@ alertsLoad();
 setInterval(alertsTick, 3000);
 
 </script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="assiduite.js?v=32"></script>
 </body>
 </html>
