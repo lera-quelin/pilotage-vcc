@@ -42,6 +42,10 @@ function auFmtTime(abs) { return (abs == null || isNaN(abs)) ? "—" : new Date(
 function auFmtDur(ms) { if (ms == null || isNaN(ms) || ms < 0) return "—"; const s = Math.round(ms / 1000); const p = (n) => String(n).padStart(2, "0"); return `${p(Math.floor(s / 3600))}:${p(Math.floor(s / 60) % 60)}:${p(s % 60)}`; }
 function auIsOffline(s) { const t = String(s || "").toLowerCase(); return t.includes("éconnexion") || t.includes("deconnexion") || t.includes("logged out") || t.includes("logout") || t === "offline"; }
 function auStateFirstname(name) { const s = String(name || ""); const m = s.match(/^(.+?)\s+WEB_PST42_\d+/); return m ? m[1].trim() : s.split(/\s+/)[0]; }
+/* Prénom d'un nom PROFIL/Liste Active : 'Andolalaina, KantoNom' → 'KantoNom'
+   (port de profilFirstname côté client — le fallback prénom de auTlEntryFor
+   doit prendre le prénom APRÈS la virgule, pas le nom de famille). */
+function auProfilFirstname(name) { const s = String(name || ""); return s.includes(",") ? s.split(",", 2)[1].trim() : s.split(/\s+/)[0]; }
 function auIsLunchEv(ev) { return AUDIT_LUNCH_RE.test(String((ev && ev.l) || "")); }
 function auMonthKeyOf(iso) { return iso.slice(5, 7) + iso.slice(0, 4); }
 
@@ -134,10 +138,13 @@ function auTlEntryFor(rec, idx, LA) {
   if (idKey && idx.byWd.has(idKey)) return idx.byWd.get(idKey);
   const la = auLaEntry(rec, LA);
   if (la) {
+    /* Parité avec le client (tlLookupForRec) : byId et byWd sont cherchés avec
+       le Nice ID de la Liste Active (byWd est indexé par Nice ID résolu du nom
+       Vonage, pas par le WD du planning). */
     if (idx.byId.has(String(la.nice))) return idx.byId.get(String(la.nice));
-    if (idx.byWd.has(String(la.w || la.nice))) return idx.byWd.get(String(la.w || la.nice));
+    if (idx.byWd.has(String(la.nice))) return idx.byWd.get(String(la.nice));
   }
-  const fn = auNormName(String(rec.name || "").split(/[\s,]/)[0] || "");
+  const fn = auNormName(auProfilFirstname(rec.name || "") || "");
   if (fn && idx.byFn.has(fn)) return idx.byFn.get(fn);
   return null;
 }

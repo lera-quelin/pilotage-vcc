@@ -544,7 +544,6 @@
         <h2 class="text-sm font-extrabold text-slate-900">Flash QS - Batonnage production par créneau</h2>
         <span class="text-[10px] font-medium text-slate-400">Prévisions DYNAMIQUES par date · Layout Excel Batonnage · créneaux 1h · Paris Time</span>
         <div class="flex-1"></div>
-        <span id="flash-date" class="text-[10px] font-bold px-3 py-1 rounded-xl bg-slate-100 text-slate-700 border border-slate-200"></span>
         <span id="flash-now" class="text-[10px] font-bold px-3 py-1 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200"></span>
         <span id="flash-cur-cre" class="text-[10px] font-bold px-3 py-1 rounded-xl bg-amber-50 text-amber-700 border border-amber-200"></span>
         <span id="flash-weight-type" class="text-[10px] font-bold px-3 py-1 rounded-xl bg-violet-50 text-violet-700 border border-violet-200"></span>
@@ -1680,7 +1679,7 @@ document.getElementById("hide-offline").onchange = () => render();
 /* ═══ CAPTURE D'ÉCRAN + COPIE TABLEAU ═══ */
 async function captureElement(el, filename) {
   if (!el || typeof html2canvas === 'undefined') {
-    alert('html2canvas non disponible'); return;
+    showToast('Capture indisponible : librairie html2canvas non chargée (CDN bloqué ?)'); return;
   }
   try {
     const canvas = await html2canvas(el, {scale: 2, backgroundColor: '#ffffff', logging: false});
@@ -1701,7 +1700,7 @@ async function captureElement(el, filename) {
 }
 
 function copyTableToClipboard(tableEl) {
-  if (!tableEl) return;
+  if (!tableEl) { showToast('Tableau vide — rien à copier pour le moment'); return; }
   // Expansion rowspan/colspan en grille : sans ça, les en-têtes fusionnés
   // (Créneau/Statut rowspan=2, CUMUL PREV/RECU/... colspan=N) se décalent au collage Excel.
   const grid = []; const used = new Set();
@@ -1822,7 +1821,9 @@ async function loadAgentPerf() {
     PERF_DATA = data;
     renderAgentPerf(data);
     const upd = document.getElementById('perf-updated');
-    if (upd) upd.textContent = (data.date ? `📅 ${data.date} · ` : '') + new Date().toLocaleTimeString('fr-FR');
+    if (upd) upd.textContent = '🕐 ' + new Date().toLocaleTimeString('fr-FR');
+    const phDate = document.getElementById('perf-hist-date');
+    if (phDate && data.date) phDate.value = data.date;
   } catch(e) {
     if (!PERF_DATA) el.innerHTML = `<div class="text-[11px] text-rose-500 py-4">Erreur: ${e.message}</div>`;
   }
@@ -1850,7 +1851,7 @@ async function perfHistLoad() {
     PERF_HIST = date;
     renderAgentPerf(day);
     const upd = document.getElementById('perf-updated');
-    if (upd) upd.textContent = 'hist. ' + date;
+    if (upd) upd.textContent = '🕘 historique ' + date;
     perfHistPaint();
     toast('Performance du ' + date + ' (historique, lecture seule)', 'ok', 3000);
   } catch (e) { console.warn(e); toast('Historique perf indisponible : ' + e.message, 'warn', 4000); if (el) el.innerHTML = ''; }
@@ -2119,7 +2120,13 @@ function renderTimelines(data, banner) {
 // Boutons et auto-load
 document.addEventListener('DOMContentLoaded', () => {
   const refBtn = document.getElementById('perf-refresh');
-  if (refBtn) refBtn.onclick = () => { PERF_HIST = null; PERF_DATA = null; perfHistPaint(); loadAgentPerf(); };
+  if (refBtn) refBtn.onclick = async () => {
+    refBtn.disabled = true; const t = refBtn.textContent; refBtn.textContent = '⏳ …';
+    PERF_HIST = null; PERF_DATA = null; perfHistPaint();
+    await loadAgentPerf();
+    if (!PERF_DATA) toast('Performance pas encore reçue du collector — nouveau tentatif automatique toutes les 15 s', 'warn', 5000);
+    refBtn.disabled = false; refBtn.textContent = t;
+  };
   const phLoad = document.getElementById('perf-hist-load'), phLive = document.getElementById('perf-hist-live');
   if (phLoad) phLoad.onclick = perfHistLoad;
   if (phLive) phLive.onclick = perfHistBack;
@@ -2143,6 +2150,7 @@ document.addEventListener('DOMContentLoaded', () => {
     subRank.classList.add('text-blue-600','border-blue-600'); subRank.classList.remove('text-slate-500','border-transparent');
     subTab.classList.remove('text-blue-600','border-blue-600'); subTab.classList.add('text-slate-500','border-transparent');
     elRanking.classList.remove('hidden'); elTable.classList.add('hidden');
+    if (!PERF_DATA) elRanking.innerHTML = '<div style="padding:12px">' + '<div class="skel skel-row"></div>'.repeat(8) + '</div>';
   };
   const perfTab = document.querySelector('[data-tab="perf"]');
   if (perfTab) perfTab.addEventListener('click', () => {
@@ -2648,7 +2656,7 @@ async function flashHistLoad() {
   if (!date) { toast('Choisissez une date à consulter', 'warn', 3000); return; }
   const skel = document.getElementById('flash-kpis');
   if (skel) { skel.innerHTML = '<div class="skel skel-kpi"></div>'.repeat(4); }
-  const tables = ['flash-volumes', 'flash-deltas', 'flash-saisie', 'flash-total-creneaux', 'flash-dmt-creneaux'];
+  const tables = ['flash-volumes', 'flash-deltas', 'flash-saisie', 'flash-kpis-creneaux', 'flash-total-creneaux', 'flash-dmt', 'flash-dmt-creneaux', 'flash-mail-creneaux'];
   tables.forEach(id => { const t = document.getElementById(id); if (t) t.innerHTML = '<div style="padding:8px">' + '<div class="skel skel-row"></div>'.repeat(5) + '</div>'; });
   try {
     const res = await fetch(API_BASE + '/day_arch?kind=flash&dates=' + encodeURIComponent(date), { cache: 'no-store' });
@@ -2887,8 +2895,17 @@ function mailMergedBuckets(day) {
 }
 function renderMailCreneaux() {
   const el = document.getElementById('flash-mail-creneaux'); if (!el) return;
-  const buckets = mailMergedBuckets(mailParisParts().day);
-  const curH = mailParisParts().hour;
+  /* Synchronisé avec la date affichée : en consultation historique, les cumuls
+     viennent du snapshot archivé du jour (FLASH.mail_hist poussé par le
+     collector) ; en live, du flux temps réel STATE.mail_hist. */
+  const histSnap = (FLASH_HIST && FLASH && FLASH.mail_hist) ? FLASH.mail_hist : null;
+  if (FLASH_HIST && !histSnap) {
+    el.innerHTML = `<div class="text-[10px] text-slate-400 py-4 text-center">Archives mails Case-SF indisponibles pour le ${esc(FLASH_HIST)} (snapshot antérieur à l'archivage des mails)</div>`;
+    return;
+  }
+  const day = histSnap ? (histSnap.day || FLASH_HIST) : mailParisParts().day;
+  const buckets = histSnap ? (histSnap.buckets || {}) : mailMergedBuckets(mailParisParts().day);
+  const curH = histSnap ? -1 : mailParisParts().hour;
   const rows = []; let pRecu = 0, pTrait = 0, lastRecu = 0, lastTrait = 0, lastBacklog = null;
   for (let h = 8; h < 21; h++) {
     const b = buckets[h] || {};
@@ -2899,7 +2916,9 @@ function renderMailCreneaux() {
     const cumCell = (field, val) => {
       const isMan = man.includes(field);
       const color = isMan ? 'var(--ink-blue-strong)' : 'var(--ink-slate)';
-      return `<td class="px-2 py-1 text-center cursor-pointer hover:ring-2 ring-orange-400" title="CUMUL=${val ?? '-'}. Clic éditer.${isMan ? ' [MANUEL]' : ''}" onclick="flashEditMailCumul(${h}, '${field}')"><span class="text-[10px] font-black" style="color:${color}">${val ?? '-'}</span></td>`;
+      const click = FLASH_HIST ? '' : `onclick="flashEditMailCumul(${h}, '${field}')"`;
+      const title = FLASH_HIST ? `CUMUL=${val ?? '-'} (historique, lecture seule)` : `CUMUL=${val ?? '-'}. Clic éditer.${isMan ? ' [MANUEL]' : ''}`;
+      return `<td class="px-2 py-1 text-center ${FLASH_HIST ? '' : 'cursor-pointer hover:ring-2 ring-orange-400'}" title="${title}" ${click}><span class="text-[10px] font-black" style="color:${color}">${val ?? '-'}</span></td>`;
     };
     const rowBg = h === curH ? 'bg-amber-50' : (h % 2 ? '' : 'bg-slate-50');
     rows.push(`<tr class="${rowBg}"><td class="px-2 py-1 text-[10px] font-bold text-slate-700 whitespace-nowrap">${String(h).padStart(2,'0')}h - ${String(h+1).padStart(2,'0')}h</td><td class="px-2 py-1 text-center text-[10px] font-bold text-slate-800">${b.backlog ?? '-'}</td>${cumCell('recu', recu)}${cumCell('trait', trait)}<td class="px-2 py-1 text-center text-[10px] font-bold text-slate-800">${dRecu ?? '-'}</td><td class="px-2 py-1 text-center text-[10px] font-bold text-slate-800">${dTrait ?? '-'}</td></tr>`);
@@ -2911,6 +2930,7 @@ function renderMailCreneaux() {
 
 // ─── Édition manuelle d'un cumul mail Case-SF (modal inline) ───
 function flashEditMailCumul(hour, field) {
+  if (FLASH_HIST) { toast('Consultation historique (' + FLASH_HIST + ') — saisie désactivée', 'warn', 3500); return; }
   const labelMap = {recu: 'CUMUL REÇUS', trait: 'CUMUL TRAITÉS'};
   const label = labelMap[field] || field;
   const b = (mailMergedBuckets(mailParisParts().day) || {})[hour] || {};
@@ -3377,7 +3397,10 @@ function bindClearManualButton() {
 function renderFlashQS() {
   if (!FLASH) return;
   const f = FLASH;
-  const dateEl = document.getElementById('flash-date'); if (dateEl) dateEl.textContent = `📅 ${f.date_paris}`;
+  /* Un seul contrôle de date : le sélecteur (flash-hist-date) — il affiche
+     toujours la date des données affichées (aujourd'hui en live par défaut). */
+  const fhDate = document.getElementById('flash-hist-date');
+  if (fhDate && f.date_paris) fhDate.value = f.date_paris;
   const nowEl = document.getElementById('flash-now'); if (nowEl) nowEl.textContent = `🕐 Paris ${f.now_paris}`;
   const curEl = document.getElementById('flash-cur-cre');
   if (curEl) { const idx = f.current_creneau_idx; if (idx >= 0 && f.creneaux[idx]) { const c = f.creneaux[idx]; curEl.textContent = `Créneau: ${c.label||c.start+'-'+c.end}`; } else curEl.textContent = 'Hors plage'; }
