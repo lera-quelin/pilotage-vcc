@@ -33,14 +33,3 @@ bindings = [{ name = "STATE_HUB", class_name = "StateHub" }]
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["StateHub"]
-
-# ─── Previews (builds de PR) ───
-# Ne modifie PAS la configuration de production (top-level) ci-dessus.
-# Les classes Durable Objects restent déclarées au niveau racine.
-# KV : binding attendu par le Worker (STATE_KV) pour que la preview démarre
-# sans crasher — fournir l'id d'un namespace de test dédié pour isoler la prod.
-[previews]
-
-[[previews.kv_namespaces]]
-binding = "STATE_KV"
-id = "5f003dae0c3e465db8b503a1e2890114"
