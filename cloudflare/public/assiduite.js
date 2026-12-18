@@ -1554,7 +1554,7 @@ function applySrvConns(iso, recs) {
   let hit = 0;
   recs.forEach(r => {
     const row = c.byKey.get(String(r.laNice || r.nice)) || c.byKey.get(String(r.nice));
-    if (row && row.conn) { r.conn = row.conn; hit++; }
+    if (row && row.conn) { r.conn = row.conn; r.real = row.real || []; hit++; }
   });
   return hit > 0;
 }
@@ -2042,7 +2042,7 @@ function sortList(list) {
   const v = {
     name: r => norm(r.name || r.nice), nice: r => +r.nice, fam: r => FAMILIES[r.fam].order, start: r => r.shiftS ?? 99999, end: r => r.shiftE ?? 99999,
     conn: r => ({ MISSING: 0, LATE: 1, EARLYOUT: 2, DUE: 3, UPCOMING: 4, ONTIME: 5, NODATA: 6, PENDING: 6.5, NA: 7 }[r.conn.k] ?? 8),
-    delta: r => r.conn.delta ?? -99999, first: r => r.conn.first ?? 9e15, tag: r => norm(r.com), proj: r => norm(r.proj || '')
+    delta: r => r.conn.delta ?? -99999, first: r => r.conn.first ?? 9e15, out: r => (r.conn && r.conn.k === 'EARLYOUT' && r.conn.last != null) ? r.conn.last : 9e15, tag: r => norm(r.com), proj: r => norm(r.proj || '')
   }[k] || (r => 0);
   return list.slice().sort((a, b) => { const x = v(a), y = v(b); return (x < y ? -1 : x > y ? 1 : norm(a.name).localeCompare(norm(b.name))) * d; });
 }
@@ -2065,7 +2065,10 @@ function connCell(r) {
   else if (c.k === 'UPCOMING') ecart = `<span class="as-muted">dans ${fmtDur(c.wait)}</span>`;
   let live = '<span class="as-muted">—</span>';
   if (c.live) live = c.live.off ? '<span class="as-dot off"></span>Hors ligne' : `<span class="as-dot on"></span>${esc(c.live.state)}`;
-  return { first, ecart, live };
+  /* Déconnexion : l'heure n'est affichée QUE pour un départ anticipé constaté
+     (déconnecté avant fin de shift) ; congé, absence, à l'heure… → — */
+  const out = (c.k === 'EARLYOUT' && c.last != null) ? `<b style="color:#a21caf" title="Déconnecté avant fin de shift">${t(c.last)}</b>` : '<span class="as-muted">—</span>';
+  return { first, ecart, live, out };
 }
 function paintTable(list, iso) {
   const showConn = list.some(r => r.conn.k !== 'NA');
@@ -2081,19 +2084,32 @@ function paintTable(list, iso) {
       <td>${badge(r.fam)} ${flags}${tag}</td>
       <td class="as-c"><b>${r.shiftS != null ? fmtMin(r.shiftS) : '—'}</b> <span class="as-muted">→</span> <b>${r.shiftE != null ? fmtMin(r.shiftE) : '—'}</b>${r.prodMin ? `<div class="as-sid">${fmtDur(r.prodMin)} PROD</div>` : ''}</td>
       <td class="as-segs">${segPills(r)}</td>
-      ${showConn ? `<td class="as-c">${r.conn.k === 'NA' ? '<span class="as-muted">—</span>' : cbadge(r.conn.k)}</td><td class="as-c">${c.first}</td><td class="as-c">${c.ecart}</td><td class="as-c as-live">${c.live}</td>` : ''}
-    </tr>${open ? `<tr class="as-detail"><td></td><td colspan="${showConn ? 8 : 4}">${detailHtml(r)}</td></tr>` : ''}`;
+      ${showConn ? `<td class="as-c">${r.conn.k === 'NA' ? '<span class="as-muted">—</span>' : cbadge(r.conn.k)}</td><td class="as-c">${c.first}</td><td class="as-c">${c.out}</td><td class="as-c">${c.ecart}</td><td class="as-c as-live">${c.live}</td>` : ''}
+    </tr>${open ? `<tr class="as-detail"><td></td><td colspan="${showConn ? 9 : 4}">${detailHtml(r)}</td></tr>` : ''}`;
   }).join('');
   return `<div class="overflow-auto as-scroll"><table class="as-table"><thead><tr>
     <th class="as-n">#</th>${th('name', 'Agent')}${th('fam', 'Statut du jour')}${th('start', 'Shift', 'as-c')}<th>Activités planifiées</th>
-    ${showConn ? `${th('conn', 'Connexion', 'as-c')}${th('first', '1ʳᵉ connexion', 'as-c')}${th('delta', 'Écart', 'as-c')}<th class="as-c">État live</th>` : ''}
+    ${showConn ? `${th('conn', 'Connexion', 'as-c')}${th('first', '1ʳᵉ connexion', 'as-c')}${th('out', 'Déconnexion', 'as-c')}${th('delta', 'Écart', 'as-c')}<th class="as-c">État live</th>` : ''}
   </tr></thead><tbody>${rows || `<tr><td colspan="9" class="as-empty">Aucun agent pour ces filtres</td></tr>`}</tbody></table></div>`;
 }
 function detailHtml(r) {
   const t = tlLookupForRec(r), s = t ? t.sum : null;
   const segs = r.segs.map(x => { const F = FAMILIES[x.fam]; return `<tr><td>${x.s != null ? fmtMin(x.s) + ' → ' + fmtMin(x.e) : '—'}</td><td>${esc(x.act)}</td><td>${badge(x.fam, x.obs)}</td><td>${esc(x.com)}</td></tr>`; }).join('');
   const live = (S.date === todayISO(tzName()) && s) ? `<div class="as-detail-live">⏱ Aujourd'hui (Vonage) : 1ʳᵉ connexion <b>${new Date(t.first).toLocaleTimeString('fr-FR', { timeZone: tzName(), hour: '2-digit', minute: '2-digit' })}</b> · Prêt ${fmtDur((s.ready_ms || 0) / 60000)} · Appel ${fmtDur((s.connected_ms || 0) / 60000)} · Wrap ${fmtDur((s.wrap_ms || 0) / 60000)} · Pause ${s.has_pause ? fmtDur((s.pause_ms || 0) / 60000) + ' (' + s.pause_count + 'x)' : 'aucune'}</div>` : '';
-  return `<div class="as-detailbox"><table class="as-mini"><thead><tr><th>Créneau</th><th>Activité (planning)</th><th>Tag OBS</th><th>Tag COM</th></tr></thead><tbody>${segs || '<tr><td colspan="4" class="as-muted">Aucune activité planifiée</td></tr>'}</tbody></table>${live}</div>`;
+  /* Panneau RÉALISÉ (Timelines, calcul serveur /api/assiduite/compute) : mêmes
+     conventions que le panneau planning — ce que l'agent a réellement fait. */
+  const RC = { green: '#22c55e', amber: '#f59e0b', blue: '#3b82f6', violet: '#8b5cf6', cyan: '#06b6d4', rose: '#f43f5e', orange: '#f97316', gray: '#94a3b8', slate: '#64748b' };
+  const minOf = (hm) => { const m = /^(\d{1,2}):(\d{2})$/.exec(hm || ''); return m ? (+m[1]) * 60 + (+m[2]) : null; };
+  const realRows = (r.real || []).map(x => {
+    const a = minOf(x.s), b = minOf(x.e);
+    const dur = (a != null && b != null) ? fmtDur(b >= a ? b - a : b + 1440 - a) : '—';
+    return `<tr><td>${esc(x.s)} → ${esc(x.e)}</td><td><span style="display:inline-block;width:7px;height:7px;border-radius:2px;background:${RC[x.c] || '#94a3b8'};margin-right:5px"></span>${esc(x.l || (x.lo ? 'Déconnecté' : '—'))}${x.p ? ' <span class="as-muted">· pause</span>' : ''}</td><td class="as-c">${dur}</td></tr>`;
+  }).join('');
+  const sc = ASRV.cache.get(S.date);
+  const realBody = realRows || ((sc && !sc.rows && !sc.failed)
+    ? '<tr><td colspan="3"><span class="skel" style="display:inline-block;width:220px;height:10px"></span></td></tr>'
+    : '<tr><td colspan="3" class="as-muted">Aucun réalisé (Timelines indisponibles pour cette date)</td></tr>');
+  return `<div class="as-detail-cols"><div class="as-detailbox"><table class="as-mini"><thead><tr><th>Créneau</th><th>Activité (planning)</th><th>Tag OBS</th><th>Tag COM</th></tr></thead><tbody>${segs || '<tr><td colspan="4" class="as-muted">Aucune activité planifiée</td></tr>'}</tbody></table></div><div class="as-detailbox"><table class="as-mini"><thead><tr><th>Créneau</th><th>Activité (réalisé)</th><th class="as-c">Durée</th></tr></thead><tbody>${realBody}</tbody></table></div></div>${live}`;
 }
 
 /* ── Vue GRILLE HORAIRE (Gantt) ── */
