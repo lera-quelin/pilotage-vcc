@@ -9,7 +9,8 @@
    Module isolé : lit en lecture seule les données existantes
    (window.ASSIDUITE : plans / profils / matching Liste Active / connStatus ;
    STATE.agent_timelines : Timelines Vonage) et n'altère aucun module existant.
-   Persistance : localStorage clé versionnée (convention du projet).
+   Synchronisation : Worker /api/audit (KV dédiée audit_state:<date>, TTL 7 j)
+   + WebSocket StateHub canal « audit » (AUDIT_UPDATED) ; LocalStorage = repli.
    ═══════════════════════════════════════════════════════════════════════ */
 (function () {
 'use strict';
@@ -39,17 +40,100 @@ const fmtAbsTime = (abs, tz) => (abs == null || isNaN(abs)) ? '—' : new Date(a
 const isLunchAct = (act) => /lunch|d[ée]jeuner/i.test(String(act || ''));
 const isLunchEv = (ev) => /lunch|d[ée]jeuner/i.test(String((ev && ev.l) || ''));
 
-/* ───────────────────────── 2. PERSISTANCE (localStorage, convention du projet) ───────────────────────── */
+/* ───────────────────────── 2. SYNCHRONISATION TEMPS RÉEL ─────────────────────────
+   Source de vérité : Worker /api/audit (KV dédiée audit_state:<date>, TTL 7 j) +
+   broadcast WebSocket StateHub « AUDIT_UPDATED » (canal ?channel=audit).
+   LocalStorage = cache de repli en cas de coupure réseau temporaire uniquement.
+   Fusion concurrente : chaque entrée est horodatée (`at`) — la plus récente gagne. */
 const STORE_KEY = 'audit_state_v1';
 const ST = { v: 1, decisions: {}, nice: {}, pannes: {} };
+const SYNC = { status: 'init', ws: null, wsRetry: 0, pushTimer: 0, pending: new Map() };
+const apiBase = () => (typeof API_BASE !== 'undefined' && API_BASE) ? API_BASE : (window.API_BASE || '');
 function loadStore() { try { const s = JSON.parse(localStorage.getItem(STORE_KEY) || 'null'); if (s && s.v === 1) { ST.decisions = s.decisions || {}; ST.nice = s.nice || {}; ST.pannes = s.pannes || {}; } } catch (e) { /* stockage indisponible */ } }
-let saveT = 0;
-function saveStore(rerender) {
-  clearTimeout(saveT);
-  saveT = setTimeout(() => { try { localStorage.setItem(STORE_KEY, JSON.stringify(ST)); } catch (e) { /* quota */ } }, 150);
-  if (rerender) render();
-}
+function localMirror() { try { localStorage.setItem(STORE_KEY, JSON.stringify(ST)); } catch (e) { /* quota */ } }
 function decision(uid) { return ST.decisions[uid] || (ST.decisions[uid] = {}); }
+
+/* Tranche du state limitée à un jour (les uids portent la date : kind|date|agent) */
+function sliceForDate(date) {
+  const dec = {}, nice = {}, pannes = {};
+  Object.entries(ST.decisions).forEach(([k, v]) => { if ((k.split('|')[1] || '') === date) dec[k] = v; });
+  Object.entries(ST.nice).forEach(([k, v]) => { if ((v.date || '') === date) nice[k] = v; });
+  Object.entries(ST.pannes).forEach(([k, v]) => { if ((v.date || '') === date) pannes[k] = v; });
+  return { decisions: dec, nice, pannes };
+}
+/* Fusion d'un état distant : dernière écriture (at) gagne, jamais d'écrasement brutal */
+function mergeRemote(date, state) {
+  if (!state || typeof state !== 'object') return false;
+  let changed = false;
+  const take = (dst, src) => {
+    Object.entries(src || {}).forEach(([k, v]) => {
+      if (!v || typeof v !== 'object') return;
+      const cur = dst[k];
+      if (!cur || (v.at || 0) > (cur.at || 0)) { dst[k] = v; changed = true; }
+    });
+  };
+  take(ST.decisions, state.decisions); take(ST.nice, state.nice); take(ST.pannes, state.pannes);
+  if (changed) localMirror();
+  return changed;
+}
+function paintSync() {
+  const el = $('au-sync'); if (!el) return;
+  const cfg = {
+    init: ['au-wait', 'Synchronisation…'],
+    on: ['au-ok', 'Synchronisé en temps réel'],
+    off: ['au-off', 'Hors ligne — local']
+  }[SYNC.status] || ['au-wait', 'Synchronisation…'];
+  el.className = 'au-syncdot ' + cfg[0];
+  el.innerHTML = `<i></i>${cfg[1]}`;
+}
+function saveStore(rerender) {
+  localMirror();
+  if (rerender) render();
+  clearTimeout(SYNC.pushTimer);
+  SYNC.pushTimer = setTimeout(() => pushDate(S.date), 300);
+}
+function pushDate(date) {
+  if (!date || !apiBase()) return;
+  const payload = { date, rev: Date.now(), state: sliceForDate(date) };
+  SYNC.pending.set(date, payload);
+  fetch(apiBase() + '/api/audit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+    .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); SYNC.pending.delete(date); if (SYNC.status !== 'on') { SYNC.status = 'on'; paintSync(); } })
+    .catch(() => { SYNC.status = 'off'; paintSync(); scheduleRetry(); });
+}
+function scheduleRetry() {
+  if (SYNC.wsRetry) return;
+  SYNC.wsRetry = setTimeout(() => { SYNC.wsRetry = 0; flushPending(); connectWS(); }, 15000);
+}
+function flushPending() { SYNC.pending.forEach((p, date) => pushDate(date)); }
+async function remoteLoad(date) {
+  if (!date || !apiBase()) return;
+  try {
+    const r = await fetch(apiBase() + '/api/audit?date=' + encodeURIComponent(date), { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json();
+    SYNC.status = 'on'; paintSync();
+    if (j && j.found !== false && j.state && mergeRemote(date, j.state)) render();
+  } catch (e) { SYNC.status = 'off'; paintSync(); }
+}
+function connectWS() {
+  if (!apiBase() || SYNC.ws) return;
+  try {
+    const ws = new WebSocket(apiBase().replace(/^http/, 'ws') + '/state/ws?channel=audit');
+    SYNC.ws = ws;
+    ws.onopen = () => { SYNC.status = 'on'; paintSync(); flushPending(); };
+    ws.onmessage = (ev) => {
+      try {
+        const m = JSON.parse(ev.data);
+        if (m && m.type === 'AUDIT_UPDATED' && m.date) {
+          SYNC.status = 'on'; paintSync();
+          if (mergeRemote(m.date, m.state) && m.date === S.date) render();
+        }
+      } catch (e) { /* message non Audit : ignoré */ }
+    };
+    ws.onclose = () => { SYNC.ws = null; SYNC.status = 'off'; paintSync(); scheduleRetry(); };
+    ws.onerror = () => { try { ws.close(); } catch (e) { /* déjà fermé */ } };
+  } catch (e) { SYNC.status = 'off'; paintSync(); scheduleRetry(); }
+}
 
 /* ───────────────────────── 3. ÉTAT UI ───────────────────────── */
 const S = {
@@ -364,6 +448,12 @@ function injectStyles() {
   .au-btn{padding:.3rem .7rem;border-radius:.6rem;border:1px solid var(--border);background:transparent;color:var(--text);font-size:11px;font-weight:700;cursor:pointer}
   .au-btn.on{background:var(--accent);border-color:var(--accent);color:#fff}
   .au-input{background:var(--card);color:var(--text);border:1px solid var(--border);border-radius:.5rem;padding:.25rem .45rem;font-size:11px}
+  .au-syncdot{display:inline-flex;align-items:center;gap:.35rem;font-size:10.5px;font-weight:700;color:var(--muted);white-space:nowrap}
+  .au-syncdot i{width:8px;height:8px;border-radius:50%;background:#94a3b8;display:inline-block;flex:0 0 auto}
+  .au-syncdot.au-ok{color:#059669}.au-syncdot.au-ok i{background:#10b981;box-shadow:0 0 0 3px rgba(16,185,129,.15)}
+  .au-syncdot.au-off{color:#b45309}.au-syncdot.au-off i{background:#f59e0b}
+  .au-syncdot.au-wait i{animation:au-pulse 1.2s infinite}
+  @keyframes au-pulse{0%,100%{opacity:1}50%{opacity:.3}}
   `;
   document.head.appendChild(st);
 }
@@ -378,6 +468,7 @@ function buildShell() {
       <button class="au-btn" data-act="next" title="Jour suivant">▶</button>
       <button class="au-btn" data-act="today">Aujourd'hui</button>
       <div class="au-muted" id="au-datelabel" style="margin-left:.5rem"></div>
+      <span id="au-sync" class="au-syncdot au-wait"><i></i>Synchronisation…</span>
       <div style="flex:1"></div>
       <button class="au-btn" data-act="resetday" title="Efface les décisions d'audit de ce jour">Réinitialiser ce jour</button>
     </div>
@@ -388,12 +479,12 @@ function buildShell() {
   root.addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.sub) { S.sub = b.dataset.sub; root.querySelectorAll('#au-ribbon button').forEach(x => x.classList.toggle('on', x.dataset.sub === S.sub)); render(); }
-    else if (b.dataset.act === 'prev') { S.date = addDays(S.date, -1); render(); }
-    else if (b.dataset.act === 'next') { S.date = addDays(S.date, 1); render(); }
-    else if (b.dataset.act === 'today') { S.date = todayISO(); render(); }
+    else if (b.dataset.act === 'prev') { S.date = addDays(S.date, -1); render(); remoteLoad(S.date); }
+    else if (b.dataset.act === 'next') { S.date = addDays(S.date, 1); render(); remoteLoad(S.date); }
+    else if (b.dataset.act === 'today') { S.date = todayISO(); render(); remoteLoad(S.date); }
     else if (b.dataset.act === 'resetday') { if (confirm(`Effacer toutes les décisions d'audit du ${S.date} ?`)) { Object.keys(ST.decisions).filter(k => (k.split('|')[1] || '') === S.date).forEach(k => delete ST.decisions[k]); Object.keys(ST.nice).filter(k => (ST.nice[k].date || '') === S.date).forEach(k => delete ST.nice[k]); Object.keys(ST.pannes).filter(k => (ST.pannes[k].date || '') === S.date).forEach(k => delete ST.pannes[k]); saveStore(true); } }
   });
-  root.addEventListener('change', (e) => { const inp = e.target; if (inp.id === 'au-date') { S.date = inp.value || todayISO(); render(); return; } if (inp.classList && inp.classList.contains('au-check')) onCheck(inp); });
+  root.addEventListener('change', (e) => { const inp = e.target; if (inp.id === 'au-date') { S.date = inp.value || todayISO(); render(); remoteLoad(S.date); return; } if (inp.classList && inp.classList.contains('au-check')) onCheck(inp); });
   root.addEventListener('input', (e) => {
     const inp = e.target;
     if (inp.dataset && inp.dataset.comment && ST.decisions[inp.dataset.comment]) { ST.decisions[inp.dataset.comment].comment = inp.value; saveStore(false); }
@@ -587,7 +678,10 @@ function init() {
   loadStore();
   S.date = todayISO();
   buildShell();
+  paintSync();
   render();
+  remoteLoad(S.date);
+  connectWS();
   ensureAssiduite();
   clearInterval(S.timer);
   S.timer = setInterval(() => {
@@ -603,5 +697,6 @@ document.addEventListener('DOMContentLoaded', () => {
   if (btn) btn.addEventListener('click', () => { if (!S.built) init(); else render(); });
   if (location.hash.slice(1) === 'audit') init();
 });
-window.AUDIT = { init, render, S, ST, routeItem, unrouteItem, detectLates, detectGaps, detectAbsences, detectEarlyOuts, detectLunchLate, detectCoffee, detectNoPause, detectPlanningAnomalies };
+window.AUDIT = { init, render, S, ST, SYNC, routeItem, unrouteItem, saveStore, mergeRemote, sliceForDate, remoteLoad, pushDate, paintSync, connectWS,
+  detectLates, detectGaps, detectAbsences, detectEarlyOuts, detectLunchLate, detectCoffee, detectNoPause, detectPlanningAnomalies };
 })();

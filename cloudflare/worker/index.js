@@ -3,6 +3,11 @@ const KV_KEY = "vcc_state";
 const CMDS_KEY = "vcc_cmds";      // file des commandes skills du dashboard
 const OPS_KEY = "vcc_flash_ops";  // file des ops Flash QS / réglages
 const PLAN_KEY = "vcc_planning";  // fichiers xlsx du planning assiduité (mois courant)
+// Module Audit : état des checklists par jour, clé KV dédiée (jamais partagée avec
+// les autres données) + TTL 7 jours pour ne pas saturer le KV gratuit.
+const AUDIT_KV_PREFIX = "audit_state:";
+const AUDIT_TTL_S = 7 * 86400;        // expiration KV (secondes)
+const AUDIT_TTL_MS = AUDIT_TTL_S * 1000;
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -215,6 +220,54 @@ export default {
       const raw = await env.STATE_KV.get(PLAN_KEY, "text");
       if (!raw) return json({ error: "no_planning" }, 404, CORS);
       return new Response(raw, { status: 200, headers: { "Content-Type": "application/json", ...CORS } });
+    }
+
+    // ─── Module Audit : état synchronisé (clé KV dédiée audit_state:<date>, TTL 7 j) ───
+    // GET /api/audit?date=YYYY-MM-DD : lecture DO (SQLite audit:<date>) → repli KV.
+    // POST /api/audit {date, rev, state} : écriture DO (source broadcast) + KV (TTL 7 j).
+    // Aucune autre clé ni état existant n'est lu ou écrit par ces routes.
+    if (path === "/api/audit" && request.method === "GET") {
+      const d = url.searchParams.get("date") || "";
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return json({ error: "bad_date" }, 400, CORS);
+      try {
+        const r = await hubFetch(env, "/audit_get?date=" + encodeURIComponent(d));
+        if (r.ok) return new Response(r.body, { status: 200, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...CORS } });
+        if (r.status !== 404) throw new Error("hub /audit_get status " + r.status);
+      } catch (e) { /* DO indisponible : repli lecture KV ci-dessous */ }
+      let raw = null;
+      try { raw = await env.STATE_KV.get(AUDIT_KV_PREFIX + d, "text"); } catch (e) { raw = null; }
+      if (!raw) return json({ date: d, found: false }, 200, CORS);
+      return new Response(raw, { status: 200, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...CORS } });
+    }
+    if (path === "/api/audit" && request.method === "POST") {
+      const b = await request.json().catch(() => null);
+      if (!b || !/^\d{4}-\d{2}-\d{2}$/.test(b.date || "") || !b.state || typeof b.state !== "object") {
+        return json({ error: "bad_body" }, 400, CORS);
+      }
+      const payload = {
+        date: b.date,
+        rev: Number(b.rev) || Date.now(),
+        ts: Date.now(),
+        state: {
+          decisions: b.state.decisions || {},
+          nice: b.state.nice || {},
+          pannes: b.state.pannes || {}
+        }
+      };
+      const raw = JSON.stringify(payload);
+      if (raw.length > 1024 * 1024) return json({ error: "too_large" }, 413, CORS);
+      let hubOk = false;
+      try {
+        const r = await hubPost(env, "/audit_set", payload);
+        hubOk = r.ok;
+      } catch (e) { hubOk = false; }
+      let kvOk = false;
+      try {
+        await env.STATE_KV.put(AUDIT_KV_PREFIX + b.date, raw, { expirationTtl: AUDIT_TTL_S });
+        kvOk = true;
+      } catch (e) { kvOk = false; }   // quota KV épuisé : le DO reste la source de vérité
+      if (!hubOk && !kvOk) return json({ error: "store_unavailable" }, 503, CORS);
+      return json({ ok: true, stored: hubOk ? "hub+kv" : "kv", rev: payload.rev, ts: payload.ts }, 200, CORS);
     }
 
     // ─── Endpoints collector (protégés par X-API-Key) ───
@@ -530,6 +583,11 @@ export class StateHub {
     // /notify (commande/op écrite) — pas à chaque push, sinon /pull tourne à 2 s.
     for (const ws of this.state.getWebSockets("dash")) { try { ws.send(raw); } catch (e) {} }
   }
+  _broadcastAudit(raw) {
+    // Canal dédié module Audit : uniquement les WS ouverts avec ?channel=audit
+    // (tag "audit", sans le tag "dash" → jamais d'état complet poussé dessus).
+    for (const ws of this.state.getWebSockets("audit")) { try { ws.send(raw); } catch (e) {} }
+  }
   async fetch(request) {
     const url = new URL(request.url);
     await this._restore();
@@ -713,6 +771,44 @@ export class StateHub {
       if (!this.tlRaw) return json({ error: "no_timelines" }, 404, CORS);
       return new Response(this.tlRaw, { status: 200, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...CORS } });
     }
+    // ─── Module Audit : état des checklists (SQLite audit:<date>, TTL 7 j) ───
+    // POST /audit_set : stockage + purge > 7 j + broadcast AUDIT_UPDATED aux WS "audit".
+    if (url.pathname === "/audit_set" && request.method === "POST") {
+      const b = await request.json().catch(() => null);
+      if (!b || !/^\d{4}-\d{2}-\d{2}$/.test(b.date || "") || !b.state || typeof b.state !== "object") return json({ error: "bad body" }, 400, CORS);
+      if (!this._ensureTable()) return json({ error: "sql_unavailable" }, 500, CORS);
+      const v = JSON.stringify(b);
+      if (v.length > 1024 * 1024) return json({ error: "too_large" }, 413, CORS);
+      this._sqlSet("audit:" + b.date, v);
+      const now = Date.now();
+      let idx = [];
+      const m = this._sqlGet("audit_dates");
+      if (m) { try { idx = JSON.parse(m) || []; } catch (e) { idx = []; } }
+      const rec = idx.find(x => x && x.date === b.date);
+      if (rec) rec.ts = now; else idx.push({ date: b.date, ts: now });
+      const lim = now - AUDIT_TTL_MS;
+      const keep = [];
+      for (const x of idx) {
+        if ((x.ts || 0) < lim) { try { this.state.storage.sql.exec("DELETE FROM kv WHERE k = ?", "audit:" + x.date); } catch (e) { /* purge retentée à la prochaine écriture */ } }
+        else keep.push(x);
+      }
+      this._sqlSet("audit_dates", JSON.stringify(keep));
+      this._broadcastAudit(JSON.stringify({ type: "AUDIT_UPDATED", date: b.date, rev: b.rev || now, ts: now, state: b.state }));
+      return json({ ok: true }, 200, CORS);
+    }
+    // GET /audit_get?date= : lecture de l'état Audit d'un jour (404 si absent ou expiré)
+    if (url.pathname === "/audit_get" && request.method === "GET") {
+      if (!this._ensureTable()) return json({ error: "sql_unavailable" }, 500, CORS);
+      const d = url.searchParams.get("date") || "";
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return json({ error: "bad_date" }, 400, CORS);
+      const v = this._sqlGet("audit:" + d);
+      if (!v) return json({ error: "not_found" }, 404, CORS);
+      try {
+        const p = JSON.parse(v);
+        if (p && p.ts && Date.now() - p.ts > AUDIT_TTL_MS) return json({ error: "expired" }, 404, CORS);
+      } catch (e) { /* version illisible : renvoyée telle quelle */ }
+      return new Response(v, { status: 200, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...CORS } });
+    }
     // ─── Résultats de commandes (éphémères, mémoire du DO) ───
     if (url.pathname === "/result" && request.method === "POST") {
       const b = await request.json().catch(() => null);
@@ -732,8 +828,11 @@ export class StateHub {
       if (request.headers.get("Upgrade") !== "websocket") return json({ error: "expected_websocket" }, 426, CORS);
       const pair = new WebSocketPair();
       const role = url.searchParams.get("role") === "collector" ? "collector" : "dash";
-      this.state.acceptWebSocket(pair[1], [role]);
-      if (role === "dash" && this.raw) { try { pair[1].send(this.raw); } catch (e) {} }
+      // Canal optionnel "audit" (module Audit) : tag dédié, aucune diffusion de
+      // l'état complet — les clients existants (sans channel) ne changent pas.
+      const channel = url.searchParams.get("channel") === "audit" ? "audit" : null;
+      this.state.acceptWebSocket(pair[1], channel ? ["audit"] : [role]);
+      if (role === "dash" && !channel && this.raw) { try { pair[1].send(this.raw); } catch (e) {} }
       return new Response(null, { status: 101, webSocket: pair[0] });
     }
     return json({ error: "not_found" }, 404, CORS);
