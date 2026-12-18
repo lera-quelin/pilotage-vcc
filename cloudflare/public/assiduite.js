@@ -1683,7 +1683,17 @@ function bind() {
     if (b.dataset.facet) { toggleSet(S.filters[b.dataset.facet], b.dataset.val); return render(); }
     if (b.dataset.day) { setDate(b.dataset.day); return; }
     if (b.dataset.sort) { const k = b.dataset.sort; S.sort = { k, d: S.sort.k === k ? -S.sort.d : 1 }; return render(); }
-    if (b.dataset.exp) { const k = b.dataset.exp; S.expanded.has(k) ? S.expanded.delete(k) : S.expanded.add(k); return render(); }
+    if (b.dataset.exp) {
+      const k = b.dataset.exp, wasOpen = S.expanded.has(k);
+      S.expanded.has(k) ? S.expanded.delete(k) : S.expanded.add(k);
+      render();
+      /* render() reconstruit le tableau (saut vers le haut) : repositionner la
+         ligne cliquée — au top à l'ouverture pour que l'expansion soit visible
+         dessous, position conservée à la fermeture. */
+      const row = document.querySelector('[data-exp="' + (window.CSS && CSS.escape ? CSS.escape(k) : k) + '"]');
+      if (row) { try { row.scrollIntoView({ block: wasOpen ? 'nearest' : 'start' }); } catch (e) { row.scrollIntoView(); } }
+      return;
+    }
     if (b.dataset.chip) { applyQuick(b.dataset.chip); return; }
   });
   $('as-date').addEventListener('change', (e) => e.target.value && setDate(e.target.value));
@@ -2099,11 +2109,23 @@ function detailHtml(r) {
   /* Panneau RÉALISÉ (Timelines, calcul serveur /api/assiduite/compute) : mêmes
      conventions que le panneau planning — ce que l'agent a réellement fait. */
   const RC = { green: '#22c55e', amber: '#f59e0b', blue: '#3b82f6', violet: '#8b5cf6', cyan: '#06b6d4', rose: '#f43f5e', orange: '#f97316', gray: '#94a3b8', slate: '#64748b' };
+  /* Libellés explicites comme la vue Timelines : 📞 appel entrant/sortant,
+     ✉️ traitement mails — via le medium (m) et la direction (dir) Vonage. */
+  const realLabel = (x) => {
+    const m = x.m || '', l = x.l || '';
+    if (m === 'Case-SF') return '✉️ En traitement mails';
+    if (m === 'Phone' || /^En appel/i.test(l)) {
+      if (x.dir === 'Inbound') return '📞 En appel entrant';
+      if (x.dir === 'Outbound') return '📞 En appel sortant';
+      return '📞 ' + (l || 'En appel');
+    }
+    return l || (x.lo ? 'Déconnecté' : '—');
+  };
   const minOf = (hm) => { const m = /^(\d{1,2}):(\d{2})$/.exec(hm || ''); return m ? (+m[1]) * 60 + (+m[2]) : null; };
   const realRows = (r.real || []).map(x => {
     const a = minOf(x.s), b = minOf(x.e);
     const dur = (a != null && b != null) ? fmtDur(b >= a ? b - a : b + 1440 - a) : '—';
-    return `<tr><td>${esc(x.s)} → ${esc(x.e)}</td><td><span style="display:inline-block;width:7px;height:7px;border-radius:2px;background:${RC[x.c] || '#94a3b8'};margin-right:5px"></span>${esc(x.l || (x.lo ? 'Déconnecté' : '—'))}${x.p ? ' <span class="as-muted">· pause</span>' : ''}</td><td class="as-c">${dur}</td></tr>`;
+    return `<tr><td>${esc(x.s)} → ${esc(x.e)}</td><td><span style="display:inline-block;width:7px;height:7px;border-radius:2px;background:${RC[x.c] || '#94a3b8'};margin-right:5px"></span>${esc(realLabel(x))}${x.p ? ' <span class="as-muted">· pause</span>' : ''}</td><td class="as-c">${dur}</td></tr>`;
   }).join('');
   const sc = ASRV.cache.get(S.date);
   const realBody = realRows || ((sc && !sc.rows && !sc.failed)

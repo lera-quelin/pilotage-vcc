@@ -174,15 +174,22 @@ function auRealSegs(entry, d0, d1, max) {
     evs.push([a, b, e]);
   }
   evs.sort((x, y) => x[0] - y[0]);
+  /* LoggedOut hors temps travaillés (avant la 1re activité du jour / après la
+     dernière) non affiché — même règle que la vue Timelines : un agent qui
+     n'est pas encore connecté à 00:00 n'est pas « déconnecté » à afficher. */
+  const work = evs.filter(x => !x[2].lo);
+  if (!work.length) return [];
+  const fw = Math.min(...work.map(x => x[0])), lw = Math.max(...work.map(x => x[1]));
+  for (let i = evs.length - 1; i >= 0; i--) { const x = evs[i]; if (x[2].lo && !(x[0] < lw && x[1] > fw)) evs.splice(i, 1); }
   const out = [];
   for (const [a, b, e] of evs) {
     const p = out[out.length - 1];
     const l = e.l || (e.lo ? "Déconnecté" : "");
-    if (p && p.l === l && p.lo === !!e.lo && a - p._e <= 120000) { p._e = b; continue; }
-    out.push({ _e: b, l, p: !!e.p, lo: !!e.lo, c: e.c || "", s: a });
+    if (p && p.l === l && p.lo === !!e.lo && (p.m || "") === (e.m || "") && (p.dir || "") === (e.dir || "") && a - p._e <= 120000) { p._e = b; continue; }
+    out.push({ _e: b, l, p: !!e.p, lo: !!e.lo, c: e.c || "", m: e.m || "", dir: e.dir || "", s: a });
     if (out.length >= (max || 120)) break;
   }
-  return out.map(x => ({ s: auFmtTime(x.s), e: auFmtTime(x._e), l: x.l, p: x.p, lo: x.lo, c: x.c }));
+  return out.map(x => ({ s: auFmtTime(x.s), e: auFmtTime(x._e), l: x.l, p: x.p, lo: x.lo, c: x.c, m: x.m, dir: x.dir }));
 }
 /* Lignes du jour : planning parsé + matching Liste Active (exclut les managers) */
 function auAuditRecs(parsed, iso) {
