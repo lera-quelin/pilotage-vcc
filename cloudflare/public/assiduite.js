@@ -1487,15 +1487,23 @@ function profilFor(mk) { return S.profils.get(mk) || S.profilAny || null; }
    n'est pas affecté : les Timelines restent poussées en continu par le collector
    et les lignes brutes restent rendues localement. Repli : calcul local. */
 const ASRV = { cache: new Map(), pending: new Set(), lastFetch: 0 };
+const ASRV_MAX_ATTEMPTS = 6;   /* ~1 min de retry auto avant l'état d'erreur explicite */
 function srvApiBase() { return (typeof API_BASE !== 'undefined' && API_BASE) ? API_BASE : (window.API_BASE || ''); }
 function paintSrv() {
   const el = $('as-srv'); if (!el) return;
   const c = ASRV.cache.get(S.date);
-  if (c && c.rows) { el.style.color = '#059669'; el.innerHTML = '<span style="background:#10b981"></span>Statuts serveur — iso'; }
+  if (c && c.rows) { el.style.color = '#059669'; el.title = ''; el.innerHTML = '<span style="background:#10b981"></span>Statuts serveur — iso'; }
+  else if (c && c.failed && (c.attempts || 0) >= ASRV_MAX_ATTEMPTS) {
+    /* Échec persistant (~1 min) : état d'erreur explicite + relance, jamais une attente infinie. */
+    el.style.color = '#be123c'; el.style.cursor = 'pointer';
+    el.title = 'Timelines indisponibles pour cette date (le collector n\'a pas pu les récupérer). Cliquez pour relancer.';
+    el.innerHTML = '<span style="background:#f43f5e"></span>⚠ Données serveur indisponibles — cliquer pour relancer';
+    el.onclick = () => { ASRV.cache.delete(S.date); paintSrv(); fetchAssiduiteCompute(S.date, true); };
+  }
   else {
     /* En attente du calcul serveur : animation (point pulsant + barre shimmer),
        jamais de texte figé ni de chiffres calculés localement. */
-    el.style.color = 'var(--muted,#64748b)';
+    el.style.color = 'var(--muted,#64748b)'; el.style.cursor = ''; el.onclick = null;
     el.title = 'Calcul serveur en cours — les chiffres s\'afficheront dès l\'arrivée des données';
     el.innerHTML = '<span style="background:#f59e0b;animation:au-pulse 1.2s infinite"></span><span class="skel" style="display:inline-block;width:110px;height:10px;vertical-align:middle"></span>';
   }
@@ -1503,11 +1511,21 @@ function paintSrv() {
 function fetchAssiduiteCompute(iso, force) {
   if (!iso || !srvApiBase()) return Promise.resolve(null);
   if (ASRV.pending.has(iso)) return Promise.resolve(null);
+  const prev = ASRV.cache.get(iso);
+  /* Une journée passée doit être récupérée par le collector à la demande
+     (1 à 2 cycles) : retry auto toutes les ~10 s. Après ~1 min d'échecs
+     consécutifs on bascule sur un état d'erreur explicite (plus d'attente
+     infinie), avec bouton de relance manuelle. */
+  const giveUp = !!(prev && prev.failed && (prev.attempts || 0) >= ASRV_MAX_ATTEMPTS);
+  if (giveUp && !force) return Promise.resolve(null);
   if (!force && Date.now() - (ASRV.lastFetch || 0) < 10000) return Promise.resolve(null);
   ASRV.lastFetch = Date.now();
   ASRV.pending.add(iso);
   return fetch(srvApiBase() + '/api/assiduite/compute?date=' + encodeURIComponent(iso), { cache: 'no-store' })
-    .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(r => {
+      if (!r.ok) return r.json().catch(() => ({})).then(j => { const e = new Error('HTTP ' + r.status); e.code = (j && j.error) || ''; throw e; });
+      return r.json();
+    })
     .then(j => {
       /* src absent = le serveur n'a pas (encore) de Timelines pour cette date :
          ne JAMAIS appliquer une grille « tout le monde absent » — on reste en
@@ -1515,14 +1533,14 @@ function fetchAssiduiteCompute(iso, force) {
       if (j && j.date === iso && Array.isArray(j.rows) && (j.src || j.date === todayISO(tzName()))) {
         const byKey = new Map();
         j.rows.forEach(row => { if (row && row.conn) { byKey.set(String(row.laNice || row.nice), row); byKey.set(String(row.nice), row); } });
-        ASRV.cache.set(iso, { rows: j.rows, byKey, failed: false });
-      } else ASRV.cache.set(iso, { rows: null, byKey: null, failed: true });
+        ASRV.cache.set(iso, { rows: j.rows, byKey, failed: false, attempts: 0 });
+      } else ASRV.cache.set(iso, { rows: null, byKey: null, failed: true, attempts: ((prev && prev.attempts) || 0) + 1, err: (j && j.error) || 'no_data' });
       paintSrv();
       if (iso === S.date) render();
       return j || null;
     })
-    .catch(() => {
-      ASRV.cache.set(iso, { rows: null, byKey: null, failed: true });
+    .catch(e => {
+      ASRV.cache.set(iso, { rows: null, byKey: null, failed: true, attempts: ((prev && prev.attempts) || 0) + 1, err: e.code || e.message || 'error' });
       paintSrv();
       if (iso === S.date) render();
       return null;
@@ -1685,6 +1703,7 @@ function action(a) {
   if (a === 'next') return setDate(addDays(S.date, 1));
   if (a === 'today') return setDate(todayISO(tzName()));
   if (a === 'export') return exportCSV();
+  if (a === 'asretry') { ASRV.cache.delete(S.date); paintSrv(); render(); return fetchAssiduiteCompute(S.date, true); }
   if (a === 'clear') { Object.keys(S.filters).forEach(k => { const v = S.filters[k]; if (v instanceof Set) v.clear(); else if (typeof v === 'boolean') S.filters[k] = false; else S.filters[k] = ''; }); ['as-q', 'as-from', 'as-to'].forEach(i => $(i).value = ''); $('as-flagged').checked = false; return render(); }
 }
 function applyQuick(chip) {
@@ -1724,7 +1743,8 @@ function paintStatus() {
     else parts.push(`<span class="as-chip as-chip-ok">⏱ Timelines live · ${S.tl.map.size} agents connectés aujourd'hui</span>`);
   } else {
     const c = ASRV.cache.get(S.date);
-    parts.push(c && c.byKey ? `<span class="as-chip as-chip-ok">⏱ Connexions : calcul serveur (iso)</span>` : `<span class="as-chip as-chip-warn" title="Calcul serveur en cours — aucun calcul local, les chiffres s'afficheront dès l'arrivée des données"><span class="as-srvwait-dot"></span> <span class="skel" style="display:inline-block;width:90px;height:9px;vertical-align:middle"></span></span>`);
+    if (c && c.failed && (c.attempts || 0) >= ASRV_MAX_ATTEMPTS) parts.push(`<span class="as-chip as-chip-err" title="Le collector n'a pas pu récupérer les Timelines de cette date — cliquez sur « Données serveur indisponibles » pour relancer">⚠ Connexions : données serveur indisponibles</span>`);
+    else parts.push(c && c.byKey ? `<span class="as-chip as-chip-ok">⏱ Connexions : calcul serveur (iso)</span>` : `<span class="as-chip as-chip-warn" title="Calcul serveur en cours — aucun calcul local, les chiffres s'afficheront dès l'arrivée des données"><span class="as-srvwait-dot"></span> <span class="skel" style="display:inline-block;width:90px;height:9px;vertical-align:middle"></span></span>`);
   }
   if (plan && plan.shift) parts.push(`<span class="as-chip as-chip-muted">Colonnes décalées de ${plan.shift} détectées</span>`);
   el.innerHTML = parts.join('');
@@ -1810,10 +1830,13 @@ function paintKpis(recs, iso) {
      jour) : skeletons animés sur les chiffres — JAMAIS de compteurs faux. */
   const tlWait = isToday && (!S.tl.ok || S.tl.map.size === 0);
   const srvWait = !isToday && !hasLive;
+  const asrvErr = !isToday && srvWait && (() => { const c = ASRV.cache.get(iso); return c && c.failed && (c.attempts || 0) >= ASRV_MAX_ATTEMPTS ? (c.err || 'error') : null; })();
   if ((tlWait || srvWait) && planned.length) {
-    html += `<div class="as-h as-sec">Assiduité réelle vs planning <span class="as-sub">· ${isToday ? 'timelines du jour en cours de réception' : 'calcul serveur en cours — aucun calcul local'}</span></div>
+    html += `<div class="as-h as-sec">Assiduité réelle vs planning <span class="as-sub">· ${asrvErr ? 'données serveur indisponibles' : (isToday ? 'timelines du jour en cours de réception' : 'calcul serveur en cours — aucun calcul local')}</span></div>
     <div class="as-kpis as-kpis-live">
-      ${'<div class="skel skel-kpi" style="min-width:150px"></div>'.repeat(6)}
+      ${asrvErr
+        ? `<div class="as-kpi" style="--c:#be123c;grid-column:1/-1;cursor:pointer" data-act="asretry" title="Relancer la récupération serveur"><span class="as-kpi-l">⚠ Timelines indisponibles pour cette date</span><span class="as-kpi-v" style="font-size:14px">Le collector n'a pas pu récupérer les connexions du ${esc(longDate(iso))} <b style="color:var(--err-tx)">— cliquer ici pour relancer</b></span><span class="as-kpi-s">erreur serveur : ${esc(asrvErr)} · nouveaux tentatifs automatiques suspendus après ~1 min</span></div>`
+        : '<div class="skel skel-kpi" style="min-width:150px"></div>'.repeat(6)}
     </div>`;
   }
   if (!tlWait && !srvWait && (hasLive || isToday)) {
@@ -1847,11 +1870,16 @@ function paintStaffing(recs, iso) {
   const el = $('as-staffing'); if (!el) return;
   const prod = recs.filter(r => r.fam === 'PROD' && r.planned);
   if (!prod.length) { el.innerHTML = ''; return; }
-  /* Pendant l'attente du calcul serveur : skeletons animés, pas de 0 trompeurs */
+  /* Pendant l'attente du calcul serveur : skeletons animés, pas de 0 trompeurs.
+     Après ~1 min d'échecs : erreur explicite + relance (pas de skeleton infini). */
+  const sc = ASRV.cache.get(iso);
   if (prod.some(r => r.conn.k === 'PENDING')) {
-    el.innerHTML = `<div class="as-h">État du staffing <span class="as-sub">· calcul serveur en cours — aucun calcul local</span></div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">${'<div class="skel skel-kpi" style="flex:1;min-width:110px"></div>'.repeat(4)}</div>
-      <div style="margin-top:10px">${'<div class="skel skel-row"></div>'.repeat(4)}</div>`;
+    const serr = sc && sc.failed && (sc.attempts || 0) >= ASRV_MAX_ATTEMPTS;
+    el.innerHTML = `<div class="as-h">État du staffing <span class="as-sub">· ${serr ? 'données serveur indisponibles' : 'calcul serveur en cours — aucun calcul local'}</span></div>
+      ${serr
+        ? `<div class="as-kpi" style="--c:#be123c;cursor:pointer;max-width:520px" data-act="asretry" title="Relancer la récupération serveur"><span class="as-kpi-l">⚠ Timelines indisponibles pour cette date</span><span class="as-kpi-v" style="font-size:14px"><b style="color:var(--err-tx)">Cliquer pour relancer la récupération serveur</b></span></div>`
+        : `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">${'<div class="skel skel-kpi" style="flex:1;min-width:110px"></div>'.repeat(4)}</div>
+      <div style="margin-top:10px">${'<div class="skel skel-row"></div>'.repeat(4)}</div>`}`;
     return;
   }
   const stat = (arr) => ({
@@ -2229,7 +2257,10 @@ function init() {
     if (!tab || tab.classList.contains('hidden')) { syncTimelines(); return; }   // archive des connexions même hors onglet
     const mk = monthKeyOf(S.date);
     if (!S.plans.has(mk) && !S.loading.has(mk)) loadMonth(mk, true);             // réessai auto tant que le planning n'est pas arrivé
-    if (S.date === todayISO(tzName())) { render(); fetchAssiduiteCompute(S.date); }
+    /* Jours passés : retry auto tant que le calcul serveur n'a pas abouti
+       (la journée est récupérée par le collector à la demande, 1-2 cycles). */
+    const c = ASRV.cache.get(S.date);
+    if (S.date === todayISO(tzName()) || !c || c.failed) { render(); fetchAssiduiteCompute(S.date); }
   }, 5000);
 }
 window.ASSIDUITE = { init, S, parseHoraireRows, parseProfilRows, buildPlan, classify, connStatus, toAbs, detectKind, FAMILIES, _render: render,
