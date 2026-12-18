@@ -1572,7 +1572,7 @@ function paintSrv() {
   const el = $('as-srv'); if (!el) return;
   const c = ASRV.cache.get(S.date);
   if (c && c.rows) { el.style.color = '#059669'; el.innerHTML = '<span style="background:#10b981"></span>Statuts serveur — iso'; }
-  else if (c && c.failed) { el.style.color = '#b45309'; el.innerHTML = '<span style="background:#f59e0b"></span>Statuts locaux (serveur indispo)'; }
+  else if (c && c.failed) { el.style.color = '#b45309'; el.innerHTML = '<span style="background:#f59e0b;animation:au-pulse 1.2s infinite"></span>Récupération serveur…'; }
   else { el.style.color = 'var(--muted,#64748b)'; el.innerHTML = '<span style="background:#94a3b8;animation:au-pulse 1.2s infinite"></span>Statuts serveur…'; }
 }
 function fetchAssiduiteCompute(iso, force) {
@@ -1584,7 +1584,10 @@ function fetchAssiduiteCompute(iso, force) {
   return fetch(srvApiBase() + '/api/assiduite/compute?date=' + encodeURIComponent(iso), { cache: 'no-store' })
     .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
     .then(j => {
-      if (j && j.date === iso && Array.isArray(j.rows)) {
+      /* src absent = le serveur n'a pas (encore) de Timelines pour cette date :
+         ne JAMAIS appliquer une grille « tout le monde absent » — on reste en
+         récupération (le collector fetch la journée à la demande, retry auto). */
+      if (j && j.date === iso && Array.isArray(j.rows) && (j.src || j.date === todayISO(tzName()))) {
         const byKey = new Map();
         j.rows.forEach(row => { if (row && row.conn) { byKey.set(String(row.laNice || row.nice), row); byKey.set(String(row.nice), row); } });
         ASRV.cache.set(iso, { rows: j.rows, byKey, failed: false });
@@ -2240,10 +2243,16 @@ function render(light) {
   if (!plan) {
     const src = S.src.get(mk) || {};
     $('as-kpis').innerHTML = ''; $('as-dist').innerHTML = ''; $('as-staffing').innerHTML = ''; $('as-cover').innerHTML = ''; $('as-facets').innerHTML = ''; $('as-qa').innerHTML = '';
-    main.innerHTML = `<div class="as-empty">
+    main.innerHTML = `<div class="as-empty fadein">
       <div style="font-size:26px"><span class="spin">↻</span></div>
       <b>${S.loading.has(mk) ? `Chargement du planning ${mk}…` : `Planning ${mk} en cours de récupération`}</b>
       <div class="as-muted" style="margin-top:4px">Chargement automatique : les fichiers Horaire Agent / Profil Agent du mois sont récupérés par le collector et servis par le Worker — aucune action requise.</div>
+      <div style="max-width:640px;margin:12px auto 0;text-align:left">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">
+          ${'<div class="skel skel-kpi" style="flex:1;min-width:120px"></div>'.repeat(4)}
+        </div>
+        ${'<div class="skel skel-row"></div>'.repeat(6)}
+      </div>
       ${src.error ? `<div class="as-muted" style="margin-top:6px; color:var(--err-tx)">⚠ ${esc(src.error)} — nouveau tentatif automatique dans quelques instants.</div>` : ''}
     </div>`;
     $('as-count').textContent = '';

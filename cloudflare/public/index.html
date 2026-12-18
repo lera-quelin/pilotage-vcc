@@ -365,6 +365,13 @@
   .chart-legend i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:4px}
   .perfbar-track{height:9px;border-radius:99px;background:var(--soft3);overflow:hidden;min-width:120px}
   .perfbar-fill{height:100%;border-radius:99px;background:linear-gradient(90deg,var(--accent),#2dd4bf);transition:width .6s cubic-bezier(.4,0,.2,1)}
+  /* ── Animations de transition (skeletons + fade-in) ── */
+  @keyframes shimmer{0%{background-position:-400px 0}100%{background-position:400px 0}}
+  .skel{background:linear-gradient(90deg,#e8edf5 25%,#f6f8fc 50%,#e8edf5 75%);background-size:800px 100%;animation:shimmer 1.2s infinite linear;border-radius:6px;height:14px;min-width:60px}
+  .skel-row{height:22px;margin:6px 0}
+  .skel-kpi{height:64px;border-radius:.75rem;margin:4px}
+  @keyframes fadein{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+  .fadein{animation:fadein .25s ease}
 </style>
 </head>
 <body class="bg-slate-900/5 text-slate-800 min-h-screen flex flex-col antialiased selection:bg-red-500 selection:text-white">
@@ -1804,7 +1811,7 @@ async function loadAgentPerf() {
   const el = document.getElementById('perf-table');
   if (!el) return;
   // 🔥 Ne pas effacer si on a déjà des données (évite la disparition au refresh)
-  if (!PERF_DATA) el.innerHTML = '<div class="text-[11px] text-slate-400 py-4 text-center">Chargement…</div>';
+  if (!PERF_DATA) el.innerHTML = '<div style="padding:12px">' + '<div class="skel skel-row"></div>'.repeat(8) + '</div>';
   try {
     if (!STATE.agent_perf) return;
     const data = STATE.agent_perf;   // poussé par collector.py via le Worker (/state)
@@ -1812,7 +1819,7 @@ async function loadAgentPerf() {
     PERF_DATA = data;
     renderAgentPerf(data);
     const upd = document.getElementById('perf-updated');
-    if (upd) upd.textContent = new Date().toLocaleTimeString('fr-FR');
+    if (upd) upd.textContent = (data.date ? `📅 ${data.date} · ` : '') + new Date().toLocaleTimeString('fr-FR');
   } catch(e) {
     if (!PERF_DATA) el.innerHTML = `<div class="text-[11px] text-rose-500 py-4">Erreur: ${e.message}</div>`;
   }
@@ -1831,7 +1838,7 @@ async function perfHistLoad() {
   if (!date) { toast('Choisissez une date à consulter', 'warn', 3000); return; }
   const el = document.getElementById('perf-table');
   try {
-    if (el) el.innerHTML = '<div class="text-[11px] text-slate-400 py-4 text-center">Chargement de l\'historique…</div>';
+    if (el) el.innerHTML = '<div style="padding:12px">' + '<div class="skel skel-row"></div>'.repeat(8) + '</div>';
     const res = await fetch(API_BASE + '/day_arch?kind=perf&dates=' + encodeURIComponent(date), { cache: 'no-store' });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const j = await res.json();
@@ -2113,6 +2120,8 @@ document.addEventListener('DOMContentLoaded', () => {
   const phLoad = document.getElementById('perf-hist-load'), phLive = document.getElementById('perf-hist-live');
   if (phLoad) phLoad.onclick = perfHistLoad;
   if (phLive) phLive.onclick = perfHistBack;
+  const phDate = document.getElementById('perf-hist-date');
+  if (phDate) { phDate.value = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' }); phDate.addEventListener('change', perfHistLoad); }
   const tlRefBtn = document.getElementById('tl-refresh');
   if (tlRefBtn) tlRefBtn.onclick = () => loadTimelines(true);
   const tlDateIn = document.getElementById('tl-date');
@@ -2634,6 +2643,10 @@ async function flashHistLoad() {
   const inp = document.getElementById('flash-hist-date');
   const date = inp && inp.value;
   if (!date) { toast('Choisissez une date à consulter', 'warn', 3000); return; }
+  const skel = document.getElementById('flash-kpis');
+  if (skel) { skel.innerHTML = '<div class="skel skel-kpi"></div>'.repeat(4); }
+  const tables = ['flash-volumes', 'flash-deltas', 'flash-saisie', 'flash-total-creneaux', 'flash-dmt-creneaux'];
+  tables.forEach(id => { const t = document.getElementById(id); if (t) t.innerHTML = '<div style="padding:8px">' + '<div class="skel skel-row"></div>'.repeat(5) + '</div>'; });
   try {
     const res = await fetch(API_BASE + '/day_arch?kind=flash&dates=' + encodeURIComponent(date), { cache: 'no-store' });
     if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -3491,6 +3504,8 @@ document.addEventListener('DOMContentLoaded', () => {
   const fhLoad=document.getElementById('flash-hist-load'), fhLive=document.getElementById('flash-hist-live');
   if (fhLoad) fhLoad.onclick = flashHistLoad;
   if (fhLive) fhLive.onclick = flashHistBack;
+  const fhDate=document.getElementById('flash-hist-date');
+  if (fhDate) { fhDate.value = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' }); fhDate.addEventListener('change', flashHistLoad); }
 });
 flashQsLoad(); prevLoad(); setInterval(flashQsTick, 2000);
 document.addEventListener('DOMContentLoaded', () => { const pb=document.querySelector('[data-tab="prev"]'); if(pb) pb.addEventListener('click',()=>{if(!PREV_DATA)prevLoad();}); });
