@@ -2771,28 +2771,12 @@ function renderFlashKpisCreneaux(f) {
 }
 
 // ═══ Tableau 7: MAILS TRAITÉS PAR CRENEAU (Case-SF, global) ═══
-// Le widget « Media Type » expose des compteurs CUMULÉS du jour (Offered/Answered) :
-// échantillonnage à chaque tick — par heure Paris on garde le max vu (= valeur de fin
-// de créneau, les compteurs sont monotones) et la dernière valeur de Backlog
-// (instantanée). Stockage localStorage, remis à zéro chaque jour Paris.
+// Source UNIQUE : le COLLECTOR (STATE.mail_hist, continu 24/7) — mêmes données
+// pour tous les utilisateurs ; plus aucun rendu via localStorage navigateur.
 function mailParisParts() {
   const p = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' }).formatToParts(new Date());
   const g = t => (p.find(x => x.type === t) || {}).value || '';
   return { day: `${g('year')}-${g('month')}-${g('day')}`, hour: parseInt(g('hour'), 10) || 0 };
-}
-function sampleMailCreneaux() {
-  const sf = (STATE.globals || {})['Case-SF'];
-  if (!sf) return;
-  const { day, hour } = mailParisParts();
-  if (hour < 8 || hour >= 21) return;   // fenêtre de production 08h-21h PT
-  let s; try { s = JSON.parse(localStorage.getItem('mail_creneaux') || 'null'); } catch(e) { s = null; }
-  if (!s || s.date !== day) s = { date: day, buckets: {} };
-  const b = s.buckets[hour] || (s.buckets[hour] = { backlog: 0, recu: 0, trait: 0 });
-  const of = Number(sf.offered) || 0, an = Number(sf.answered) || 0;
-  if (of > b.recu) b.recu = of;
-  if (an > b.trait) b.trait = an;
-  b.backlog = Number(sf.currentlyWaiting) || 0;
-  try { localStorage.setItem('mail_creneaux', JSON.stringify(s)); } catch(e) {}
 }
 function mailMergedBuckets(day) {
   // Source UNIQUE : le COLLECTOR (continu 24/7) — mêmes données pour tous les
@@ -3453,6 +3437,6 @@ setInterval(alertsTick, 3000);
 </script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="assiduite.js?v=32"></script>
-<script src="audit.js?v=2"></script>
+<script src="audit.js?v=3"></script>
 </body>
 </html>

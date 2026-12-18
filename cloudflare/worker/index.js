@@ -15,6 +15,293 @@ const CORS = {
   "Access-Control-Allow-Headers": "Content-Type, X-API-Key",
 };
 
+// ═══════════════ Module Audit : moteur de calcul serveur ═══════════════
+// Port serveur des détections (audit.js + assiduite.js) : retards, gaps
+// (délogages LoggedOut), absences, départs anticipés, pauses. Calculé ICI,
+// depuis la base (planning parsé vcc_planning_parsed + Timelines du DO),
+// pour un affichage strictement identique pour tous les utilisateurs.
+// Fuseau fixe du projet (Indian/Antananarivo, UTC+3 sans DST) : aucune
+// dépendance à l'horloge ni au fuseau du navigateur.
+const AUDIT_TZ = "Indian/Antananarivo";
+const AUDIT_TZ_OFFSET_MS = 3 * 3600e3;   // Antananarivo : UTC+3 toute l'année
+const AUDIT_GAP_MIN_MS = 2 * 60000;
+const AUDIT_LUNCH_STD_MS = 60 * 60000;
+const AUDIT_NOPAUSE_WORK_MS = 60 * 60000;
+const AUDIT_COFFEE_BAR = { 1: 5, 2: 10, 3: 15, 4: 20, 5: 25, 6: 30, 7: 30, 8: 30, 9: 35, 10: 40, 11: 45, 12: 50 };
+const AUDIT_LUNCH_RE = /lunch|d[ée]jeuner/i;
+
+function auNorm(s) { return String(s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim(); }
+function auNormName(s) { return auNorm(s).replace(/\s+/g, ""); }
+function auToks(s) { return auNorm(s).split(/[^a-z0-9]+/).filter(Boolean); }
+function auLcp(a, b) { let i = 0; while (i < a.length && i < b.length && a[i] === b[i]) i++; return i; }
+function auSubseq(a, b) { let i = 0; for (const ch of b) { if (ch === a[i]) i++; if (i >= a.length) return true; } return i >= a.length; }
+function auDayAbs(iso, minutes) { const [y, m, d] = iso.split("-").map(Number); return Date.UTC(y, m - 1, d) - AUDIT_TZ_OFFSET_MS + minutes * 60000; }
+function auTodayISO() { return new Date(Date.now() + AUDIT_TZ_OFFSET_MS).toISOString().slice(0, 10); }
+function auAddDays(iso, n) { const t = new Date(Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10) + n)); return t.toISOString().slice(0, 10); }
+function auFmtTime(abs) { return (abs == null || isNaN(abs)) ? "—" : new Date(abs).toLocaleTimeString("fr-FR", { timeZone: AUDIT_TZ, hour: "2-digit", minute: "2-digit" }); }
+function auFmtDur(ms) { if (ms == null || isNaN(ms) || ms < 0) return "—"; const s = Math.round(ms / 1000); const p = (n) => String(n).padStart(2, "0"); return `${p(Math.floor(s / 3600))}:${p(Math.floor(s / 60) % 60)}:${p(s % 60)}`; }
+function auIsOffline(s) { const t = String(s || "").toLowerCase(); return t.includes("éconnexion") || t.includes("deconnexion") || t.includes("logged out") || t.includes("logout") || t === "offline"; }
+function auStateFirstname(name) { const s = String(name || ""); const m = s.match(/^(.+?)\s+WEB_PST42_\d+/); return m ? m[1].trim() : s.split(/\s+/)[0]; }
+function auIsLunchEv(ev) { return AUDIT_LUNCH_RE.test(String((ev && ev.l) || "")); }
+function auMonthKeyOf(iso) { return iso.slice(5, 7) + iso.slice(0, 4); }
+
+function auLaLcp(a, b) { return auLcp(a, b); }
+function auLaSubseq(a, b) { return auSubseq(a, b); }
+function auLaCoheres(entryName, recName) {
+  const toks = auToks(entryName);
+  if (!toks.length) return true;
+  const parts = auNorm(recName).split(",");
+  const recLast = auToks(parts[0] || "").join("");
+  if (!recLast) return true;
+  const hit = toks.findIndex(t => t === recLast || (t.length >= 4 && recLast.startsWith(t)) || (recLast.length >= 4 && t.startsWith(recLast)));
+  if (hit < 0) return false;
+  const rest = toks.filter((t, i) => i !== hit).join("");
+  const recFirst = auToks(parts.slice(1).join(" ")).join("");
+  if (!recFirst || !rest) return true;
+  return rest.startsWith(recFirst) || recFirst.startsWith(rest)
+    || toks.some((t, i) => i !== hit && (t.startsWith(recFirst) || recFirst.startsWith(t)))
+    || auLcp(recFirst, rest) >= 3
+    || auSubseq(recFirst, rest) || auSubseq(rest, recFirst);
+}
+function auLaLastCoheres(entryName, recName) {
+  const toks = auToks(entryName);
+  if (!toks.length) return true;
+  const recLast = auToks(auNorm(recName).split(",")[0] || "").join("");
+  if (!recLast) return true;
+  if (recLast.length < 4) return toks.some(t => t === recLast);
+  return toks.some(t => t === recLast
+    || (t.length >= 4 && recLast.startsWith(t))
+    || (recLast.length >= 4 && t.startsWith(recLast))
+    || (Math.min(t.length, recLast.length) >= 4 && (auSubseq(t, recLast) || auSubseq(recLast, t)))
+    || auLcp(t, recLast) >= 5);
+}
+/* Index Liste Active : matching vonage → nice, wd → nice, nom civil, famille */
+function auBuildLAIndex(liste) {
+  const byWd = {}, byCivil = {}, byLast = {}, byLog = {};
+  for (const [nice, v] of Object.entries(liste || {})) {
+    if (v && v.w) byWd[String(v.w)] = nice;
+    if (v && v.n) { byCivil[auNormName(v.n)] = nice; const t = auToks(v.n); if (t[0]) byLast[t[0].length >= 4 ? t[0] : t.join("")] = nice; }
+    if (v && v.l) { byLog[String(v.l).trim().toLowerCase()] = nice; }
+  }
+  return { byWd, byCivil, byLast, byLog, liste: liste || {} };
+}
+function auResolveNiceId(vonageName, LA) {
+  if (!vonageName) return null;
+  const key = String(vonageName).trim().toLowerCase();
+  if (LA.byLog[key]) return LA.byLog[key];
+  for (const [k, v] of Object.entries(LA.byLog)) { if (k.includes(key) || key.includes(k)) return v; }
+  const pst = key.match(/web_pst(\d+)_(\d+)/i);
+  if (pst) { const k2 = "web_pst" + pst[1] + "_" + pst[2]; if (LA.byLog[k2]) return LA.byLog[k2]; }
+  return null;
+}
+function auLaEntry(rec, LA) {
+  if (!rec) return null;
+  const wd = String(rec.wd || "").trim();
+  let nice = (wd && LA.byWd[wd]) || null;
+  const full = auNormName(rec.name || "");
+  if (!nice && full && LA.byCivil[full]) nice = LA.byCivil[full];
+  const nid = String(rec.nice || "");
+  if (!nice && nid && LA.liste[nid] && auLaLastCoheres(LA.liste[nid].n, String(rec.name || ""))) nice = nid;
+  if (!nice) {
+    const parts = auNorm(String(rec.name || "")).split(",");
+    if (parts.length > 1) {
+      const last = auToks(parts[0]).join("");
+      const cand = last && LA.byLast[last];
+      if (cand && auLaCoheres(LA.liste[cand].n, String(rec.name || ""))) nice = cand;
+    }
+  }
+  return (nice && LA.liste[nice]) ? Object.assign({ nice }, LA.liste[nice]) : null;
+}
+/* Index Timelines (par agentId / wd / prénom) pour la date demandée */
+function auTlIndex(agents, LA) {
+  const byId = new Map(), byWd = new Map(), byFn = new Map();
+  for (const a of agents || []) {
+    const evs = (a.timeline || []).filter(e => e && e.s && !e.lo);
+    const loEvs = (a.timeline || []).filter(e => e && e.s && e.lo);
+    if (!evs.length && !loEvs.length) continue;
+    const entry = { name: a.name, evs, loEvs };
+    byId.set(String(a.agentId), entry);
+    const wd = auResolveNiceId(a.name, LA);
+    if (wd && !byWd.has(String(wd))) byWd.set(String(wd), entry);
+    const fn = auNormName(auStateFirstname(a.name || ""));
+    if (fn && !byFn.has(fn)) byFn.set(fn, entry);
+  }
+  return { byId, byWd, byFn };
+}
+function auTlEntryFor(rec, idx, LA) {
+  const idKey = String((rec.wd || rec.nice || "") + "");
+  if (idKey && idx.byId.has(idKey)) return idx.byId.get(idKey);
+  if (idKey && idx.byWd.has(idKey)) return idx.byWd.get(idKey);
+  const la = auLaEntry(rec, LA);
+  if (la) {
+    if (idx.byId.has(String(la.nice))) return idx.byId.get(String(la.nice));
+    if (idx.byWd.has(String(la.w || la.nice))) return idx.byWd.get(String(la.w || la.nice));
+  }
+  const fn = auNormName(String(rec.name || "").split(/[\s,]/)[0] || "");
+  if (fn && idx.byFn.has(fn)) return idx.byFn.get(fn);
+  return null;
+}
+function auIvsDay(entry, d0, d1) {
+  if (!entry) return [];
+  const ivsAll = entry.evs.map(e => { const s = Date.parse(e.s); return (isNaN(s) || e.lo) ? null : [s, s + (e.d || 0)]; }).filter(Boolean);
+  ivsAll.sort((x, y) => x[0] - y[0]);
+  return ivsAll.filter(x => x[1] > d0 && x[0] < d1).map(x => [Math.max(x[0], d0), Math.min(x[1], d1)]);
+}
+function auFirstLast(entry, d0, d1) {
+  const ivs = auIvsDay(entry, d0, d1);
+  if (!ivs.length) return null;
+  ivs.sort((x, y) => x[0] - y[0]);
+  return { first: ivs[0][0], last: Math.max(...ivs.map(x => x[1])) };
+}
+/* Lignes du jour : planning parsé + matching Liste Active (exclut les managers) */
+function auAuditRecs(parsed, iso) {
+  const month = (parsed.months || {})[auMonthKeyOf(iso)];
+  const dm = month && month.byDate && month.byDate[iso];
+  const prof = (month && month.profils) || {};
+  const LA = auBuildLAIndex(parsed.liste_active);
+  const out = [], used = new Set();
+  for (const rec of (dm || [])) {
+    const la = auLaEntry(rec, LA);
+    if (!la || used.has(la.nice)) continue;
+    used.add(rec.nice); used.add(la.nice);
+    const p = prof[rec.nice] || null;
+    out.push(Object.assign({}, rec, {
+      inProfil: p ? !!(prof[rec.nice] || prof[la.nice]) : null,
+      wd: (p && p.wd) || la.w || "", name: la.n, laNice: la.nice
+    }));
+  }
+  return out;
+}
+function auProdEndAbs(rec, iso) {
+  const prodEnds = (rec.segs || []).filter(s => s.fam === "PROD" && s.e != null).map(s => auDayAbs(iso, s.e));
+  return prodEnds.length ? Math.max(...prodEnds) : (rec.shiftE != null ? auDayAbs(iso, rec.shiftE) : null);
+}
+/* Statut de connexion (port connStatus) — horloge serveur, tolérance 0 fixe */
+function auConnStatus(r, iso, idx, LA, now, liveStateOf) {
+  if (!r.planned || r.shiftS == null) return { k: "NA" };
+  const startAbs = auDayAbs(iso, r.shiftS);
+  const endAbs = r.shiftE != null ? auDayAbs(iso, r.shiftE) : startAbs + 8 * 3600e3;
+  const refEnd = auProdEndAbs(r, iso) ?? endAbs;
+  const today = iso === auTodayISO();
+  const d0 = auDayAbs(iso, 0), d1 = auDayAbs(iso, 1440);
+  let first = null, last = null, live = null;
+  const entry = auTlEntryFor(r, idx, LA);
+  if (entry) { const fl = auFirstLast(entry, d0, d1); if (fl) { first = fl.first; last = fl.last; } }
+  if (today && liveStateOf) live = liveStateOf(r);
+  if (first != null) {
+    const delta = Math.round((first - startAbs) / 1000);
+    let k = delta <= 0 ? "ONTIME" : "LATE";
+    if (last != null && last < refEnd) {
+      if (!today) k = (k === "LATE" ? "LATE" : "EARLYOUT");
+      else if (live && live.off && now < refEnd && last < now - 60000) k = (k === "LATE" ? "LATE" : "EARLYOUT");
+    }
+    return { k, delta, first, last, startAbs, endAbs };
+  }
+  if (now < startAbs) return { k: "UPCOMING", startAbs, endAbs };
+  if (now <= startAbs) return { k: "DUE", startAbs, endAbs };
+  return { k: "MISSING", startAbs, endAbs, late: Math.round((now - startAbs) / 1000), over: now > endAbs };
+}
+/* Détections (port audit.js — mêmes uid que les décisions déjà persistées) */
+/* Anomalies planning/effectif (sous-onglet 1) — calculées depuis la base (planning parsé + Liste Active) */
+function auPlanAnomalies(parsed, iso) {
+  const month = (parsed.months || {})[auMonthKeyOf(iso)];
+  const dm = (month && month.byDate && month.byDate[iso]) || [];
+  const prof = (month && month.profils) || {};
+  const LA = auBuildLAIndex(parsed.liste_active);
+  const recs = auAuditRecs(parsed, iso);
+  const covered = new Set();
+  for (const rec of dm) { covered.add(String(rec.nice)); const la = auLaEntry(rec, LA); if (la) covered.add(la.nice); }
+  const noPlan = [];
+  const pushRow = (nice, wd, name) => { if (!covered.has(nice)) noPlan.push({ uid: `plan-noplan|${iso}|${nice}`, agent: name, nice, wd: wd || "" }); covered.add(nice); };
+  for (const [nice, p] of Object.entries(prof)) { const la = LA.liste[nice] ? Object.assign({ nice }, LA.liste[nice]) : null; if (!la) continue; pushRow(la.nice, p.wd || la.w, la.n); }
+  const hasProfil = Object.keys(prof).length > 0;
+  const notInProfil = hasProfil ? recs.filter(r => r.laNice && !r.inProfil).map(r => ({ uid: `plan-noprofil|${iso}|${r.laNice}`, agent: r.name, nice: r.laNice, shift: r.shiftS != null ? `${auFmtTime(auDayAbs(iso, r.shiftS))} → ${auFmtTime(auDayAbs(iso, r.shiftE))}` : "—" })) : [];
+  const groups = new Map();
+  for (const r of recs) { const k = r.laNice || r.nice; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
+  const dup = [];
+  for (const [k, arr] of groups) if (arr.length > 1) dup.push({ uid: `plan-dup|${iso}|${k}`, agent: arr[0].name, nice: k, n: arr.length, shifts: arr.map(r => r.shiftS != null ? `${auFmtTime(auDayAbs(iso, r.shiftS))}→${auFmtTime(auDayAbs(iso, r.shiftE))}` : "—").join(" + ") });
+  const overlap = [], ampli = [];
+  for (const r of recs) {
+    const segs = (r.segs || []).filter(s => s.s != null && s.e != null).sort((a, b) => a.s - b.s);
+    for (let i = 1; i < segs.length; i++) {
+      if (segs[i].s < segs[i - 1].e) { overlap.push({ uid: `plan-over|${iso}|${r.laNice || r.nice}|${i}`, agent: r.name, nice: r.laNice || r.nice, detail: `« ${segs[i - 1].act} » ${auFmtTime(auDayAbs(iso, segs[i - 1].s))}–${auFmtTime(auDayAbs(iso, segs[i - 1].e))} chevauche « ${segs[i].act} » ${auFmtTime(auDayAbs(iso, segs[i].s))}–${auFmtTime(auDayAbs(iso, segs[i].e))}` }); break; }
+    }
+    if (r.shiftS != null && r.shiftE != null && (r.shiftE - r.shiftS) > 720) ampli.push({ uid: `plan-ampli|${iso}|${r.laNice || r.nice}`, agent: r.name, nice: r.laNice || r.nice, detail: `Amplitude ${auFmtDur((r.shiftE - r.shiftS) * 60000)} (${auFmtTime(auDayAbs(iso, r.shiftS))} → ${auFmtTime(auDayAbs(iso, r.shiftE))})` });
+  }
+  return { noPlan, notInProfil, dup, overlap, ampli, hasProfil, planLoaded: !!month };
+}
+function auComputeDetections(parsed, iso, agents, now, liveAgentsRaw) {
+  const LA = auBuildLAIndex(parsed.liste_active);
+  const idx = auTlIndex(agents, LA);
+  const recs = auAuditRecs(parsed, iso).map(r => Object.assign(r, { conn: auConnStatus(r, iso, idx, LA, now, liveAgentsRaw) }));
+  const tzAbs = (iso, m) => auDayAbs(iso, m);
+  const lates = recs.filter(r => r.planned && r.conn && r.conn.k === "LATE").map(r => ({
+    uid: `late|${iso}|${r.laNice || r.nice}`, date: iso, agent: r.name, nice: r.laNice || r.nice, kind: "late",
+    shiftS: r.shiftS, shiftE: r.shiftE, debutShift: auFmtTime(tzAbs(iso, r.shiftS)), finShift: auFmtTime(tzAbs(iso, r.shiftE)),
+    start: auFmtTime(tzAbs(iso, r.shiftS)), end: auFmtTime(r.conn.first), durSec: r.conn.delta
+  }));
+  const gaps = [];
+  for (const r of recs) {
+    if (!r.planned || r.shiftS == null) continue;
+    const entry = auTlEntryFor(r, idx, LA); if (!entry) continue;
+    const s0 = tzAbs(iso, r.shiftS), e0 = auProdEndAbs(r, iso);
+    if (e0 == null || e0 <= s0) continue;
+    const loIvs = (entry.loEvs || []).map(e => { const s = Date.parse(e.s); return isNaN(s) ? null : [s, s + (e.d || 0)]; }).filter(Boolean)
+      .map(x => [Math.max(x[0], s0), Math.min(x[1], e0)]).filter(x => x[1] - x[0] >= AUDIT_GAP_MIN_MS).sort((x, y) => x[0] - y[0]);
+    for (const [a, b] of loIvs) {
+      const uid = `gap|${iso}|${r.laNice || r.nice}|${a}`;
+      if (gaps.some(g => g.uid === uid)) continue;
+      gaps.push({ uid, date: iso, agent: r.name, nice: r.laNice || r.nice, kind: "gap", start: auFmtTime(a), end: auFmtTime(b), durMs: b - a });
+    }
+  }
+  const absences = recs.filter(r => r.planned && r.conn && r.conn.k === "MISSING").map(r => ({
+    uid: `abs|${iso}|${r.laNice || r.nice}`, date: iso, agent: r.name, nice: r.laNice || r.nice, kind: "absence",
+    shift: `${auFmtTime(tzAbs(iso, r.shiftS))} → ${auFmtTime(tzAbs(iso, r.shiftE))}`
+  }));
+  const early = [];
+  for (const r of recs) {
+    if (!r.planned || !r.conn || r.conn.k !== "EARLYOUT") continue;
+    const refEnd = auProdEndAbs(r, iso);
+    if (refEnd == null || r.conn.last == null) continue;
+    early.push({ uid: `early|${iso}|${r.laNice || r.nice}`, date: iso, agent: r.name, nice: r.laNice || r.nice, kind: "early", endPrevu: auFmtTime(refEnd), endReel: auFmtTime(r.conn.last), durMs: refEnd - r.conn.last });
+  }
+  const lunch = [];
+  for (const r of recs) {
+    if (!r.planned && r.shiftS == null) continue;
+    const entry = auTlEntryFor(r, idx, LA); if (!entry) continue;
+    const ivs = auIvsDay(entry, tzAbs(iso, 0), tzAbs(iso, 1440));
+    for (const ev of entry.evs) {
+      if (!ev || ev.lo || !auIsLunchEv(ev)) continue;
+      const s = Date.parse(ev.s); if (isNaN(s)) continue;
+      const d = ev.d || 0;
+      const iv = ivs.find(x => x[0] === s) || null;
+      const e = iv ? iv[1] : s + d;
+      if (e - s > AUDIT_LUNCH_STD_MS) {
+        lunch.push({ uid: `lunch|${iso}|${r.laNice || r.nice}|${s}`, date: iso, agent: r.name, nice: r.laNice || r.nice, kind: "lunch", start: auFmtTime(s + AUDIT_LUNCH_STD_MS), end: auFmtTime(e), durMs: Math.max(0, e - s - AUDIT_LUNCH_STD_MS) });
+      }
+    }
+  }
+  const coffee = [], nopause = [];
+  for (const r of recs) {
+    if (!r.planned) continue;
+    const entry = auTlEntryFor(r, idx, LA);
+    const prodMin = r.prodMin != null ? r.prodMin : 0;
+    if (prodMin >= 60 && entry) {
+      const alloted = AUDIT_COFFEE_BAR[Math.min(12, Math.floor(prodMin / 60))] * 60000;
+      let pris = 0;
+      for (const ev of entry.evs) { if (ev && !ev.lo && ev.p && !auIsLunchEv(ev)) pris += (ev.d || 0); }
+      if (pris > alloted) coffee.push({ uid: `coffee|${iso}|${r.laNice || r.nice}`, date: iso, agent: r.name, nice: r.laNice || r.nice, kind: "coffee", prod: auFmtDur(prodMin * 60000), alloted: auFmtDur(alloted), pris: auFmtDur(pris), over: auFmtDur(pris - alloted) });
+    }
+    if (entry) {
+      let work = 0, pause = 0;
+      for (const ev of entry.evs) { if (!ev || ev.lo) continue; if (ev.p) pause += (ev.d || 0); else work += (ev.d || 0); }
+      if (work > AUDIT_NOPAUSE_WORK_MS && pause === 0) nopause.push({ uid: `nopause|${iso}|${r.laNice || r.nice}`, date: iso, agent: r.name, nice: r.laNice || r.nice, kind: "nopause", work: auFmtDur(work), shift: r.shiftS != null ? auFmtTime(tzAbs(iso, r.shiftS)) : "—" });
+    }
+  }
+  return { lates, gaps, absences, early, lunch, coffee, nopause, plan: auPlanAnomalies(parsed, iso) };
+}
+
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -270,6 +557,40 @@ export default {
       return json({ ok: true, stored: hubOk ? "hub+kv" : "kv", rev: payload.rev, ts: payload.ts }, 200, CORS);
     }
 
+    // ─── Module Audit : calcul serveur des détections (affichage iso entre utilisateurs) ───
+    // GET /api/audit/compute?date=YYYY-MM-DD — lit la base (planning parsé
+    // vcc_planning_parsed + Timelines du DO : live D-2→J ou archives) et renvoie
+    // les checklists calculées (mêmes uid que les décisions /api/audit).
+    if (path === "/api/audit/compute" && request.method === "GET") {
+      const d = url.searchParams.get("date") || auTodayISO();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return json({ error: "bad_date" }, 400, CORS);
+      let parsed = null;
+      try { const r = await hubFetch(env, "/kv?key=vcc_planning_parsed"); if (r.ok) parsed = await r.json(); } catch (e) { /* repli KV */ }
+      if (!parsed) { try { const raw = await env.STATE_KV.get("vcc_planning_parsed", "text"); if (raw) parsed = JSON.parse(raw); } catch (e) { parsed = null; } }
+      if (!parsed || !parsed.months) return json({ error: "no_planning_parsed", date: d }, 503, CORS);
+      const month = (parsed.months || {})[auMonthKeyOf(d)];
+      if (!month) return json({ error: "month_not_parsed", date: d, months: Object.keys(parsed.months || {}) }, 404, CORS);
+      const today = auTodayISO();
+      let agents = null, src = null;
+      const isLive = [0, 1, 2].some(k => auAddDays(today, -k) === d);
+      if (isLive) {
+        try { const r = await hubFetch(env, "/tl_live"); if (r.ok) { const j = await r.json(); if (Array.isArray(j.agents)) { agents = j.agents; src = "live"; } } } catch (e) { /* repli archive */ }
+      }
+      if (!agents) {
+        try {
+          const r = await hubFetch(env, "/arch?dates=" + encodeURIComponent(d));
+          if (r.ok) { const j = await r.json(); const rows = (j.days && j.days[d]) || []; if (rows.length) { agents = rows; src = "archive"; } }
+        } catch (e) { /* indisponible */ }
+      }
+      if (!agents) return json({ error: "no_timelines_for_date", date: d, live_window: isLive }, 404, CORS);
+      let liveStateOf = null;
+      if (src === "live") {
+        try { const r = await hubFetch(env, "/state"); if (r.ok) { const st = await r.json(); const ags = Array.isArray(st.agents) ? st.agents : []; const LA = auBuildLAIndex(parsed.liste_active); liveStateOf = (rec) => { const laNice = rec.laNice || rec.nice; let a = ags.find(x => String(x.agentNumber) === String(laNice)); if (!a) { for (const ag of ags) { const res = auResolveNiceId(ag.name, LA); if (res && String(res) === String(laNice)) { a = ag; break; } } } if (!a) { const s = String(rec.name || ""); const pf = s.includes(",") ? s.split(",")[1].trim() : s.split(/\s+/)[0]; const fn = auNormName(pf); if (fn) a = ags.find(x => auNormName(auStateFirstname(x.name || "")) === fn); } return a ? { state: a.agentState || "", off: auIsOffline(a.agentState) } : null; }; } } catch (e) { /* état live indisponible : EARLYOUT sans ce raffinement */ }
+      }
+      const result = auComputeDetections(parsed, d, agents, Date.now(), liveStateOf);
+      return json({ date: d, tz: AUDIT_TZ, src, computed_at: Date.now(), ...result }, 200, CORS);
+    }
+
     // ─── Endpoints collector (protégés par X-API-Key) ───
     if (request.headers.get("X-API-Key") === env.PUSH_API_KEY) {
 
@@ -284,6 +605,21 @@ export default {
           return json({ error: "hub_error", message: String(e) }, 500, CORS);
         }
         return json({ ok: true, month: body.month, ts: Date.now() }, 200, CORS);
+      }
+
+      // POST /planning_parsed : planning parsé par le collector (JSON {months, liste_active})
+      // → clé vcc_planning_parsed (fusion par mois côté DO) pour le calcul serveur de l'audit.
+      if (path === "/planning_parsed" && request.method === "POST") {
+        const body = await request.json().catch(() => null);
+        if (!body || !body.months || typeof body.months !== "object" || !body.liste_active) return json({ error: "bad body" }, 400, CORS);
+        try {
+          const r = await hubPost(env, "/kv", { key: "vcc_planning_parsed", value: JSON.stringify({ months: body.months, liste_active: body.liste_active, ts: body.ts || Date.now() }) });
+          if (!r.ok) throw new Error("hub /kv status " + r.status);
+          const j = await r.json().catch(() => ({}));
+          return json({ ok: true, month: body.month, merged_months: j.merged_months || null, ts: Date.now() }, 200, CORS);
+        } catch (e) {
+          return json({ error: "hub_error", message: String(e) }, 500, CORS);
+        }
       }
 
       // GET /pull : commandes + ops en attente (consommées par le collector)
@@ -653,13 +989,28 @@ export class StateHub {
       return json(out, 200, CORS);
     }
     // ─── Stockage SQLite du DO (remplace les écritures KV) ───
-    // POST /kv {key, value} — clés autorisées : vcc_planning, tl_arch:<date>
+    // POST /kv {key, value} — clés autorisées : vcc_planning, vcc_planning_parsed, tl_arch:<date>
     if (url.pathname === "/kv" && request.method === "POST") {
       const b = await request.json().catch(() => null);
       if (!b || !b.key || typeof b.value !== "string") return json({ error: "bad body" }, 400, CORS);
-      if (!/^(vcc_planning|tl_arch:\d{4}-\d{2}-\d{2})/.test(b.key)) return json({ error: "bad key" }, 400, CORS);
+      if (!/^(vcc_planning|vcc_planning_parsed|tl_arch:\d{4}-\d{2}-\d{2})/.test(b.key)) return json({ error: "bad key" }, 400, CORS);
       if (b.value.length > 7 * 1024 * 1024) return json({ error: "too_large" }, 413, CORS);
       if (!this._ensureTable()) return json({ error: "sql_unavailable" }, 500, CORS);
+      if (b.key === "vcc_planning_parsed") {
+        // Fusion par mois : un push ne remplace que son mois (jamais les autres)
+        try {
+          const inc = JSON.parse(b.value);
+          if (inc && inc.months && inc.liste_active) {
+            let prev = {};
+            try { const m = this._sqlGet("vcc_planning_parsed"); if (m) prev = JSON.parse(m) || {}; } catch (e) { prev = {}; }
+            const months = Object.assign({}, (prev && prev.months) || {}, inc.months);
+            const merged = { months, liste_active: inc.liste_active, ts: inc.ts || Date.now() };
+            if (JSON.stringify(merged).length > 7 * 1024 * 1024) return json({ error: "too_large" }, 413, CORS);
+            this._sqlSet(b.key, JSON.stringify(merged));
+            return json({ ok: true, merged_months: Object.keys(months) }, 200, CORS);
+          }
+        } catch (e) { /* payload non fusionnable : stocké tel quel */ }
+      }
       this._sqlSet(b.key, b.value);
       return json({ ok: true }, 200, CORS);
     }
