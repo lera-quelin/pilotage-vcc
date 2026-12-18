@@ -117,6 +117,7 @@ const CONN = {
   UPCOMING: { label: 'À venir',         color: '#38bdf8', soft: '#e0f2fe', text: '#0369a1' },
   EARLYOUT: { label: 'Déconnecté avant fin de shift', color: '#d946ef', soft: '#fae8ff', text: '#a21caf' },
   NODATA:   { label: 'Timeline indispo', color: '#94a3b8', soft: '#f1f5f9', text: '#475569' },
+  PENDING:  { label: 'En attente serveur', color: '#f59e0b', soft: '#fef3c7', text: '#b45309' },
   NA:       { label: '—',               color: '#cbd5e1', soft: '#f8fafc', text: '#94a3b8' }
 };
 
@@ -1319,9 +1320,7 @@ function resolveNiceId(vonageName) {
     return null;
 }
 
-/* ───────────────────────── 8. TIMELINES VONAGE (jour courant) + ARCHIVE LOCALE ───────────────────────── */
-const ARC_PREFIX = 'assid_arr_';
-
+/* ───────────────────────── 8. TIMELINES VONAGE (jour courant) ───────────────────────── */
 /* Extrait le prénom d'un nom STATE Vonage : 'EMMA WEB_PST42_203' → 'EMMA',
    'ANICIA BRIGITTE WEB_PST42_080' → 'ANICIA BRIGITTE'.
    Le suffixe WEB_PST42_XXX est un ID interne Vonage, pas utile pour le matching. */
@@ -1365,7 +1364,6 @@ function syncTimelines() {
   const map = new Map();        // clé = agentId (agentNumber Vonage, ex. "20090")
   const wdMap = new Map();      // clé = Workday ID résolu via LISTE_ACTIVE_MATCHING (ex. "3083705")
   const nameMap = new Map();    // clé = prénom normalisé (fallback ultime si pas dans la liste)
-  const daysAgg = new Map();    // iso → (clé archive → {f, l}) : agrégation multi-jours pour l'archive
   for (const a of T.agents) {
     const evs = (a.timeline || []).filter(e => !e.lo && e.s);
     if (!evs.length) continue;
@@ -1385,22 +1383,6 @@ function syncTimelines() {
       const fn = normName(stateFirstname(a.name || ''));
       if (fn && !nameMap.has(fn)) nameMap.set(fn, entry);
     }
-    // Archive multi-jours : la timeline Vonage couvre plusieurs jours — on regroupe
-    // les événements par jour local pour réparer/compléter les archives existantes.
-    const keys = [String(a.agentId)];
-    const wd2 = typeof resolveNiceId === 'function' ? resolveNiceId(a.name) : null;
-    if (wd2) keys.push('wd:' + wd2);
-    const fn2 = normName(stateFirstname(a.name || ''));
-    if (fn2) keys.push('name:' + fn2);
-    for (const [s, e] of ivsAll) {
-      const iso = new Date(s).toLocaleDateString('sv-SE', { timeZone: tz });
-      let m = daysAgg.get(iso); if (!m) { m = new Map(); daysAgg.set(iso, m); }
-      for (const k of keys) {
-        const cur = m.get(k);
-        if (!cur) m.set(k, { f: s, l: e });
-        else { if (s < cur.f) cur.f = s; if (e > cur.l) cur.l = e; }
-      }
-    }
   }
   S.tl.map = map;
   S.tl.wdMap = wdMap;
@@ -1408,52 +1390,8 @@ function syncTimelines() {
   // Correction : si api_error est set ET la map est vide → ok=false pour
   // que connStatus retourne NODATA au lieu de MISSING pour tous les agents.
   if (map.size === 0 && S.tl.err) S.tl.ok = false;
-  archiveDays(daysAgg, tz);
   return true;
 }
-/* Écriture des archives par jour. Aujourd'hui : fusion min(f)/max(l) (la journée
-   progresse). Jours passés : la timeline fait foi — on répare les valeurs
-   polluées par une autre date (f antérieure à 00:00 du jour) et on complète
-   le reste (min/max) en upgradeant au passage l'ancien format (nombre → {f,l}). */
-function archiveDays(daysAgg, tz) {
-  try {
-    const today = todayISO(tz);
-    const lim = addDays(today, -60);
-    const val = (x) => x == null ? null : (typeof x === 'object' ? x : { f: x, l: null });
-    daysAgg.forEach((agents, iso) => {
-      if (iso < lim) return;
-      const key = ARC_PREFIX + iso;
-      const cur = JSON.parse(localStorage.getItem(key) || '{}');
-      let ch = false;
-      const d0 = toAbs(iso, 0, tz);
-      // On balaie l'union des clés : celles du payload du jour ET celles déjà
-      // présentes dans l'archive — une pollution peut exister sur une clé qui
-      // n'est plus produite par le payload (ID changé, ancien schéma de clés).
-      const keyset = new Set(agents.keys());
-      for (const k of Object.keys(cur)) keyset.add(k);
-      keyset.forEach((k) => {
-        const v = agents.get(k);
-        const p = val(cur[k]);
-        const pollue = p && p.f != null && p.f < d0;
-        const now = Date.now();
-        if (iso === today) {
-          if (v && (!p || p.f !== v.f || (p.l ?? 0) !== v.l || p.t == null)) { cur[k] = { f: v.f, l: v.l, t: now }; ch = true; }
-        } else if (pollue) {
-          if (v) { cur[k] = { f: v.f, l: v.l, t: now }; ch = true; }     // valeur fraîche du payload pour CE jour
-          else { delete cur[k]; ch = true; }                             // pollution non couverte → clé neutralisée
-        } else if (v) {
-          const nf = Math.min(p ? p.f : Infinity, v.f), nl = Math.max(p && p.l != null ? p.l : 0, v.l);
-          if (!p || nf !== p.f || nl !== (p.l ?? 0)) { cur[k] = { f: nf, l: nl, t: now }; ch = true; }
-        }
-      });
-      if (ch) localStorage.setItem(key, JSON.stringify(cur));
-    });
-    // purge > 60 jours
-    for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (k && k.startsWith(ARC_PREFIX) && k.slice(ARC_PREFIX.length) < lim) localStorage.removeItem(k); }
-  } catch (e) { /* quota / stockage désactivé */ }
-}
-function archiveFor(iso) { try { const v = localStorage.getItem(ARC_PREFIX + iso); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
-
 /* Recherche robuste d'une entrée timeline pour un rec planning.
    Stratégie en 3 étapes :
    1. Lookup direct par agentNumber Vonage (agentNumber = WD si collector scrape la bonne équipe)
@@ -1520,30 +1458,12 @@ function connStatus(rec, iso) {
     const t = tlLookupForRec(rec); if (t) { first = t.first; last = t.last; }
     live = liveState(laNice || tlKey, rec.name);
   } else {
-    const arc = archiveFor(iso);
-    if (!arc) return { k: 'NA', startAbs, endAbs, noArchive: true };
-    // Archive {f, l} (nouveau format) ou nombre (ancien format, 1ère connexion seule).
-    // Candidats dans l'ordre de priorité (WD profil, WD résolu, Liste Active, prénom) :
-    // une valeur antérieure à 00:00 du jour affiché = pollution d'une autre date
-    // (ancien bug de mélange) → ignorée, on passe au candidat suivant.
-    const d0arc = toAbs(iso, 0, tz);
-    const pick = (x) => { const p = x == null ? null : (typeof x === 'object' ? x : { f: x, l: null }); return p && p.f != null && p.f >= d0arc ? p : null; };
-    const cand = [];
-    const push = (x) => { const p = pick(x); if (p) cand.push(p); };
-    push(arc[tlKey] ?? arc[String(rec.nice)] ?? null);
-    const wd = typeof resolveNiceId === 'function' ? resolveNiceId(rec.name) : null;
-    if (wd) push(arc['wd:' + wd] ?? null);
-    if (laNice) push(arc[laNice] ?? arc['wd:' + laNice] ?? null);
-    if (rec.name) {
-      const fn = normName(profilFirstname(rec.name));
-      if (fn) push(arc['name:' + fn] ?? null);
-    }
-    if (!cand.length) return { k: now > endAbs ? 'MISSING' : 'NA', startAbs, endAbs, archive: true };
-    first = cand[0].f; last = cand[0].l;
-    // l n'est fiable que si l'archive a été écrite après la fin de shift (t) :
-    // un l hérité d'un scrap en cours de journée ne peut que sous-estimer la
-    // dernière activité → ignoré (pas de faux "déconnecté avant fin de shift")
-    if (last != null && !(cand[0].t != null && cand[0].t >= refEnd)) last = null;
+    /* Jours passés : AUCUN calcul ni archive locale (localStorage supprimé) —
+       les statuts proviennent exclusivement du calcul serveur
+       (/api/assiduite/compute, appliqué juste après par applySrvConns).
+       En attendant les données serveur : statut PENDING (attente animée),
+       jamais une grille « tout le monde absent » calculée localement. */
+    return { k: 'PENDING', startAbs, endAbs };
   }
   if (first != null) {
     const delta = Math.round((first - startAbs) / 1000);               // secondes : écart exact affiché HH:MM:SS (tolérance 0)
@@ -1798,8 +1718,8 @@ function paintStatus() {
     else if (S.tl.age != null && S.tl.age > 600) parts.push(`<span class="as-chip as-chip-warn">⏱ Timelines anciennes (${Math.round(S.tl.age / 60)} min) — vérifier le collector</span>`);
     else parts.push(`<span class="as-chip as-chip-ok">⏱ Timelines live · ${S.tl.map.size} agents connectés aujourd'hui</span>`);
   } else {
-    const arc = archiveFor(S.date);
-    parts.push(arc ? `<span class="as-chip as-chip-info">🗄 Archive connexions locale : ${Object.keys(arc).length} agents</span>` : `<span class="as-chip as-chip-muted">Pas d'historique de connexion pour cette date (les timelines Vonage ne sont disponibles que pour le jour courant)</span>`);
+    const c = ASRV.cache.get(S.date);
+    parts.push(c && c.byKey ? `<span class="as-chip as-chip-ok">⏱ Connexions : calcul serveur (iso)</span>` : `<span class="as-chip as-chip-warn">⏱ Connexions : récupération serveur en cours — aucun calcul local</span>`);
   }
   if (plan && plan.shift) parts.push(`<span class="as-chip as-chip-muted">Colonnes décalées de ${plan.shift} détectées</span>`);
   el.innerHTML = parts.join('');
@@ -1875,7 +1795,7 @@ function paintKpis(recs, iso) {
   // Ligne live (assiduité réelle)
   const planned = recs.filter(r => r.planned && r.shiftS != null);
   const c = (k) => planned.filter(r => r.conn.k === k).length;
-  const hasLive = planned.some(r => !['NA', 'NODATA'].includes(r.conn.k));
+  const hasLive = planned.some(r => !['NA', 'NODATA', 'PENDING'].includes(r.conn.k));
   const isToday = iso === todayISO(tzName());
   if (hasLive || isToday) {
     const due = planned.filter(r => ['ONTIME', 'LATE', 'MISSING', 'EARLYOUT'].includes(r.conn.k)).length;
@@ -2017,7 +1937,7 @@ function paintFacets(recs) {
   mk('Tag COM', 'com', r => [r.com]);
   mk('Activité planifiée', 'act', r => r.segs.map(s => s.key), v => { const f = recs.flatMap(r => r.segs).find(s => s.key === v); return f ? f.act : v; });
   mk('Projet', 'proj', r => [r.proj || '—']);
-  if (S.date === todayISO(tzName()) || archiveFor(S.date)) mk('Connexion vs planning', 'conn', r => r.conn.k === 'NA' ? [] : [r.conn.k], v => CONN[v] ? CONN[v].label : v);
+  if (S.date === todayISO(tzName()) || (ASRV.cache.get(S.date) || {}).byKey) mk('Connexion vs planning', 'conn', r => ['NA', 'PENDING'].includes(r.conn.k) ? [] : [r.conn.k], v => CONN[v] ? CONN[v].label : v);
   el.innerHTML = groups.join('');
   const n = activeFilterCount(); $('as-fcount').textContent = n ? `${n} filtre${n > 1 ? 's' : ''} actif${n > 1 ? 's' : ''}` : 'Aucun filtre';
   $('as-fcount').className = 'as-pill-count' + (n ? ' on' : '');
@@ -2033,7 +1953,6 @@ function paintCover(list, iso) {
   prodRecs.forEach(r => r.segs.forEach(s => { if (s.fam === 'PROD' && s.s != null) { lo = Math.min(lo, s.s); hi = Math.max(hi, s.e); } }));
   lo = Math.floor(lo / 60) * 60; hi = Math.min(2880, Math.ceil(hi / 60) * 60);
   const slots = []; for (let m = lo; m < hi; m += 30) slots.push(m);
-  const arc = !today ? archiveFor(iso) : null;
   const planned = slots.map(m => prodRecs.filter(r => r.segs.some(s => s.fam === 'PROD' && s.s != null && s.s <= m + 15 && s.e > m + 15)).length);
   const showAct = today && S.tl.ok;
   const actual = slots.map(m => {
@@ -2068,7 +1987,7 @@ function sortList(list) {
   const { k, d } = S.sort;
   const v = {
     name: r => norm(r.name || r.nice), nice: r => +r.nice, fam: r => FAMILIES[r.fam].order, start: r => r.shiftS ?? 99999, end: r => r.shiftE ?? 99999,
-    conn: r => ({ MISSING: 0, LATE: 1, EARLYOUT: 2, DUE: 3, UPCOMING: 4, ONTIME: 5, NODATA: 6, NA: 7 }[r.conn.k] ?? 8),
+    conn: r => ({ MISSING: 0, LATE: 1, EARLYOUT: 2, DUE: 3, UPCOMING: 4, ONTIME: 5, NODATA: 6, PENDING: 6.5, NA: 7 }[r.conn.k] ?? 8),
     delta: r => r.conn.delta ?? -99999, first: r => r.conn.first ?? 9e15, tag: r => norm(r.com), proj: r => norm(r.proj || '')
   }[k] || (r => 0);
   return list.slice().sort((a, b) => { const x = v(a), y = v(b); return (x < y ? -1 : x > y ? 1 : norm(a.name).localeCompare(norm(b.name))) * d; });
@@ -2087,6 +2006,7 @@ function connCell(r) {
   const first = c.first != null ? t(c.first) : '—';
   let ecart = '<span class="as-muted">—</span>';
   if (c.delta != null) ecart = `<b style="color:${c.delta > (+S.cfg.tol || 0) * 60 ? 'var(--err-tx)' : c.delta < 0 ? 'var(--info-tx)' : 'var(--ok-tx)'}">${fmtDelta(c.delta)}</b>`;
+  else if (c.k === 'PENDING') ecart = `<span class="as-srvwait" title="Calcul serveur en cours — aucun calcul local"><span class="as-srvwait-dot"></span>serveur…</span>`;
   else if (c.k === 'MISSING') ecart = `<b style="color:var(--err-tx)">${fmtDelta(c.late)}…</b>`;
   else if (c.k === 'UPCOMING') ecart = `<span class="as-muted">dans ${fmtDur(c.wait)}</span>`;
   let live = '<span class="as-muted">—</span>';
@@ -2094,7 +2014,7 @@ function connCell(r) {
   return { first, ecart, live };
 }
 function paintTable(list, iso) {
-  const showConn = list.some(r => r.conn.k !== 'NA' || r.conn.noArchive === undefined) && (iso === todayISO(tzName()) || archiveFor(iso));
+  const showConn = list.some(r => r.conn.k !== 'NA');
   const th = (k, l, cls) => `<th class="${cls || ''}" data-sort="${k}">${l}${S.sort.k === k ? (S.sort.d > 0 ? ' ▲' : ' ▼') : ''}</th>`;
   const rows = sortList(list).map((r, i) => {
     const c = connCell(r), key = r.nice, open = S.expanded.has(key);
