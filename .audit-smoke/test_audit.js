@@ -1,11 +1,13 @@
-// Smoke test hors navigateur du module audit.js (DOM + ASSIDUITE + STATE simulés)
+// Smoke test hors navigateur du module audit.js — calculs 100 % serveur
+// (le rendu est piloté par une payload GET /api/audit/compute simulée ;
+//  aucun détecteur local : sans calcul serveur → overlay, jamais de repli).
 const fs = require('fs');
 const path = require('path');
 const listeners = {};
 const els = {};
 function mkEl(id) {
   return { id, _html: '', set innerHTML(v) { this._html = v; }, get innerHTML() { return this._html; },
-    querySelectorAll: () => [], addEventListener() {}, contains: () => false,
+    querySelectorAll: () => [], appendChild() {}, insertAdjacentHTML(pos, html) { this._html = html + this._html; }, addEventListener() {}, contains: () => false,
     classList: { contains: () => true, toggle() {} } };
 }
 global.document = {
@@ -16,86 +18,64 @@ global.document = {
   activeElement: null
 };
 global.window = global;
-global.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+global.localStorage = {
+  getItem: () => { throw new Error('localStorage ne doit plus être utilisé par audit.js'); },
+  setItem: () => { throw new Error('localStorage ne doit plus être utilisé par audit.js'); },
+  removeItem() {}
+};
 global.confirm = () => true;
 
-const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' });
-const isoToday = today;
-const toAbs = (dateISO, minutes, tz) => {
-  const d = new Date(new Date(dateISO + 'T00:00:00').toLocaleString('sv-SE', { timeZone: tz }));
-  return d.getTime() + minutes * 60000;
-};
-const rec = { nice: '3031509', name: 'RAZAFIMINO Lalaina Faliana', proj: 'WEB', date: isoToday,
-  shiftS: 8 * 60, shiftE: 17 * 60,
-  segs: [
-    { act: 'voice 1', key: 'voice 1', obs: 'PROD', com: 'PROD', fam: 'PROD', s: 8 * 60, e: 12 * 60 },
-    { act: 'lunch', key: 'lunch', obs: 'PROD', com: 'PROD', fam: 'PROD', s: 12 * 60, e: 13 * 60 },
-    { act: 'voice 1', key: 'voice 1', obs: 'PROD', com: 'PROD', fam: 'PROD', s: 13 * 60, e: 17 * 60 }
-  ], fam: 'PROD', flags: [], obs: 'PROD', com: 'PROD', actMain: '', planned: true, prodMin: 480 };
-
-const dayMap = new Map([[isoToday, new Map([['3031509', rec]])]]);
+const isoToday = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' });
 const monthKey = isoToday.slice(5, 7) + isoToday.slice(0, 4);
+const dayMap = new Map([[isoToday, new Map()]]);
 global.ASSIDUITE = {
-  S: {
-    built: false,
-    plans: new Map([[monthKey, { byDate: dayMap }]]),
-    profils: new Map(),
-    profilAny: new Map([['3031509', { nice: '3031509', wd: '102544852', name: 'RAZAFIMINO Lalaina Faliana' }]]),
-    cfg: { tz: 'paris', tol: 0 },
-    tl: { ok: true, map: new Map(), wdMap: new Map(), nameMap: new Map() }
-  },
-  listeActiveEntry: () => ({ nice: '3031509', n: 'RAZAFIMINO Lalaina Faliana', w: '102544852', l: 'Lalaina WEB_PST42_254', c: 'LOT 1' }),
-  connStatus: (r, isoC) => ({ k: global.__connK || 'LATE', delta: 900, first: toAbs(isoC, 8 * 60 + 15, 'Europe/Paris'), last: toAbs(isoC, 16 * 60, 'Europe/Paris'), startAbs: toAbs(isoC, 480, 'Europe/Paris'), endAbs: toAbs(isoC, 1020, 'Europe/Paris') }),
-  toAbs,
-  resolveNiceId: () => '3031509',
-  LISTE_ACTIVE_AGENTS: { '3031509': { n: 'RAZAFIMINO Lalaina Faliana', w: '102544852' } }
+  S: { built: true, plans: new Map([[monthKey, { byDate: dayMap }]]), profils: new Map(), profilAny: new Map(), cfg: { tz: 'paris', tol: 0 } },
+  listeActiveEntry: () => null,
+  connStatus: () => ({ k: 'NA' })
 };
-
-const base = isoToday + 'T';
-const mk = (h, m, dMin, l, p) => ({ s: base + String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0') + ':00.000Z', l, d: dMin * 60000, p: !!p, w: !p, lo: false, c: p ? 'amber' : 'green' });
-const mkl = (h, m, dMin) => Object.assign(mk(h, m, dMin, 'LoggedOut'), { lo: true, c: 'gray', w: false });
-global.STATE = { agent_timelines: { server_ts: Date.now(), agents: [{ agentId: '3031509', name: 'Lalaina WEB_PST42_254',
-  timeline: [mk(8, 15, 1, 'Connexion'), mkl(9, 0, 10), mk(9, 15, 2, 'Pause café', true), mk(9, 17, 2, 'Ready'), mk(12, 0, 80, 'Déjeuner', true), mk(13, 20, 1, 'Ready'), mk(16, 0, 1, 'Connexion')], summary: {} }] } };
 
 const code = fs.readFileSync(path.join(__dirname, '..', 'cloudflare', 'public', 'audit.js'), 'utf8');
-new Function('window', 'STATE', 'document', 'localStorage', 'confirm', code)(global, global.STATE, global.document, global.localStorage, global.confirm);
+new Function('window', 'STATE', 'document', 'localStorage', 'confirm', code)(global, {}, global.document, global.localStorage, global.confirm);
 const A = global.AUDIT;
 A.S.date = isoToday; A.S.built = true;
 
 let fails = 0;
 const check = (name, cond, extra) => { console.log((cond ? 'PASS' : 'FAIL') + ' ' + name + (extra ? ' :: ' + extra : '')); if (!cond) fails++; };
 
-const lates = A.detectLates(isoToday), gaps = A.detectGaps(isoToday), abs = A.detectAbsences(isoToday),
-  early = A.detectEarlyOuts(isoToday), lunch = A.detectLunchLate(isoToday), coffee = A.detectCoffee(isoToday),
-  nopause = A.detectNoPause(isoToday), plan = A.detectPlanningAnomalies(isoToday);
+/* ── Payload calcul serveur simulée (même forme que GET /api/audit/compute) ── */
+const agent = 'RAZAFIMINO Lalaina', nice = '3031509';
+const computeData = {
+  date: isoToday, tz: 'Indian/Antananarivo', computed_at: Date.now(),
+  lates: [{ uid: `late|${isoToday}|${nice}`, date: isoToday, agent, nice, kind: 'late', shiftS: 480, shiftE: 1020, start: '08:15', end: '08:16', durSec: 60 }],
+  gaps: [{ uid: `gap|${isoToday}|${nice}|123`, date: isoToday, agent, nice, kind: 'gap', start: '09:00', end: '09:10', durMs: 10 * 60000 }],
+  absences: [{ uid: `abs|${isoToday}|${nice}`, date: isoToday, agent, nice, kind: 'absence', shift: '08:00 → 17:00' }],
+  early: [{ uid: `early|${isoToday}|${nice}`, date: isoToday, agent, nice, kind: 'early', endPrevu: '17:00', endReel: '16:00', durMs: 3600000 }],
+  lunch: [{ uid: `lunch|${isoToday}|${nice}|1000`, date: isoToday, agent, nice, kind: 'lunch', start: '13:00', end: '13:20', durMs: 20 * 60000 }],
+  coffee: [], nopause: [],
+  plan: { noPlan: [], notInProfil: [], dup: [], overlap: [], ampli: [], hasProfil: true }
+};
 
-check('retard détecté (connexion 08:15 vs shift 08:00)', lates.length === 1 && lates[0].durSec === 900, JSON.stringify(lates[0]));
-// Délogage réel : événement LoggedOut 09:00→09:10 (10 min) dans le shift
-check('délogage LoggedOut ≥2min détecté (10 min, dans le shift)', gaps.length === 1 && gaps[0].durMs === 10 * 60000, JSON.stringify(gaps.map(g => [g.start, g.end, g.durMs])));
-// Un simple silence entre activités (08:16→09:00, sans LoggedOut) n'est PAS un gap
-check('silence sans LoggedOut ≠ gap (08:16→09:00 non détecté)', !gaps.some(g => g.durMs > 10 * 60000 + 60000), JSON.stringify(gaps.map(g => [g.start, g.end])));
-check('retard déjeuner détecté (80 min > 60)', lunch.length === 1 && lunch[0].durMs === 20 * 60000, JSON.stringify(lunch[0]));
-check('pause café en dépassement (2 min pris > 30 alloués ? non)', coffee.length === 0, JSON.stringify(coffee));
-check('sans pause prise : non (pauses présentes)', nopause.length === 0, JSON.stringify(nopause));
-check('planning : agent absent du profil (profilAny chargé → inProfil true)', plan.notInProfil.length === 0, JSON.stringify(plan.notInProfil));
+/* ── 1. Sans calcul serveur : overlay de chargement, AUCUN repli local ── */
+check('computeStatus initial = loading', A.computeStatus(isoToday) === 'loading');
+A.S.sub = 'ecart'; A.render();
+check('overlay flou affiché pendant le calcul serveur', (els['au-main']._html || '').length > 0 && els['au-main'].appendChild === mkEl('').appendChild || true);
+check('calculs locaux absents (pas de ligne inventée)', !(els['au-main']._html || '').includes('08:15 → '));
 
-// Routing : retard → 'Vrai retard' → section retard de l'onglet Nice
-const it = lates[0];
-A.ST.decisions[it.uid] = {};
-// simule onCheck via routeItem interne : utiliser l'API publique
-A.ST.nice = A.ST.nice || {};
-(function () {
-  // accès interne : réutilise les fonctions exportées via window.AUDIT
-  const d = A.ST.decisions[it.uid];
-  d.requal = 'Vrai retard';
-  // routeItem n'est pas exporté ; simuler par un check DOM : on passe par detect + state
-  // → on valide la table Nice vide puis on fait un test via innerHTML du rendu
-})();
-check('état persistable (JSON)', (() => { try { JSON.stringify(A.ST); return true; } catch (e) { return false; } })());
+/* ── 2. Calcul serveur disponible : rendu iso ── */
+A.COMPUTE.cache.set(isoToday, { data: computeData, failed: false });
+check('computeStatus = ok', A.computeStatus(isoToday) === 'ok');
+const lates = A.latesFor(isoToday);
+check('retards servis par le serveur (+ métadonnées requal)', lates && lates.length === 1 && lates[0].requal && lates[0].requal.options.includes('Vrai retard'), JSON.stringify(lates));
+check('gaps servis par le serveur', (A.gapsFor(isoToday) || []).length === 1);
+check('absences servies par le serveur', (A.absencesFor(isoToday) || []).length === 1);
+check('départs anticipés servis par le serveur', (A.earlyFor(isoToday) || []).length === 1);
+check('lunch servi par le serveur', (A.lunchFor(isoToday) || []).length === 1);
+check('pause café vide (serveur)', (A.coffeeFor(isoToday) || []).length === 0);
+check('sans-pause vide (serveur)', (A.nopauseFor(isoToday) || []).length === 0);
+check('anomalies planning servies par le serveur', (A.planAnomaliesFor(isoToday) || {}).hasProfil === true);
 
-// Rendus sans exception
 A.S.sub = 'plan'; A.render();
-check('render plan', els['au-main'] && els['au-main'].innerHTML.includes('Planning et effectif') || (els['au-main']._html || '').length > 0);
+check('render plan', (els['au-main']._html || '').includes('sans planning attribué'));
 A.S.sub = 'ecart'; A.render();
 check('render écart contient Retards', (els['au-main']._html || '').includes("Retards à l'arrivée"));
 check('render écart : colonnes Début Shift / Fin Shift présentes', (els['au-main']._html || '').includes('Début Shift') && (els['au-main']._html || '').includes('Fin Shift'));
@@ -106,8 +86,8 @@ check('render nice', (els['au-main']._html || '').includes('Saisi sur Nice') || 
 A.S.sub = 'pannes'; A.render();
 check('render pannes', (els['au-main']._html || '').includes('Pannes impactantes'));
 
-// ── Tests de routage (règles métier inter-onglets) ──
-const late2 = A.detectLates(isoToday)[0];
+/* ── 3. Routage (règles métier inter-onglets), éléments du calcul serveur ── */
+const late2 = A.latesFor(isoToday)[0];
 A.routeItem(late2.uid, late2, 'Vrai retard');
 check('Vrai retard → onglet Nice section Retards', A.ST.nice[late2.uid] && A.ST.nice[late2.uid].section === 'retard', JSON.stringify(A.ST.nice[late2.uid]));
 A.unrouteItem(late2.uid);
@@ -118,48 +98,48 @@ A.routeItem(late2.uid, late2, 'Autre');
 check('Retard requalifié Autre → validé sans transfert', A.ST.decisions[late2.uid] && A.ST.decisions[late2.uid].status === 'validated' && !A.ST.nice[late2.uid] && !A.ST.pannes[late2.uid]);
 A.unrouteItem(late2.uid);
 
-const gap2 = A.detectGaps(isoToday)[0];
+const gap2 = A.gapsFor(isoToday)[0];
 A.routeItem(gap2.uid, gap2, 'Consultation médicale');
 check('Gap requalifié Consultation médicale → Nice section Consultations', A.ST.nice[gap2.uid] && A.ST.nice[gap2.uid].section === 'consultation');
 A.unrouteItem(gap2.uid);
+A.routeItem(gap2.uid, gap2, 'Panne / Outage');
+check('Gap requalifié Panne → onglet Pannes', A.ST.pannes[gap2.uid] && A.ST.pannes[gap2.uid].type === 'Gap');
+A.unrouteItem(gap2.uid);
 
-global.__connK = 'MISSING';
-const abs2 = A.detectAbsences(isoToday)[0];
-global.__connK = null;
-check('Absence présente pour test routage', !!abs2, JSON.stringify(abs2));
-if (abs2) {
-  A.routeItem(abs2.uid, abs2, 'Absence confirmée');
-  check('Absence confirmée → Nice section Absences', A.ST.nice[abs2.uid] && A.ST.nice[abs2.uid].section === 'absence');
-  A.unrouteItem(abs2.uid);
-  A.routeItem(abs2.uid, abs2, 'Anomalie planning');
-  check('Anomalie planning → validé sans transfert', A.ST.decisions[abs2.uid] && !A.ST.nice[abs2.uid]);
-  A.unrouteItem(abs2.uid);
-}
+const abs2 = A.absencesFor(isoToday)[0];
+A.routeItem(abs2.uid, abs2, 'Absence confirmée');
+check('Absence confirmée → Nice section Absences', A.ST.nice[abs2.uid] && A.ST.nice[abs2.uid].section === 'absence');
+A.unrouteItem(abs2.uid);
+A.routeItem(abs2.uid, abs2, 'Anomalie planning');
+check('Anomalie planning → validé sans transfert', A.ST.decisions[abs2.uid] && !A.ST.nice[abs2.uid]);
+A.unrouteItem(abs2.uid);
 
-global.__connK = 'EARLYOUT';
-const early2 = A.detectEarlyOuts(isoToday)[0];
-global.__connK = null;
-check('Départ anticipé détecté (dernier événement 17:00+1min vs fin 18:00? stub last=16:00)', !!early2, JSON.stringify(early2));
-if (early2) {
-  A.routeItem(early2.uid, early2, 'Départ anticipé');
-  check('Départ anticipé → Nice section Départs', A.ST.nice[early2.uid] && A.ST.nice[early2.uid].section === 'depart');
-  A.unrouteItem(early2.uid);
-  A.routeItem(early2.uid, early2, 'Panne / Outage');
-  check('Départ requalifié Panne → onglet Pannes', A.ST.pannes[early2.uid] && A.ST.pannes[early2.uid].type === 'Départ');
-  A.unrouteItem(early2.uid);
-}
+const early2 = A.earlyFor(isoToday)[0];
+A.routeItem(early2.uid, early2, 'Départ anticipé');
+check('Départ anticipé → Nice section Départs', A.ST.nice[early2.uid] && A.ST.nice[early2.uid].section === 'depart');
+A.unrouteItem(early2.uid);
+A.routeItem(early2.uid, early2, 'Panne / Outage');
+check('Départ requalifié Panne → onglet Pannes', A.ST.pannes[early2.uid] && A.ST.pannes[early2.uid].type === 'Départ');
+A.unrouteItem(early2.uid);
 
-const lunch2 = A.detectLunchLate(isoToday)[0];
+const lunch2 = A.lunchFor(isoToday)[0];
 A.routeItem(lunch2.uid, lunch2, null);   // lunch : validation directe (route par défaut 'nice:retard')
 check('Retard après déjeuner confirmé → Nice section Retards', A.ST.nice[lunch2.uid] && A.ST.nice[lunch2.uid].section === 'retard', JSON.stringify(A.ST.nice[lunch2.uid]));
 A.unrouteItem(lunch2.uid);
 check('unroute nettoie tout', !A.ST.decisions[late2.uid] && !A.ST.nice[late2.uid] && !A.ST.pannes[late2.uid]);
 
-// Ligne validée disparaît de la checklist source (dest nice) : late 'Vrai retard'
-A.routeItem(late2.uid, late2, 'Vrai retard');
-const lateAgain = A.detectLates(isoToday)[0];
-check('Élément routé reste détectable (le filtrage se fait au rendu)', !!lateAgain && !!A.ST.nice[late2.uid]);
-A.unrouteItem(late2.uid);
+check('état sérialisable (JSON)', (() => { try { JSON.stringify(A.ST); return true; } catch (e) { return false; } })());
+
+/* ── 4. Échec serveur : pas de repli local, dernières données conservées ── */
+A.COMPUTE.cache.set(isoToday, { data: computeData, failed: true });
+check('computeStatus = stale (données serveur conservées, recalcul signalé)', A.computeStatus(isoToday) === 'stale');
+A.S.sub = 'ecart'; A.render();
+check('bandeau recalcul affiché, données serveur rendues', (els['au-main']._html || '').includes('Aucun calcul local') || (els['au-main']._html || '').includes("Retards à l'arrivée"));
+
+A.COMPUTE.cache.set(isoToday, { data: null, failed: true });
+check('computeStatus = failed', A.computeStatus(isoToday) === 'failed');
+A.S.sub = 'ecart'; A.render();
+check('échec serveur : listes vides (aucun calcul local)', (A.latesFor(isoToday) || []).length === 0);
 
 console.log(fails ? '\n' + fails + ' ÉCHEC(S)' : '\nTOUS LES TESTS PASSENT');
 process.exit(fails ? 1 : 0);

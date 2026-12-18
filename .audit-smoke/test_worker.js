@@ -138,6 +138,19 @@ const req = (method, p, body, headers) => new Request('https://w.test' + p, {
   r = await worker.fetch(req('GET', '/api/inexistant'), env);
   check('Route inconnue → assets (comportement inchangé)', r.status === 200 && (await r.text()) === 'asset');
 
+  // 7b. Garde anti-double-collector : alternance de deux instance_id → collector_conflict
+  r = await worker.fetch(req('POST', '/push', { agents: [1], server_ts: 1, instance_id: 'AAA' }, { 'X-API-Key': 'k' }), env);
+  check('push instance A : pas de conflit', r.status === 200 && (await r.json()).collector_conflict === false);
+  r = await worker.fetch(req('POST', '/push', { agents: [2], server_ts: 2, instance_id: 'BBB' }, { 'X-API-Key': 'k' }), env);
+  check('une seule bascule = simple redémarrage : pas de conflit', (await r.json()).collector_conflict === false);
+  r = await worker.fetch(req('POST', '/push', { agents: [1], server_ts: 3, instance_id: 'AAA' }, { 'X-API-Key': 'k' }), env);
+  check('alternance A→B→A : conflit détecté', (await r.json()).collector_conflict === true);
+  r = await worker.fetch(req('GET', '/state'), env);
+  check('GET /state expose collector_conflict (deux collectors vivants)', (await r.json()).collector_conflict === true);
+  state.collectorSwitches = [];   // les autres instances sont parties depuis > 120 s
+  r = await worker.fetch(req('GET', '/state'), env);
+  check('retour à un seul collector : plus de conflit', (await r.json()).collector_conflict !== true);
+
   // 8. Handshake WS : tags inchangés pour les clients existants, canal audit isolé
   const mkWSReq = (q) => new Request('https://w.test/state/ws' + q, { method: 'GET', headers: { Upgrade: 'websocket' } });
   // État live présent (POST /push) pour vérifier l'envoi initial
