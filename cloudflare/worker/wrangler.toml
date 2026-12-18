@@ -2,6 +2,14 @@ name = "pilotage-vcc"
 main = "index.js"
 compatibility_date = "2024-09-01"
 
+# ─── Previews (builds de PR — Workers Previews) ───
+# Commande `npx wrangler preview` : exige un bloc previews (peut être vide).
+# La configuration de production (top-level) reste inchangée : assets,
+# compatibilité, migrations et placement restent au niveau racine.
+# NB : placé avant les sections [[...]] — une clé nue après [[migrations]]
+# serait rattachée à cette table et non au niveau racine.
+previews = {}
+
 # Account ID Cloudflare
 account_id = "c49613532f10a15d9215f9a585a6027b"
 
@@ -25,14 +33,3 @@ bindings = [{ name = "STATE_HUB", class_name = "StateHub" }]
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["StateHub"]
-
-# ─── Previews (builds de PR) ───
-# Ne modifie PAS la configuration de production (top-level) ci-dessus.
-# Les classes Durable Objects restent déclarées au niveau racine.
-# KV : binding attendu par le Worker (STATE_KV) pour que la preview démarre
-# sans crasher — fournir l'id d'un namespace de test dédié pour isoler la prod.
-[previews]
-
-[[previews.kv_namespaces]]
-binding = "STATE_KV"
-id = "5f003dae0c3e465db8b503a1e2890114"
