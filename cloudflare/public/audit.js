@@ -11,6 +11,7 @@
    STATE.agent_timelines : Timelines Vonage) et n'altère aucun module existant.
    Synchronisation : Worker /api/audit (KV dédiée audit_state:<date>, TTL 7 j)
    + WebSocket StateHub canal « audit » (AUDIT_UPDATED) ; LocalStorage = repli.
+   Persistance : localStorage clé versionnée (convention du projet).
    ═══════════════════════════════════════════════════════════════════════ */
 (function () {
 'use strict';
@@ -134,6 +135,17 @@ function connectWS() {
     ws.onerror = () => { try { ws.close(); } catch (e) { /* déjà fermé */ } };
   } catch (e) { SYNC.status = 'off'; paintSync(); scheduleRetry(); }
 }
+/* ───────────────────────── 2. PERSISTANCE (localStorage, convention du projet) ───────────────────────── */
+const STORE_KEY = 'audit_state_v1';
+const ST = { v: 1, decisions: {}, nice: {}, pannes: {} };
+function loadStore() { try { const s = JSON.parse(localStorage.getItem(STORE_KEY) || 'null'); if (s && s.v === 1) { ST.decisions = s.decisions || {}; ST.nice = s.nice || {}; ST.pannes = s.pannes || {}; } } catch (e) { /* stockage indisponible */ } }
+let saveT = 0;
+function saveStore(rerender) {
+  clearTimeout(saveT);
+  saveT = setTimeout(() => { try { localStorage.setItem(STORE_KEY, JSON.stringify(ST)); } catch (e) { /* quota */ } }, 150);
+  if (rerender) render();
+}
+function decision(uid) { return ST.decisions[uid] || (ST.decisions[uid] = {}); }
 
 /* ───────────────────────── 3. ÉTAT UI ───────────────────────── */
 const S = {
@@ -485,6 +497,12 @@ function buildShell() {
     else if (b.dataset.act === 'resetday') { if (confirm(`Effacer toutes les décisions d'audit du ${S.date} ?`)) { Object.keys(ST.decisions).filter(k => (k.split('|')[1] || '') === S.date).forEach(k => delete ST.decisions[k]); Object.keys(ST.nice).filter(k => (ST.nice[k].date || '') === S.date).forEach(k => delete ST.nice[k]); Object.keys(ST.pannes).filter(k => (ST.pannes[k].date || '') === S.date).forEach(k => delete ST.pannes[k]); saveStore(true); } }
   });
   root.addEventListener('change', (e) => { const inp = e.target; if (inp.id === 'au-date') { S.date = inp.value || todayISO(); render(); remoteLoad(S.date); return; } if (inp.classList && inp.classList.contains('au-check')) onCheck(inp); });
+    else if (b.dataset.act === 'prev') { S.date = addDays(S.date, -1); render(); }
+    else if (b.dataset.act === 'next') { S.date = addDays(S.date, 1); render(); }
+    else if (b.dataset.act === 'today') { S.date = todayISO(); render(); }
+    else if (b.dataset.act === 'resetday') { if (confirm(`Effacer toutes les décisions d'audit du ${S.date} ?`)) { Object.keys(ST.decisions).filter(k => (k.split('|')[1] || '') === S.date).forEach(k => delete ST.decisions[k]); Object.keys(ST.nice).filter(k => (ST.nice[k].date || '') === S.date).forEach(k => delete ST.nice[k]); Object.keys(ST.pannes).filter(k => (ST.pannes[k].date || '') === S.date).forEach(k => delete ST.pannes[k]); saveStore(true); } }
+  });
+  root.addEventListener('change', (e) => { const inp = e.target; if (inp.id === 'au-date') { S.date = inp.value || todayISO(); render(); return; } if (inp.classList && inp.classList.contains('au-check')) onCheck(inp); });
   root.addEventListener('input', (e) => {
     const inp = e.target;
     if (inp.dataset && inp.dataset.comment && ST.decisions[inp.dataset.comment]) { ST.decisions[inp.dataset.comment].comment = inp.value; saveStore(false); }
@@ -682,6 +700,7 @@ function init() {
   render();
   remoteLoad(S.date);
   connectWS();
+  render();
   ensureAssiduite();
   clearInterval(S.timer);
   S.timer = setInterval(() => {
@@ -699,4 +718,5 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 window.AUDIT = { init, render, S, ST, SYNC, routeItem, unrouteItem, saveStore, mergeRemote, sliceForDate, remoteLoad, pushDate, paintSync, connectWS,
   detectLates, detectGaps, detectAbsences, detectEarlyOuts, detectLunchLate, detectCoffee, detectNoPause, detectPlanningAnomalies };
+window.AUDIT = { init, render, S, ST, routeItem, unrouteItem, detectLates, detectGaps, detectAbsences, detectEarlyOuts, detectLunchLate, detectCoffee, detectNoPause, detectPlanningAnomalies };
 })();
