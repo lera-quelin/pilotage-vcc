@@ -608,16 +608,21 @@ export default {
       const today = auTodayISO();
       let agents = null, src = null;
       const isLive = [0, 1, 2].some(k => auAddDays(today, -k) === d);
-      if (isLive) {
-        // ?date= déclenche le fetch à la demande côté collector (tlWantDate) :
-        // une date de la fenêtre live jamais poussée est récupérée au lieu de renvoyer 404.
-        try { const r = await hubFetch(env, "/tl_live?date=" + encodeURIComponent(d)); if (r.ok) { const j = await r.json(); if (Array.isArray(j.agents)) { agents = j.agents; src = "live"; } } } catch (e) { /* repli archive */ }
-      }
+      // ?date= déclenche le fetch à la demande côté collector (tlWantDate) :
+      // la journée affichée est récupérée par le collector même hors fenêtre live.
+      try { const r = await hubFetch(env, "/tl_live?date=" + encodeURIComponent(d)); if (r.ok) { const j = await r.json(); if (Array.isArray(j.agents) && j.agents.length) { agents = j.agents; src = "live"; } } } catch (e) { /* repli archive */ }
       if (!agents) {
         try {
           const r = await hubFetch(env, "/arch?dates=" + encodeURIComponent(d));
           if (r.ok) { const j = await r.json(); const rows = (j.days && j.days[d]) || []; if (rows.length) { agents = rows; src = "archive"; } }
         } catch (e) { /* indisponible */ }
+      }
+      if (agents && !isLive) {
+        /* Source live (fenêtre D-2→J + journée récupérée à la demande) : si aucun
+           événement n'existe pour la journée affichée, ce n'est pas une absence
+           générale — les données ne sont pas (encore) disponibles. */
+        const idx = auTlIndex(agents, auBuildLAIndex((parsed.liste_active || [])));
+        if (!auTlHasDay(idx, auDayAbs(d, 0), auDayAbs(d, 1440))) agents = null;
       }
       if (!agents) return json({ error: "no_timelines_for_date", date: d, live_window: isLive }, 404, CORS);
       let liveStateOf = null;
@@ -645,16 +650,22 @@ export default {
       const today = auTodayISO();
       let agents = null, src = null, tlErr = "";
       const isLive = [0, 1, 2].some(k => auAddDays(today, -k) === d);
-      if (isLive) {
-        // ?date= déclenche le fetch à la demande côté collector (tlWantDate).
-        try { const r = await hubFetch(env, "/tl_live?date=" + encodeURIComponent(d)); if (r.ok) { const j = await r.json(); if (Array.isArray(j.agents)) { agents = j.agents; src = "live"; } } } catch (e) { tlErr = "tl_live indisponible"; }
-      }
+      // ?date= déclenche le fetch à la demande côté collector (tlWantDate).
+      try { const r = await hubFetch(env, "/tl_live?date=" + encodeURIComponent(d)); if (r.ok) { const j = await r.json(); if (Array.isArray(j.agents) && j.agents.length) { agents = j.agents; src = "live"; } } } catch (e) { tlErr = "tl_live indisponible"; }
       if (!agents) {
         try {
           const r = await hubFetch(env, "/arch?dates=" + encodeURIComponent(d));
           if (r.ok) { const j = await r.json(); const rows = (j.days && j.days[d]) || []; if (rows.length) { agents = rows; src = "archive"; } }
         } catch (e) { /* indisponible */ }
       }
+      if (agents && !isLive) {
+        /* Source live : aucun événement pour la journée affichée = données pas
+           (encore) récupérées — 404 pour que le dashboard réessaie, JAMAIS une
+           grille « tout le monde absent » avec le badge vert. */
+        const idx = auTlIndex(agents, auBuildLAIndex((parsed.liste_active || [])));
+        if (!auTlHasDay(idx, auDayAbs(d, 0), auDayAbs(d, 1440))) agents = null;
+      }
+      if (!agents) return json({ error: "no_timelines_for_date", date: d, live_window: isLive }, 404, CORS);
       let liveStateOf = null;
       if (d === today) {
         try { const r = await hubFetch(env, "/state"); if (r.ok) { const st = await r.json(); const ags = Array.isArray(st.agents) ? st.agents : []; const LA = auBuildLAIndex(parsed.liste_active); liveStateOf = (rec) => { const laNice = rec.laNice || rec.nice; let a = ags.find(x => String(x.agentNumber) === String(laNice)); if (!a) { for (const ag of ags) { const res = auResolveNiceId(ag.name, LA); if (res && String(res) === String(laNice)) { a = ag; break; } } } if (!a) { const s = String(rec.name || ""); const pf = s.includes(",") ? s.split(",")[1].trim() : s.split(/\s+/)[0]; const fn = auNormName(pf); if (fn) a = ags.find(x => auNormName(auStateFirstname(x.name || "")) === fn); } return a ? { state: a.agentState || "", off: auIsOffline(a.agentState) } : null; }; } } catch (e) { /* état live indisponible */ }

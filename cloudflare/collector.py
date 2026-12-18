@@ -1822,7 +1822,7 @@ async def fetch_agent_perf(page):
             "call_qs":round(ca/co*100,1) if co>0 else None,"mail_offered":mo,"mail_answered":ma,"mail_dmt":int(round((s["mail_talk_ms"]+s["mail_wrap_ms"])/1000/ma)) if ma>0 else None,
             "mail_qs":round(ma/mo*100,1) if mo>0 else None,"outbound_calls":s["outbound_calls"],"qs":round((ca+ma)/(co+mo)*100,1) if (co+mo)>0 else None})
     result.sort(key=lambda x: x["call_answered"]+x["mail_answered"], reverse=True)
-    _PERF_CACHE["data"] = {"agents": result, "server_ts": now, "total_events": len(all_items), "api_error": api_error, "start": start_iso}
+    _PERF_CACHE["data"] = {"agents": result, "server_ts": now, "total_events": len(all_items), "api_error": api_error, "start": start_iso, "date": datetime.now(PARIS_TZ).strftime("%Y-%m-%d")}
     _PERF_CACHE["ts"] = now
     log.info("[AGENT-PERF] %d agents, %d events (error=%s)", len(result), len(all_items), api_error or "none")
     return _PERF_CACHE["data"]
@@ -1914,6 +1914,32 @@ def _tl_events_for(items, today_prefix=None):
             elif cat == "Wrap": sm["wrap_ms"] += int(dur)
             elif cat == "Ringing": sm["ringing_ms"] += int(dur)
     return tl, sm
+
+async def _arch_push_day(date: str, lo: str, hi: str, items) -> None:
+    """Historise une journée fetchée à la demande dans le Worker (tl_arch:<date>).
+    Même format que archive_past_days : les routes compute (audit/assiduité)
+    trouvent ensuite la journée dans /arch même après un redémarrage."""
+    try:
+        by_agent = {}
+        for it in items:
+            st = str(it.get("start") or "")[:19]
+            if not (lo <= st < hi): continue
+            aid = str(it.get("agentId") or "")
+            if aid: by_agent.setdefault(aid, []).append(it)
+        name_map = {str(a.get("agentNumber")): a.get("name", "") for a in STATE.get("agents", [])}
+        agents = []
+        for aid, its in by_agent.items():
+            its.sort(key=lambda x: x.get("start") or "")
+            tl, _ = _tl_events_for(its)
+            if tl: agents.append({"agentId": aid, "name": name_map.get(aid, aid), "timeline": tl})
+        if not agents: return
+        async with httpx.AsyncClient(timeout=30) as c:
+            r = await c.post(f"{WORKER_URL}/tl_arch", json={"date": date, "agents": agents}, headers={"Content-Type": "application/json", "X-API-Key": PUSH_KEY})
+        if r.status_code == 200:
+            _TL_ARCH["dates"].add(date)
+            log.info("[TL-ARCH] journée %s historisée (fetch à la demande)", date)
+    except Exception as e:
+        log.warning("[TL-ARCH] push %s KO: %s", date, str(e)[:80])
 
 async def archive_past_days(page):
     """Historise les journées terminées hors fenêtre live (≤ D-3 minuit Paris) dans le Worker (KV tl_arch:<jour>).
@@ -2070,6 +2096,7 @@ async def fetch_timelines(page, force=False):
                     _TL_PAST[w_lo] = {"items": items_w, "ok": True}
                     if len(_TL_PAST) > 7:
                         for k in sorted(_TL_PAST)[:-7]: del _TL_PAST[k]
+                    _spawn_bg("tl_arch_want", _arch_push_day, want, w_lo, w_hi, items_w)
             all_items.extend(it for it in items_w if w_lo <= str(it.get("start") or "")[:19] < w_hi)
         except Exception:
             pass
