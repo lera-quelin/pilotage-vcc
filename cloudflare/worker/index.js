@@ -609,7 +609,9 @@ export default {
       let agents = null, src = null;
       const isLive = [0, 1, 2].some(k => auAddDays(today, -k) === d);
       if (isLive) {
-        try { const r = await hubFetch(env, "/tl_live"); if (r.ok) { const j = await r.json(); if (Array.isArray(j.agents)) { agents = j.agents; src = "live"; } } } catch (e) { /* repli archive */ }
+        // ?date= déclenche le fetch à la demande côté collector (tlWantDate) :
+        // une date de la fenêtre live jamais poussée est récupérée au lieu de renvoyer 404.
+        try { const r = await hubFetch(env, "/tl_live?date=" + encodeURIComponent(d)); if (r.ok) { const j = await r.json(); if (Array.isArray(j.agents)) { agents = j.agents; src = "live"; } } } catch (e) { /* repli archive */ }
       }
       if (!agents) {
         try {
@@ -644,7 +646,8 @@ export default {
       let agents = null, src = null, tlErr = "";
       const isLive = [0, 1, 2].some(k => auAddDays(today, -k) === d);
       if (isLive) {
-        try { const r = await hubFetch(env, "/tl_live"); if (r.ok) { const j = await r.json(); if (Array.isArray(j.agents)) { agents = j.agents; src = "live"; } } } catch (e) { tlErr = "tl_live indisponible"; }
+        // ?date= déclenche le fetch à la demande côté collector (tlWantDate).
+        try { const r = await hubFetch(env, "/tl_live?date=" + encodeURIComponent(d)); if (r.ok) { const j = await r.json(); if (Array.isArray(j.agents)) { agents = j.agents; src = "live"; } } } catch (e) { tlErr = "tl_live indisponible"; }
       }
       if (!agents) {
         try {
@@ -860,6 +863,11 @@ export class StateHub {
     // passe les fetch Vonage en back-to-back tant que la demande est vivante.
     this.tlNeededUntil = 0;
     this.tlWantDate = "";   // jour affiché par le dashboard (GET /tl_live?date=) — fetch à la demande
+    // Garde anti-double-collector : si deux instances de collector.py poussent en
+    // alternance, elles s'écrasent mutuellement (clignotement des données). Le DO
+    // détecte deux instance_id distincts vivants et expose collector_conflict.
+    this.collectorId = ""; this.collectorTs = 0;
+    this.collectorSwitches = [];   // horodatages des bascules d'instance (fenêtre 120 s)
     // Files hors quota KV : commandes skills, ops Flash QS, config automation,
     // résultats de commandes. Persistées dans le stockage SQLite du DO.
     this.cmds = []; this.ops = []; this.autoCfg = null;
@@ -998,7 +1006,25 @@ export class StateHub {
     await this._restore();
     if (url.pathname === "/push" && request.method === "POST") {
       const raw = await request.text();
+      let conflict = false;
       if (raw && raw.length > 2) {
+        try {
+          const peek = JSON.parse(raw);
+          if (peek && peek.instance_id && typeof peek.instance_id === "string") {
+            const now = Date.now();
+            while (this.collectorSwitches.length && now - this.collectorSwitches[0] > 120000) this.collectorSwitches.shift();
+            if (peek.instance_id === this.collectorId) {
+              this.collectorTs = now;
+            } else {
+              if (this.collectorId) this.collectorSwitches.push(now);   // "" → id = premier collector, pas une bascule
+              this.collectorId = peek.instance_id;
+              this.collectorTs = now;
+            }
+            /* Une bascule = simple redémarrage ; deux bascules en 120 s = deux
+               collectors qui alternent (clignotement des données côté dashboards). */
+            conflict = this.collectorSwitches.length >= 2;
+          }
+        } catch (e) { /* payload non JSON : ignoré */ }
         this.raw = raw;
         // Push partiel (état agents rapide, X-Partial: 1) : diffusé mais PAS persisté —
         // la sauvegarde SQLite doit rester un push complet (flash_qs_internal inclus).
@@ -1007,11 +1033,17 @@ export class StateHub {
         }
         this._broadcast(raw);
       }
-      return json({ ok: true, ts: Date.now(), tl_needed: Date.now() < this.tlNeededUntil, tl_want: Date.now() < this.tlNeededUntil ? (this.tlWantDate || "") : "" }, 200, CORS);
+      return json({ ok: true, ts: Date.now(), collector_conflict: conflict, tl_needed: Date.now() < this.tlNeededUntil, tl_want: Date.now() < this.tlNeededUntil ? (this.tlWantDate || "") : "" }, 200, CORS);
     }
     if (url.pathname === "/state") {
       if (!this.raw) return json({ connected: false, stale: true, error: "no_state" }, 503, CORS);
-      return new Response(this.raw, {
+      let body = this.raw;
+      const now = Date.now();
+      while (this.collectorSwitches.length && now - this.collectorSwitches[0] > 120000) this.collectorSwitches.shift();
+      if (this.collectorSwitches.length >= 2) {
+        try { const o = JSON.parse(body); o.collector_conflict = true; body = JSON.stringify(o); } catch (e) { /* état non JSON : ignoré */ }
+      }
+      return new Response(body, {
         status: 200,
         headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...CORS },
       });

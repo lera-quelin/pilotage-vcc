@@ -1841,7 +1841,7 @@ function kpiCard(label, value, sub, color, key, active, extra) {
 function paintKpis(recs, iso) {
   const eff = recs.length, cnt = (f) => recs.filter(r => r.fam === f).length;
   const pct = (n) => eff ? `${Math.round(n / eff * 100)}% de l'effectif` : '';
-  const prod = cnt('PROD'), form = cnt('FORM'), dof = cnt('DO'), conge = cnt('CONGE'), ferie = cnt('FERIE'), recup = cnt('RECUP');
+  const form = cnt('FORM'), dof = cnt('DO'), conge = cnt('CONGE'), ferie = cnt('FERIE'), recup = cnt('RECUP');
   const absj = cnt('ABS_J'), absnj = cnt('ABS_NJ'), noplan = cnt('NOPLAN'), other = cnt('DEMISSION') + cnt('NONPLAN') + cnt('AUTRE');
   const A = (k) => S.filters.fam.has(k);
   const flagged = recs.filter(r => r.fam === 'PROD' && r.flags.length);
@@ -1855,9 +1855,12 @@ function paintKpis(recs, iso) {
   const missingLive = recs.filter(r => r.planned && r.shiftS != null && r.conn.k === 'MISSING').length;
   const absTotal = absj + absnj + missingLive;
   const absSub = `${absj} justif. · ${absnj} non justif.` + (missingLive ? ` · ${missingLive} non connecté${missingLive > 1 ? 's' : ''}` : '');
+  // Un absent est un planifié : les absents (ABS_J/ABS_NJ) restent comptés dans les planifiés
+  const prod = cnt('PROD') + absj + absnj;
+  const absInProd = absTotal;
   let html = `<div class="as-kpis">
     ${kpiCard('Effectif', eff, prof(iso) ? 'Profil Agent' : 'déduit du planning', '#175b69', null, false)}
-    ${kpiCard('Planifiés PROD', prod, pct(prod), FAMILIES.PROD.color, 'PROD', A('PROD'), flagsCount ? `<span class="as-kpi-x">dont ${flagsCount} avec ${flagsWord}</span>` : '')}
+    ${kpiCard('Planifiés PROD', prod, pct(prod), FAMILIES.PROD.color, 'PROD', A('PROD'), `${absInProd ? `<span class="as-kpi-x">dont ${absInProd} absent${absInProd > 1 ? 's' : ''}</span>` : ''}${flagsCount ? `${absInProd ? ' · ' : ''}<span class="as-kpi-x">dont ${flagsCount} avec ${flagsWord}</span>` : ''}`)}
     ${kpiCard('Formation', form, pct(form), FAMILIES.FORM.color, 'FORM', A('FORM'))}
     ${kpiCard('Day Off', dof, pct(dof), FAMILIES.DO.color, 'DO', A('DO'))}
     ${kpiCard('Congés', conge, pct(conge), FAMILIES.CONGE.color, 'CONGE', A('CONGE'))}

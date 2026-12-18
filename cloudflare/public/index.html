@@ -540,6 +540,10 @@
         <span id="flash-weight-type" class="text-[10px] font-bold px-3 py-1 rounded-xl bg-violet-50 text-violet-700 border border-violet-200"></span>
         <button id="flash-reload" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200" title="Recharger les prévisions depuis flash_qs_prev.json">↻ Prévisions</button>
         <button id="flash-export" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200">⬇ Export</button>
+        <input id="flash-hist-date" type="date" class="text-[10px] font-bold px-2 py-1 rounded-lg bg-white text-slate-700 border border-slate-200" title="Consulter l'historique Flash QS d'une journée passée">
+        <button id="flash-hist-load" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-violet-50 text-violet-700 hover:bg-violet-100 border border-violet-200" title="Afficher l'historique Flash QS de la date choisie (base de données, lecture seule)">🕘 Historique</button>
+        <button id="flash-hist-live" class="hidden text-[10px] font-bold px-3 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-300">↩ Retour au live</button>
+        <span id="flash-hist-banner" class="hidden text-[10px] font-bold px-3 py-1 rounded-xl bg-violet-50 text-violet-700 border border-violet-200"></span>
         <button id="flash-clear-manual" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-300" title="Effacer toutes les saisies manuelles">🗑 Effacer saisies manuelles</button>
         <button id="flash-reset-all" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-red-600 text-white hover:bg-red-700 border border-red-700" title="RESET COMPLET : efface snapshots + cumuls + cache Worker KV (repart à zéro)">♻️ Reset cumuls</button>
         <button id="flash-undo-clear" class="hidden text-[10px] font-bold px-3 py-1 rounded-lg bg-amber-500 text-white hover:bg-amber-600 border border-amber-600" title="Restaurer les saisies manuelles effacées">↩ Annuler (Undo)</button>
@@ -658,6 +662,10 @@
         <div class="flex-1"></div>
         <button id="perf-refresh" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200">↻ Actualiser</button>
         <button id="perf-export" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200">⬇ Export</button>
+        <input id="perf-hist-date" type="date" class="text-[10px] font-bold px-2 py-1 rounded-lg bg-white text-slate-700 border border-slate-200" title="Consulter la performance d'une journée passée (historisée)">
+        <button id="perf-hist-load" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-violet-50 text-violet-700 hover:bg-violet-100 border border-violet-200" title="Afficher la performance de la date choisie (base de données, lecture seule)">🕘 Historique</button>
+        <button id="perf-hist-live" class="hidden text-[10px] font-bold px-3 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-300">↩ Retour au live</button>
+        <span id="perf-hist-banner" class="hidden text-[10px] font-bold px-3 py-1 rounded-xl bg-violet-50 text-violet-700 border border-violet-200"></span>
         <span id="perf-updated" class="text-[10px] font-bold px-2 py-1 rounded bg-slate-100 text-slate-500 border border-slate-200"></span>
       </div>
       <!-- Sous-onglets -->
@@ -1790,7 +1798,9 @@ function qsColor(v) { return v==null?'text-slate-400':v>=80?'text-emerald-600':v
 function zero(v) { return v===0?'<span class="text-slate-300">0</span>':v; }
 
 /* ─── Performance ─── */
+let PERF_HIST = null;   // date consultée en historique (string) — null = live
 async function loadAgentPerf() {
+  if (PERF_HIST) return;   // consultation historique : le live ne doit pas écraser l'affichage
   const el = document.getElementById('perf-table');
   if (!el) return;
   // 🔥 Ne pas effacer si on a déjà des données (évite la disparition au refresh)
@@ -1806,6 +1816,40 @@ async function loadAgentPerf() {
   } catch(e) {
     if (!PERF_DATA) el.innerHTML = `<div class="text-[11px] text-rose-500 py-4">Erreur: ${e.message}</div>`;
   }
+}
+
+function perfHistPaint() {
+  const b = document.getElementById('perf-hist-banner'), live = document.getElementById('perf-hist-live');
+  if (b) { b.classList.toggle('hidden', !PERF_HIST); if (PERF_HIST) b.textContent = '🕘 Historique ' + PERF_HIST + ' — lecture seule'; }
+  if (live) live.classList.toggle('hidden', !PERF_HIST);
+  const ref = document.getElementById('perf-refresh'); if (ref) ref.disabled = !!PERF_HIST;
+}
+/* ─── Historique Perf (base de données du Worker : snapshots quotidiens /day_arch) ─── */
+async function perfHistLoad() {
+  const inp = document.getElementById('perf-hist-date');
+  const date = inp && inp.value;
+  if (!date) { toast('Choisissez une date à consulter', 'warn', 3000); return; }
+  const el = document.getElementById('perf-table');
+  try {
+    if (el) el.innerHTML = '<div class="text-[11px] text-slate-400 py-4 text-center">Chargement de l\'historique…</div>';
+    const res = await fetch(API_BASE + '/day_arch?kind=perf&dates=' + encodeURIComponent(date), { cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const j = await res.json();
+    const day = (j.days || {})[date];
+    if (!day) { toast('Aucune performance archivée pour le ' + date, 'warn', 4000); if (el) el.innerHTML = ''; return; }
+    PERF_HIST = date;
+    renderAgentPerf(day);
+    const upd = document.getElementById('perf-updated');
+    if (upd) upd.textContent = 'hist. ' + date;
+    perfHistPaint();
+    toast('Performance du ' + date + ' (historique, lecture seule)', 'ok', 3000);
+  } catch (e) { console.warn(e); toast('Historique perf indisponible : ' + e.message, 'warn', 4000); if (el) el.innerHTML = ''; }
+}
+function perfHistBack() {
+  PERF_HIST = null;
+  PERF_DATA = null;
+  perfHistPaint();
+  loadAgentPerf();
 }
 
 function perfRow(a) {
@@ -2065,7 +2109,10 @@ function renderTimelines(data, banner) {
 // Boutons et auto-load
 document.addEventListener('DOMContentLoaded', () => {
   const refBtn = document.getElementById('perf-refresh');
-  if (refBtn) refBtn.onclick = () => { PERF_DATA = null; loadAgentPerf(); };
+  if (refBtn) refBtn.onclick = () => { PERF_HIST = null; PERF_DATA = null; perfHistPaint(); loadAgentPerf(); };
+  const phLoad = document.getElementById('perf-hist-load'), phLive = document.getElementById('perf-hist-live');
+  if (phLoad) phLoad.onclick = perfHistLoad;
+  if (phLive) phLive.onclick = perfHistBack;
   const tlRefBtn = document.getElementById('tl-refresh');
   if (tlRefBtn) tlRefBtn.onclick = () => loadTimelines(true);
   const tlDateIn = document.getElementById('tl-date');
@@ -2132,6 +2179,10 @@ function noteFreshness(s) {
 function applyState(s) {
   if (!s) return;
   noteFreshness(s);
+  if (s.collector_conflict && !STATE._colConflictWarned) {
+    STATE._colConflictWarned = true;
+    toast('⚠ Deux collectors tournent en parallèle (les données alternent et s\'écrasent). Un seul processus collector.py doit être actif.', 'warn', 15000);
+  }
   STATE.agents  = s.agents  || STATE.agents;
     STATE.queues  = s.queues  || STATE.queues;
     STATE.globals = s.globals || STATE.globals;
@@ -2563,6 +2614,7 @@ function renderCompetencies() {
    ONGLET FLASH QS - layout Excel Batonnage + édition manuelle + Prévision
    ════════════════════════════════════════════════════════════════════ */
 let FLASH = null;
+let FLASH_HIST = null;   // date consultée en historique (string) — null = live
 let PREV_DATA = null;          // données prévisions + capacitaire (onglet Prévision)
 let PREV_EDIT = { mode: false, previsions: {}, capacitaire: {} };
 
@@ -2570,10 +2622,42 @@ const FLASH_COLORS = { HYPER:"#10b981", AFR:"#f97316", DRIVE:"#ef4444", SAV:"#8b
 
 async function flashQsLoad() {
   try {
+    if (FLASH_HIST) return;   // consultation historique : le live ne doit pas écraser l'affichage
     if (!STATE.flash_qs) return;
     FLASH = STATE.flash_qs;   // poussé par collector.py via le Worker (/state)
     renderFlashQS();
   } catch (e) { console.warn("flash_qs load error:", e); }
+}
+
+/* ─── Historique Flash QS (base de données du Worker : snapshots quotidiens /day_arch) ─── */
+async function flashHistLoad() {
+  const inp = document.getElementById('flash-hist-date');
+  const date = inp && inp.value;
+  if (!date) { toast('Choisissez une date à consulter', 'warn', 3000); return; }
+  try {
+    const res = await fetch(API_BASE + '/day_arch?kind=flash&dates=' + encodeURIComponent(date), { cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const j = await res.json();
+    const day = (j.days || {})[date];
+    if (!day || !Array.isArray(day.creneaux)) { toast('Aucun historique Flash QS archivé pour le ' + date, 'warn', 4000); return; }
+    FLASH_HIST = date;
+    FLASH = day;
+    renderFlashQS();
+    flashHistPaint();
+    toast('Flash QS du ' + date + ' (historique, lecture seule)', 'ok', 3000);
+  } catch (e) { console.warn(e); toast('Historique Flash QS indisponible : ' + e.message, 'warn', 4000); }
+}
+function flashHistBack() {
+  FLASH_HIST = null;
+  if (STATE.flash_qs) FLASH = STATE.flash_qs;
+  renderFlashQS();
+  flashHistPaint();
+}
+function flashHistPaint() {
+  const b = document.getElementById('flash-hist-banner'), live = document.getElementById('flash-hist-live');
+  if (b) { b.classList.toggle('hidden', !FLASH_HIST); if (FLASH_HIST) b.textContent = '🕘 Historique ' + FLASH_HIST + ' — lecture seule'; }
+  if (live) live.classList.toggle('hidden', !FLASH_HIST);
+  ['flash-clear-manual', 'flash-reset-all', 'flash-undo-clear', 'flash-reload'].forEach(id => { const x = document.getElementById(id); if (x) x.disabled = !!FLASH_HIST; });
 }
 
 async function prevLoad() {
@@ -2844,6 +2928,36 @@ window.flashEditMailCumul = flashEditMailCumul;
 // jour en live, jours passés via les archives du Worker (flash_arch / perf_arch
 // / tl_arch) · prévisions de toute date reconstituées via flash_prev_all.
 function exportSvToday() { return new Date().toLocaleDateString('sv-SE'); }
+/* Périodes prédéfinies d'export → [du, au] (dates sv-SE) */
+function exportParisToday() { return new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' }); }
+function exportAddDaysISO(iso, n) { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toLocaleDateString('sv-SE'); }
+function exportWeekRange(y, w) {
+  const jan4 = new Date(Date.UTC(y, 0, 4));
+  const day1 = jan4.getUTCDay() || 7;
+  const monday = new Date(Date.UTC(y, 0, 4 - day1 + 1 + (w - 1) * 7));
+  const f = (d) => d.toISOString().slice(0, 10);
+  return [f(monday), f(new Date(monday.getTime() + 6 * 86400000))];
+}
+function exportPresetRange(preset, week, year) {
+  const today = exportParisToday();
+  if (preset === 'today') return [today, today];
+  if (preset === 'yesterday') { const y = exportAddDaysISO(today, -1); return [y, y]; }
+  if (preset === 'last7') return [exportAddDaysISO(today, -6), today];
+  if (preset === 'week') { const d = new Date(today + 'T12:00:00'); const dow = (d.getDay() + 6) % 7; return [exportAddDaysISO(today, -dow), exportAddDaysISO(today, 6 - dow)]; }
+  if (preset === 'month') return [today.slice(0, 8) + '01', today];
+  if (preset === 'wnum' && week >= 1 && week <= 53) return exportWeekRange(year, week);
+  return null;
+}
+function exportIsoWeekOf(iso) {
+  const d = new Date(iso + 'T12:00:00Z');
+  const t = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+  const day = (t.getUTCDay() + 6) % 7;
+  t.setUTCDate(t.getUTCDate() - day + 3);
+  const firstThu = new Date(Date.UTC(t.getUTCFullYear(), 0, 4));
+  const fd = (firstThu.getUTCDay() + 6) % 7;
+  firstThu.setUTCDate(firstThu.getUTCDate() - fd + 3);
+  return 1 + Math.round((t - firstThu) / (7 * 86400000));
+}
 function exportRangeDays(d1, d2) {
   const out = []; const end = new Date(d2 + 'T12:00:00'); const cur = new Date(d1 + 'T12:00:00');
   if (isNaN(cur) || isNaN(end) || cur > end) return [exportSvToday()];
@@ -3013,7 +3127,23 @@ function openExportModal(kind) {
   modal.innerHTML = `<div class="bg-white rounded-2xl shadow-2xl p-5 w-[420px] border-t-4" style="border-color:#10b981">
     <div class="text-sm font-extrabold text-slate-900">⬇ Export — ${titles[kind] || kind}</div>
     <div class="text-[10px] text-slate-500 mt-1">${notes[kind] || ''}</div>
-    <div class="flex gap-2 mt-3">
+    <div class="flex gap-2 mt-3 items-end">
+      <label class="flex-1 text-[10px] font-bold text-slate-500">Période
+        <select id="exp-preset" class="w-full mt-0.5 px-2 py-1.5 border-2 border-slate-200 rounded-lg text-[11px] font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-300">
+          <option value="">Plage personnalisée</option>
+          <option value="today">Aujourd'hui</option>
+          <option value="yesterday">Hier</option>
+          <option value="week">Cette semaine (lun → dim)</option>
+          <option value="month">Ce mois-ci</option>
+          <option value="last7">7 derniers jours</option>
+          <option value="wnum">Par n° de semaine…</option>
+        </select></label>
+      <label id="exp-week-wrap" class="hidden text-[10px] font-bold text-slate-500">Semaine n°
+        <input id="exp-week" type="number" min="1" max="53" value="${exportIsoWeekOf(exportParisToday())}" class="w-16 mt-0.5 px-2 py-1.5 border-2 border-slate-200 rounded-lg text-[11px] font-bold text-slate-700"></label>
+      <label id="exp-year-wrap" class="hidden text-[10px] font-bold text-slate-500">Année
+        <input id="exp-year" type="number" min="2024" max="2100" value="${new Date().getFullYear()}" class="w-20 mt-0.5 px-2 py-1.5 border-2 border-slate-200 rounded-lg text-[11px] font-bold text-slate-700"></label>
+    </div>
+    <div class="flex gap-2 mt-2">
       <label class="flex-1 text-[10px] font-bold text-slate-500">Du <input id="exp-from" type="date" value="${today}" class="w-full mt-0.5 px-2 py-1.5 border-2 border-slate-200 rounded-lg text-[11px] font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-300"></label>
       <label class="flex-1 text-[10px] font-bold text-slate-500">Au <input id="exp-to" type="date" value="${today}" class="w-full mt-0.5 px-2 py-1.5 border-2 border-slate-200 rounded-lg text-[11px] font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-300"></label>
     </div>
@@ -3029,6 +3159,23 @@ function openExportModal(kind) {
   modal.querySelector('#exp-cancel').onclick = close;
   modal.onclick = (e) => { if (e.target === modal) close(); };
   const status = () => modal.querySelector('#exp-status');
+  const presetSel = modal.querySelector('#exp-preset');
+  const weekWrap = modal.querySelector('#exp-week-wrap'), yearWrap = modal.querySelector('#exp-year-wrap');
+  const applyPreset = () => {
+    const p = presetSel.value;
+    weekWrap.classList.toggle('hidden', p !== 'wnum');
+    yearWrap.classList.toggle('hidden', p !== 'wnum');
+    if (!p) return;
+    const week = parseInt(modal.querySelector('#exp-week').value, 10) || 1;
+    const year = parseInt(modal.querySelector('#exp-year').value, 10) || new Date().getFullYear();
+    const r = exportPresetRange(p, week, year);
+    if (!r) return;
+    modal.querySelector('#exp-from').value = r[0];
+    modal.querySelector('#exp-to').value = r[1];
+  };
+  presetSel.onchange = applyPreset;
+  modal.querySelector('#exp-week').onchange = applyPreset;
+  modal.querySelector('#exp-year').onchange = applyPreset;
   const gather = async () => {
     const d1 = modal.querySelector('#exp-from').value || today;
     const d2 = modal.querySelector('#exp-to').value || today;
@@ -3142,6 +3289,7 @@ function renderFlashDMTCreneaux(f) {
 // ─── Édition manuelle d'un cumul (modal inline) ───
 let _lastManualBackup = null;
 function flashEditCumul(creneauIdx, comp, field) {
+  if (FLASH_HIST) { toast('Consultation historique (' + FLASH_HIST + ') — saisie désactivée', 'warn', 3500); return; }
   const labelMap = {offered: 'CUMUL REÇUS', answered: 'CUMUL TRAITÉS', answered_lt60: 'CUMUL TRAITÉS <60s'};
   const label = labelMap[field] || field;
   const creneau = FLASH?.creneaux?.[creneauIdx];
@@ -3340,6 +3488,9 @@ document.addEventListener('DOMContentLoaded', () => {
   const btn=document.getElementById('flash-reload');
   if(btn) btn.onclick=async()=>{btn.disabled=true;btn.textContent='…';try{await fetch(API_BASE + '/flash_qs/reload',{method:'POST'});}catch(e){console.warn(e);}await flashQsLoad();await prevLoad();btn.disabled=false;btn.textContent='↻ Prévisions';};
   bindPrevButtons(); bindClearManualButton(); bindResetAllButton();
+  const fhLoad=document.getElementById('flash-hist-load'), fhLive=document.getElementById('flash-hist-live');
+  if (fhLoad) fhLoad.onclick = flashHistLoad;
+  if (fhLive) fhLive.onclick = flashHistBack;
 });
 flashQsLoad(); prevLoad(); setInterval(flashQsTick, 2000);
 document.addEventListener('DOMContentLoaded', () => { const pb=document.querySelector('[data-tab="prev"]'); if(pb) pb.addEventListener('click',()=>{if(!PREV_DATA)prevLoad();}); });

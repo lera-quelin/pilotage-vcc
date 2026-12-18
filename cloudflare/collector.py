@@ -32,6 +32,9 @@ TICK_INTERVAL = float(os.environ.get("TICK_INTERVAL", "1"))
 MAX_RUNTIME_S = int(os.environ.get("MAX_RUNTIME_S", "17400"))
 # 🔥 Temps réel : push quasi à chaque tick (limite KV ignorée volontairement)
 PUSH_INTERVAL = float(os.environ.get("PUSH_INTERVAL", "2"))
+# Identité unique de ce processus collector : le DO détecte ainsi deux instances
+# qui pousseraient en parallèle (elles s'écraseraient mutuellement → clignotement).
+INSTANCE_ID = os.environ.get("COLLECTOR_INSTANCE_ID") or uuid.uuid4().hex[:12]
 # Tirage des commandes du dashboard : secours uniquement — le WebSocket StateHub
 # réveille le collector instantanément à chaque commande (PULL_INTERVAL ≠ latence réelle)
 PULL_INTERVAL = float(os.environ.get("PULL_INTERVAL", "60"))
@@ -2186,6 +2189,7 @@ async def _quick_push_tick():
         "connected": True, "mode": "cloud", "server_ts": time.time(),
         "last_agent_scrape": STATE["last_agent_scrape"],
         "last_queue_scrape": STATE["last_queue_scrape"],
+        "instance_id": INSTANCE_ID,
         "partial": True,
     }, partial=True)
     _note_tl_need(resp)
@@ -2962,6 +2966,7 @@ async def run_session(start_time: float, restore: bool = True):
                             "mail_hist": _mail_hist_payload(),
                             "connected": True,
                             "mode": "cloud",
+                            "instance_id": INSTANCE_ID,
                             "competency_skills": COMPETENCIES,
                             "all_skills": sorted(set(list((API_CACHE.get("skills") or {}).keys()) + [s for v in COMPETENCIES.values() for s in v])),
                             "server_ts": time.time(),

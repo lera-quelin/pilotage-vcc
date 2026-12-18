@@ -6,11 +6,13 @@
    4. Audit saisie écart sur Nice — centralisation des écarts validés
    5. Pannes impactantes recensées — historique des requalifications « Panne / Outage »
 
-   Module isolé : lit en lecture seule les données existantes
-   (window.ASSIDUITE : plans / profils / matching Liste Active / connStatus ;
-   STATE.agent_timelines : Timelines Vonage) et n'altère aucun module existant.
-   Synchronisation : Worker /api/audit (KV dédiée audit_state:<date>, TTL 7 j)
-   + WebSocket StateHub canal « audit » (AUDIT_UPDATED) ; LocalStorage = repli.
+   Calculs : 100 % serveur (GET /api/audit/compute — Worker, base + Timelines DO,
+   horloge et fuseau serveur) → affichage iso entre tous les postes. Aucun
+   repli local : pendant le calcul un overlay flou est affiché, en cas
+   d'échec un message avec bouton « Réessayer » (jamais de calcul client).
+   Décisions (coches, requalifications, commentaires, routage Nice/Pannes) :
+   Worker /api/audit (KV dédiée audit_state:<date>, TTL 7 j) + WebSocket
+   StateHub canal « audit » (AUDIT_UPDATED).
    ═══════════════════════════════════════════════════════════════════════ */
 (function () {
 'use strict';
@@ -18,39 +20,24 @@
 /* ───────────────────────── 1. UTILITAIRES ───────────────────────── */
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const norm = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 const pad = (n) => String(n).padStart(2, '0');
 const TZ = { paris: 'Europe/Paris', mada: 'Indian/Antananarivo' };
 const tzName = () => TZ[(window.ASSIDUITE && window.ASSIDUITE.S && window.ASSIDUITE.S.cfg && window.ASSIDUITE.S.cfg.tz) || 'paris'] || TZ.paris;
 const todayISO = (tz) => new Date().toLocaleDateString('sv-SE', { timeZone: tz || tzName() });
-const monthKeyOf = (iso) => iso.slice(5, 7) + iso.slice(0, 4);
 const addDays = (iso, n) => { const [y, m, d] = iso.split('-').map(Number); const t = new Date(Date.UTC(y, m - 1, d + n)); return `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())}`; };
-/* Conversion minutes locales → timestamp absolu : déléguée à assiduite.js (même fuseau, même DST) */
-function toAbs(iso, minutes, tz) {
-  const A = window.ASSIDUITE;
-  if (A && typeof A.toAbs === 'function') return A.toAbs(iso, minutes, tz || tzName());
-  const [y, mo, d] = iso.split('-').map(Number);
-  return new Date(`${y}-${pad(mo)}-${pad(d)}T00:00:00`).getTime() + minutes * 60000 - tzOffsetMs(tz || tzName());
-}
-function tzOffsetMs(tz) { try { return new Date(new Date().toLocaleString('sv-SE', { timeZone: tz })).getTime() - new Date(new Date().toLocaleString('sv-SE', { timeZone: 'UTC' })).getTime(); } catch (e) { return 0; } }
 const fmtMin = (m) => (m == null || isNaN(m)) ? '—' : `${pad(Math.floor(((m % 1440) + 1440) % 1440 / 60))}:${pad(Math.round(((m % 1440) + 1440) % 1440 % 60))}`;
 const fmtDurMs = (ms) => { if (ms == null || isNaN(ms) || ms < 0) return '—'; const s = Math.round(ms / 1000); return `${pad(Math.floor(s / 3600))}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`; };
 const fmtDeltaSec = (sec) => (sec == null || isNaN(sec)) ? '—' : (sec < 0 ? '-' : '') + fmtDurMs(Math.abs(sec) * 1000);
-const fmtAbsTime = (abs, tz) => (abs == null || isNaN(abs)) ? '—' : new Date(abs).toLocaleTimeString('fr-FR', { timeZone: tz || tzName(), hour: '2-digit', minute: '2-digit' });
-const isLunchAct = (act) => /lunch|d[ée]jeuner/i.test(String(act || ''));
-const isLunchEv = (ev) => /lunch|d[ée]jeuner/i.test(String((ev && ev.l) || ''));
 
 /* ───────────────────────── 2. SYNCHRONISATION TEMPS RÉEL ─────────────────────────
-   Source de vérité : Worker /api/audit (KV dédiée audit_state:<date>, TTL 7 j) +
-   broadcast WebSocket StateHub « AUDIT_UPDATED » (canal ?channel=audit).
-   LocalStorage = cache de repli en cas de coupure réseau temporaire uniquement.
+   Décisions (coches, requalifications, commentaires, routage) : Worker /api/audit
+   (KV dédiée audit_state:<date>, TTL 7 j) + broadcast WebSocket StateHub
+   « AUDIT_UPDATED » (canal ?channel=audit). Pas de stockage local : l'état
+   affiché vient toujours du serveur → identique sur tous les postes.
    Fusion concurrente : chaque entrée est horodatée (`at`) — la plus récente gagne. */
-const STORE_KEY = 'audit_state_v1';
 const ST = { v: 1, decisions: {}, nice: {}, pannes: {} };
 const SYNC = { status: 'init', ws: null, wsRetry: 0, pushTimer: 0, pending: new Map() };
 const apiBase = () => (typeof API_BASE !== 'undefined' && API_BASE) ? API_BASE : (window.API_BASE || '');
-function loadStore() { try { const s = JSON.parse(localStorage.getItem(STORE_KEY) || 'null'); if (s && s.v === 1) { ST.decisions = s.decisions || {}; ST.nice = s.nice || {}; ST.pannes = s.pannes || {}; } } catch (e) { /* stockage indisponible */ } }
-function localMirror() { try { localStorage.setItem(STORE_KEY, JSON.stringify(ST)); } catch (e) { /* quota */ } }
 function decision(uid) { return ST.decisions[uid] || (ST.decisions[uid] = {}); }
 
 /* Tranche du state limitée à un jour (les uids portent la date : kind|date|agent) */
@@ -73,7 +60,6 @@ function mergeRemote(date, state) {
     });
   };
   take(ST.decisions, state.decisions); take(ST.nice, state.nice); take(ST.pannes, state.pannes);
-  if (changed) localMirror();
   return changed;
 }
 function paintSync() {
@@ -81,13 +67,12 @@ function paintSync() {
   const cfg = {
     init: ['au-wait', 'Synchronisation…'],
     on: ['au-ok', 'Synchronisé en temps réel'],
-    off: ['au-off', 'Hors ligne — local']
+    off: ['au-off', 'Hors ligne — reconnexion…']
   }[SYNC.status] || ['au-wait', 'Synchronisation…'];
   el.className = 'au-syncdot ' + cfg[0];
   el.innerHTML = `<i></i>${cfg[1]}`;
 }
 function saveStore(rerender) {
-  localMirror();
   if (rerender) render();
   clearTimeout(SYNC.pushTimer);
   SYNC.pushTimer = setTimeout(() => pushDate(S.date), 300);
@@ -136,18 +121,30 @@ function connectWS() {
 }
 
 /* ───────────────────────── 2b. CALCUL SERVEUR (/api/audit/compute) ─────────────────────────
-   Les détections affichées sont calculées par le Worker (GET /api/audit/compute) à partir
-   de la base (planning parsé vcc_planning_parsed + Timelines du DO), avec l'horloge serveur
-   et le fuseau Indian/Antananarivo : affichage iso entre tous les utilisateurs.
-   Les détecteurs locaux (section 6) ne servent qu'au repli en cas d'indisponibilité. */
+   Les détections affichées sont TOUJOURS calculées par le Worker (GET /api/audit/compute)
+   à partir de la base (planning parsé vcc_planning_parsed + Timelines du DO), avec
+   l'horloge serveur et le fuseau Indian/Antananarivo : affichage iso entre tous les
+   postes. Aucun calcul local de repli : tant que le calcul n'est pas disponible,
+   un overlay flou couvre l'affichage ; en cas d'échec, message + bouton Réessayer. */
 const COMPUTE = { cache: new Map(), pending: new Set() };
-function computeFor(iso) { return COMPUTE.cache.get(iso) || null; }
+function computeFor(iso) { const c = COMPUTE.cache.get(iso); return (c && c.data) || null; }
+function computeStatus(iso) {
+  const c = COMPUTE.cache.get(iso);
+  if (c && c.data) return c.failed ? 'stale' : 'ok';
+  if (c && c.failed) return 'failed';
+  return 'loading';
+}
 function paintCalc() {
   const el = $('au-calc'); if (!el) return;
-  const c = computeFor(S.date);
-  if (c && c.data) { el.className = 'au-syncdot au-ok'; el.innerHTML = '<i></i>Calculs serveur — iso'; }
-  else if (c && c.failed) { el.className = 'au-syncdot au-off'; el.innerHTML = '<i></i>Calculs locaux (serveur indispo)'; }
-  else { el.className = 'au-syncdot au-wait'; el.innerHTML = '<i></i>Calculs serveur…'; }
+  const st = computeStatus(S.date);
+  const cfg = {
+    ok: ['au-ok', 'Calculs serveur — iso'],
+    stale: ['au-off', 'Calculs serveur — recalcul…'],
+    failed: ['au-off', 'Calculs serveur indisponibles'],
+    loading: ['au-wait', 'Calculs serveur…']
+  }[st];
+  el.className = 'au-syncdot ' + cfg[0];
+  el.innerHTML = `<i></i>${cfg[1]}`;
 }
 function fetchCompute(iso) {
   if (!iso || !apiBase() || COMPUTE.pending.has(iso)) return Promise.resolve(null);
@@ -156,13 +153,14 @@ function fetchCompute(iso) {
     .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
     .then(j => {
       if (j && j.date === iso && j.lates) COMPUTE.cache.set(iso, { data: j, failed: false });
-      else COMPUTE.cache.set(iso, { data: null, failed: true });
+      else { const prev = COMPUTE.cache.get(iso); COMPUTE.cache.set(iso, { data: (prev && prev.data) || null, failed: true }); }
       paintCalc();
       if (iso === S.date) render();
       return j || null;
     })
     .catch(() => {
-      COMPUTE.cache.set(iso, { data: null, failed: true });
+      const prev = COMPUTE.cache.get(iso);
+      COMPUTE.cache.set(iso, { data: (prev && prev.data) || null, failed: true });
       paintCalc();
       if (iso === S.date) render();
       return null;
@@ -177,308 +175,50 @@ const SRV_REQUAL = {
   early: { options: ['Départ anticipé', 'Panne / Outage', 'Autre'], route: { 'Départ anticipé': 'nice:depart', 'Panne / Outage': 'pannes:Départ' } },
   lunch: { route: 'nice:retard' }
 };
-const SRV_REQUAL_KEY = { late: 'late', gaps: 'gap', absences: 'absence', early: 'early', lunch: 'lunch' };
+const SRV_REQUAL_KEY = { lates: 'late', gaps: 'gap', absences: 'absence', early: 'early', lunch: 'lunch' };
 function srvList(iso, key) {
   const c = computeFor(iso);
-  const l = c && c.data && c.data[key];
+  const l = c && c[key];
   if (!Array.isArray(l)) return null;
   const rq = SRV_REQUAL[SRV_REQUAL_KEY[key]];
-  return l.map(x => Object.assign({}, x, rq ? { requal: rq } : {}));
+  return l.map(x => {
+    const o = Object.assign({}, x);
+    if (rq && rq.options) o.requal = { options: rq.options, route: rq.route };
+    else if (rq && rq.route) o.route = rq.route;   // lunch : validation directe → Nice (retards)
+    return o;
+  });
 }
-const latesFor = (iso) => srvList(iso, 'lates') || detectLates(iso);
-const gapsFor = (iso) => srvList(iso, 'gaps') || detectGaps(iso);
-const absencesFor = (iso) => srvList(iso, 'absences') || detectAbsences(iso);
-const earlyFor = (iso) => srvList(iso, 'early') || detectEarlyOuts(iso);
-const lunchFor = (iso) => srvList(iso, 'lunch') || detectLunchLate(iso);
-const coffeeFor = (iso) => srvList(iso, 'coffee') || detectCoffee(iso);
-const nopauseFor = (iso) => srvList(iso, 'nopause') || detectNoPause(iso);
+const latesFor = (iso) => srvList(iso, 'lates');
+const gapsFor = (iso) => srvList(iso, 'gaps');
+const absencesFor = (iso) => srvList(iso, 'absences');
+const earlyFor = (iso) => srvList(iso, 'early');
+const lunchFor = (iso) => srvList(iso, 'lunch');
+const coffeeFor = (iso) => srvList(iso, 'coffee');
+const nopauseFor = (iso) => srvList(iso, 'nopause');
 const planAnomaliesFor = (iso) => {
   const c = computeFor(iso);
-  if (c && c.data && c.data.plan) return c.data.plan;
-  return detectPlanningAnomalies(iso);
+  return (c && c.plan) || null;
 };
-const degradedBanner = (iso) => {
-  const c = computeFor(iso);
-  if (c && c.data) return '';
-  return `<div class="au-card" style="border-color:#f59e0b"><div class="au-empty" style="color:#b45309">⚠ Calculs serveur indisponibles — affichage calculé localement, susceptible de différer d'un poste à l'autre.</div></div>`;
-};
+/* Overlay plein affichage pendant le calcul serveur (fond flouté) + état d'erreur */
+function computeOverlay(iso) {
+  const st = computeStatus(iso);
+  if (st === 'ok') return '';
+  if (st === 'stale') return `<div class="au-card" style="border-color:#f59e0b"><div class="au-empty" style="color:#b45309">⚠ Derniers calculs serveur affichés — nouveau calcul en cours ou indisponible (aucun calcul local).</div></div>`;
+  const main = $('au-main');
+  const ov = document.createElement('div');
+  ov.className = 'au-overlay';
+  ov.innerHTML = st === 'failed'
+    ? `<div class="au-spin" style="display:none"></div><div style="font-size:12.5px;font-weight:800;color:#b45309">⚠ Calculs serveur indisponibles</div><div class="au-muted" style="font-size:11px;max-width:340px;text-align:center">L'affichage reste identique sur tous les postes : aucun calcul local n'est effectué. Vérifiez la connexion puis réessayez.</div><button class="au-btn" data-act="retry-calc">↻ Réessayer</button>`
+    : `<div class="au-spin"></div><div style="font-size:12px;font-weight:700;color:var(--muted)">Calculs serveur en cours…</div>`;
+  if (main) main.appendChild(ov);
+  return '';
+}
 
 /* ───────────────────────── 3. ÉTAT UI ───────────────────────── */
 const S = {
   date: null, sub: 'plan', built: false,
-  archCache: new Map(), archPending: new Set(),   // Timelines archivées (/tl_arch) : parisKey → agents[]
   timer: null
 };
-
-/* ───────────────────────── 4. ACCÈS TIMELINES ───────────────────────── */
-function liveAgents() {
-  const T = (typeof STATE !== 'undefined' && STATE.agent_timelines);
-  return (T && Array.isArray(T.agents)) ? T.agents : null;
-}
-function parisKeysOf(iso) {
-  const tz = tzName();
-  const keys = new Set();
-  for (const mins of [0, 1439]) {
-    try { keys.add(new Date(toAbs(iso, mins, tz)).toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' })); } catch (e) { /* ignore */ }
-  }
-  return [...keys];
-}
-function liveWindowHas(iso) {
-  /* Les Timelines temps réel couvrent 3 jours Paris (D-2 → aujourd'hui) :
-     utilisables directement pour ces dates, sans dépendre des archives. */
-  if (!liveAgents()) return false;
-  const t = todayISO();
-  for (let k = 0; k <= 2; k++) if (addDays(t, -k) === iso) return true;
-  return false;
-}
-function tlAgentsFor(iso) {
-  if (liveWindowHas(iso)) return liveAgents() || [];
-  const keys = parisKeysOf(iso).filter(k => !S.archCache.has(k) && !S.archPending.has(k));
-  if (keys.length && typeof API_BASE !== 'undefined') {
-    keys.forEach(k => S.archPending.add(k));
-    fetch(API_BASE + '/tl_arch?dates=' + encodeURIComponent(keys.join(',')))
-      .then(r => r.ok ? r.json() : {})
-      .then(j => { Object.entries((j && j.days) || {}).forEach(([k, v]) => S.archCache.set(k, (v && v.agents) || [])); })
-      .catch(() => {})
-      .finally(() => { keys.forEach(k => { if (!S.archCache.has(k)) S.archCache.set(k, []); S.archPending.delete(k); }); render(); });
-    return [];
-  }
-  const out = [];
-  parisKeysOf(iso).forEach(k => (S.archCache.get(k) || []).forEach(a => { if (!out.includes(a)) out.push(a); }));
-  return out;
-}
-/* Archive Timelines absente pour cette date (hors fenêtre live) ? */
-function archMissing(iso) {
-  if (liveWindowHas(iso)) return false;
-  const keys = parisKeysOf(iso);
-  return keys.length > 0 && keys.every(k => S.archCache.has(k) && !(S.archCache.get(k) || []).length);
-}
-/* Index des timelines : agentId, WD résolu, prénom */
-let tlIdx = { src: null, byId: new Map(), byWd: new Map(), byFn: new Map() };
-function tlIndex(iso) {
-  const agents = tlAgentsFor(iso);
-  const src = liveWindowHas(iso) ? 'live:' + (((typeof STATE !== 'undefined') && STATE.agent_timelines && STATE.agent_timelines.server_ts) || 0) : 'arch:' + parisKeysOf(iso).map(k => S.archCache.has(k) ? 1 : 0).join('');
-  if (tlIdx.src === src && tlIdx.byId.size) return tlIdx;
-  const byId = new Map(), byWd = new Map(), byFn = new Map();
-  const A = window.ASSIDUITE;
-  for (const a of agents || []) {
-    const evs = (a.timeline || []).filter(e => e && e.s && !e.lo);
-    const loEvs = (a.timeline || []).filter(e => e && e.s && e.lo);
-    if (!evs.length && !loEvs.length) continue;
-    const entry = { name: a.name, evs, loEvs };
-    byId.set(String(a.agentId), entry);
-    const wd = (A && typeof A.resolveNiceId === 'function') ? A.resolveNiceId(a.name) : null;
-    if (wd && !byWd.has(String(wd))) byWd.set(String(wd), entry);
-    const fn = norm(String(a.name || '').split(/[\s,]/)[0] || '');
-    if (fn && !byFn.has(fn)) byFn.set(fn, entry);
-  }
-  tlIdx = { src, byId, byWd, byFn };
-  return tlIdx;
-}
-function tlEntryFor(rec, iso) {
-  const idx = tlIndex(iso);
-  const A = window.ASSIDUITE;
-  const idKey = String((rec.wd || rec.nice || '') + '');
-  if (idKey && idx.byId.has(idKey)) return idx.byId.get(idKey);
-  if (idKey && idx.byWd.has(idKey)) return idx.byWd.get(idKey);
-  const la = (A && typeof A.listeActiveEntry === 'function') ? A.listeActiveEntry(rec) : null;
-  if (la) {
-    if (idx.byId.has(String(la.nice))) return idx.byId.get(String(la.nice));
-    if (idx.byWd.has(String(la.nice))) return idx.byWd.get(String(la.nice));
-  }
-  const fn = norm(String(rec.name || '').split(/[\s,]/)[0] || '');
-  if (fn && idx.byFn.has(fn)) return idx.byFn.get(fn);
-  return null;
-}
-/* Intervalles bornés au jour affiché (même logique que assiduite.syncTimelines) */
-function tlIvs(entry, iso) {
-  if (!entry) return [];
-  const tz = tzName(), d0 = toAbs(iso, 0, tz), d1 = toAbs(iso, 1440, tz);
-  const ivsAll = entry.evs.map(e => { const s = Date.parse(e.s); return (isNaN(s) || e.lo) ? null : [s, s + (e.d || 0)]; }).filter(Boolean);
-  ivsAll.sort((x, y) => x[0] - y[0]);
-  return ivsAll.filter(x => x[1] > d0 && x[0] < d1).map(x => [Math.max(x[0], d0), Math.min(x[1], d1)]);
-}
-
-/* ───────────────────────── 5. LIGNES DU JOUR (réplique allégée de dayRecords, en lecture seule) ───────────────────────── */
-function ensureAssiduite() {
-  const A = window.ASSIDUITE;
-  if (!A) return null;
-  if (!A.S.built && typeof A.init === 'function') { try { A.init(); } catch (e) { /* module indisponible */ } }
-  return A;
-}
-function auditRecs(iso) {
-  const A = ensureAssiduite(); if (!A) return [];
-  const S2 = A.S, mk = monthKeyOf(iso), plan = S2.plans.get(mk), prof = S2.profils.get(mk) || S2.profilAny || null;
-  const dm = plan ? plan.byDate.get(iso) : null;
-  const out = [], used = new Set();
-  if (dm) dm.forEach(rec => {
-    const la = A.listeActiveEntry(rec);
-    if (la && used.has(la.nice)) return;
-    if (!la && used.has(rec.nice)) return;
-    used.add(rec.nice); if (la) used.add(la.nice);
-    const p = prof ? (prof.get(rec.nice) || (la && prof.get(la.nice)) || null) : null;
-    out.push(Object.assign({}, rec, {
-      inProfil: prof ? !!(prof.has(rec.nice) || (la && prof.has(la.nice))) : null,
-      wd: (p && p.wd) || (la && la.w) || '', name: (la && la.n) || rec.name || rec.nice, laNice: la ? la.nice : null,
-      conn: A.connStatus(Object.assign({}, rec, { wd: (p && p.wd) || (la && la.w) || '', name: (la && la.n) || rec.name || rec.nice }), iso)
-    }));
-  });
-  return out;
-}
-/* Couverture « effectif » : agents des profils actifs sans planning ce jour */
-function effectifSansPlanning(iso) {
-  const A = ensureAssiduite(); if (!A) return { rows: [], hasProfil: false };
-  const S2 = A.S, mk = monthKeyOf(iso), prof = S2.profils.get(mk) || S2.profilAny || null;
-  const dm = (S2.plans.get(mk) || {}).byDate;
-  const covered = new Set();
-  if (dm && dm.get(iso)) dm.get(iso).forEach(rec => { const la = A.listeActiveEntry(rec); covered.add(rec.nice); if (la) covered.add(la.nice); });
-  const rows = [];
-  const pushRow = (nice, wd, name) => { if (!covered.has(nice)) rows.push({ nice, wd, name }); covered.add(nice); };
-  if (prof) { prof.forEach((p) => { const la = A.listeActiveEntry(p); if (!la) return; pushRow(la.nice, p.wd || la.w, la.n); }); return { rows, hasProfil: true }; }
-  const LA = A.LISTE_ACTIVE_AGENTS || {};
-  Object.entries(LA).forEach(([nice, v]) => pushRow(nice, v.w, v.n));
-  return { rows, hasProfil: false };
-}
-
-/* ───────────────────────── 6. DÉTECTEURS ───────────────────────── */
-const COFFEE_BAR = { 1: 5, 2: 10, 3: 15, 4: 20, 5: 25, 6: 30, 7: 30, 8: 30, 9: 35, 10: 40, 11: 45, 12: 50 };
-const coffeeAlloted = (prodMin) => { if (prodMin == null || prodMin < 60) return null; const h = Math.min(12, Math.floor(prodMin / 60)); return COFFEE_BAR[h] * 60000; };
-const GAP_MIN_MS = 2 * 60000;
-const LUNCH_STD_MS = 60 * 60000;
-const NOPAUSE_WORK_MS = 60 * 60000;
-
-function prodEndAbs(rec, iso) {
-  const A = window.ASSIDUITE, tz = tzName();
-  const prodEnds = (rec.segs || []).filter(s => s.fam === 'PROD' && s.e != null).map(s => toAbs(iso, s.e, tz));
-  return prodEnds.length ? Math.max(...prodEnds) : (rec.shiftE != null ? toAbs(iso, rec.shiftE, tz) : null);
-}
-
-function detectLates(iso) {
-  return auditRecs(iso).filter(r => r.planned && r.conn && r.conn.k === 'LATE').map(r => ({
-    uid: `late|${iso}|${r.laNice || r.nice}`, date: iso, agent: r.name, nice: r.laNice || r.nice,
-    kind: 'late', start: fmtMin(r.shiftS), end: fmtAbsTime(r.conn.first), durSec: r.conn.delta,
-    requal: { options: ['Vrai retard', 'Panne / Outage', 'Autre'], route: { 'Vrai retard': 'nice:retard', 'Panne / Outage': 'pannes:Retard' } }
-  }));
-}
-function detectGaps(iso) {
-  /* Délogages réels : événements LoggedOut ≥ 2 min bornés au shift planifié de
-     l'agent sur la date affichée (début = délogage, fin = relogage). Les simples
-     silences entre activités (pauses, wrap, déjeuner, réunions) ne sont PAS des
-     gaps : ils sont couverts par les checklists dédiées (pauses, retards…). */
-  const tz = tzName(), out = [];
-  for (const r of auditRecs(iso)) {
-    if (!r.planned || r.shiftS == null) continue;
-    const entry = tlEntryFor(r, iso); if (!entry) continue;
-    const s0 = toAbs(iso, r.shiftS, tz), e0 = prodEndAbs(r, iso);
-    if (e0 == null || e0 <= s0) continue;
-    const loIvs = (entry.loEvs || [])
-      .map(e => { const s = Date.parse(e.s); return isNaN(s) ? null : [s, s + (e.d || 0)]; }).filter(Boolean)
-      .map(x => [Math.max(x[0], s0), Math.min(x[1], e0)])
-      .filter(x => x[1] - x[0] >= GAP_MIN_MS)
-      .sort((x, y) => x[0] - y[0]);
-    for (const [a, b] of loIvs) {
-      const uid = `gap|${iso}|${r.laNice || r.nice}|${a}`;
-      if (out.some(g => g.uid === uid)) continue;
-      out.push({
-        uid, date: iso, agent: r.name, nice: r.laNice || r.nice, kind: 'gap',
-        start: fmtAbsTime(a), end: fmtAbsTime(b), durMs: b - a,
-        requal: { options: ['Consultation médicale', 'Formation Concentrix', 'Panne / Outage', 'Autre'], route: { 'Consultation médicale': 'nice:consultation', 'Panne / Outage': 'pannes:Gap' } }
-      });
-    }
-  }
-  return out;
-}
-function detectAbsences(iso) {
-  return auditRecs(iso).filter(r => r.planned && r.conn && r.conn.k === 'MISSING').map(r => ({
-    uid: `abs|${iso}|${r.laNice || r.nice}`, date: iso, agent: r.name, nice: r.laNice || r.nice, kind: 'absence',
-    shift: `${fmtMin(r.shiftS)} → ${fmtMin(r.shiftE)}`,
-    requal: { options: ['Absence confirmée', 'Anomalie planning'], route: { 'Absence confirmée': 'nice:absence' } }
-  }));
-}
-function detectEarlyOuts(iso) {
-  const tz = tzName(), out = [];
-  for (const r of auditRecs(iso)) {
-    if (!r.planned || !r.conn || r.conn.k !== 'EARLYOUT') continue;
-    const refEnd = prodEndAbs(r, iso);
-    if (refEnd == null || r.conn.last == null) continue;
-    out.push({
-      uid: `early|${iso}|${r.laNice || r.nice}`, date: iso, agent: r.name, nice: r.laNice || r.nice, kind: 'early',
-      endPrevu: fmtAbsTime(refEnd), endReel: fmtAbsTime(r.conn.last), durMs: refEnd - r.conn.last,
-      requal: { options: ['Départ anticipé', 'Panne / Outage', 'Autre'], route: { 'Départ anticipé': 'nice:depart', 'Panne / Outage': 'pannes:Départ' } }
-    });
-  }
-  return out;
-}
-function detectLunchLate(iso) {
-  const out = [];
-  for (const r of auditRecs(iso)) {
-    if (!r.planned && r.shiftS == null) continue;
-    const entry = tlEntryFor(r, iso); if (!entry) continue;
-    const ivs = tlIvs(entry, iso);
-    for (const ev of entry.evs) {
-      if (!ev || ev.lo || !isLunchEv(ev)) continue;
-      const s = Date.parse(ev.s); if (isNaN(s)) continue;
-      const d = ev.d || 0;
-      const iv = ivs.find(x => x[0] === s) || null;
-      const e = iv ? iv[1] : s + d;
-      if (e - s > LUNCH_STD_MS) {
-        out.push({
-          uid: `lunch|${iso}|${r.laNice || r.nice}|${s}`, date: iso, agent: r.name, nice: r.laNice || r.nice, kind: 'lunch',
-          start: fmtAbsTime(s + LUNCH_STD_MS), end: fmtAbsTime(e), durMs: Math.max(0, e - s - LUNCH_STD_MS),
-          route: 'nice:retard'
-        });
-      }
-    }
-  }
-  return out;
-}
-function detectCoffee(iso) {
-  const out = [];
-  for (const r of auditRecs(iso)) {
-    if (!r.planned) continue;
-    const alloted = coffeeAlloted(r.prodMin); if (alloted == null) continue;
-    const entry = tlEntryFor(r, iso); if (!entry) continue;
-    let pris = 0;
-    for (const ev of entry.evs) { if (ev && !ev.lo && ev.p && !isLunchEv(ev)) pris += (ev.d || 0); }
-    if (pris > alloted) {
-      out.push({ uid: `coffee|${iso}|${r.laNice || r.nice}`, date: iso, agent: r.name, nice: r.laNice || r.nice, kind: 'coffee', prod: fmtDurMs(r.prodMin * 60000), alloted: fmtDurMs(alloted), pris: fmtDurMs(pris), over: fmtDurMs(pris - alloted) });
-    }
-  }
-  return out;
-}
-function detectNoPause(iso) {
-  const out = [];
-  for (const r of auditRecs(iso)) {
-    if (!r.planned && r.shiftS == null) continue;
-    const entry = tlEntryFor(r, iso); if (!entry) continue;
-    let work = 0, pause = 0;
-    for (const ev of entry.evs) { if (!ev || ev.lo) continue; if (ev.p) pause += (ev.d || 0); else work += (ev.d || 0); }
-    if (work > NOPAUSE_WORK_MS && pause === 0) {
-      out.push({ uid: `nopause|${iso}|${r.laNice || r.nice}`, date: iso, agent: r.name, nice: r.laNice || r.nice, kind: 'nopause', work: fmtDurMs(work), shift: r.shiftS != null ? fmtMin(r.shiftS) : '—' });
-    }
-  }
-  return out;
-}
-function detectPlanningAnomalies(iso) {
-  const A = ensureAssiduite(); if (!A) return { noPlan: [], notInProfil: [], dup: [], overlap: [], ampli: [], hasProfil: false };
-  const S2 = A.S, mk = monthKeyOf(iso), plan = S2.plans.get(mk), prof = S2.profils.get(mk) || S2.profilAny || null;
-  const dm = plan ? plan.byDate.get(iso) : null;
-  const recs = auditRecs(iso);
-  const noPlan = effectifSansPlanning(iso).rows.map(r => ({ uid: `plan-noplan|${iso}|${r.nice}`, agent: r.name, nice: r.nice, wd: r.wd }));
-  const notInProfil = prof ? recs.filter(r => r.laNice && !r.inProfil).map(r => ({ uid: `plan-noprofil|${iso}|${r.laNice}`, agent: r.name, nice: r.laNice, shift: r.shiftS != null ? `${fmtMin(r.shiftS)} → ${fmtMin(r.shiftE)}` : '—' })) : [];
-  const groups = new Map();
-  recs.forEach(r => { const k = r.laNice || r.nice; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); });
-  const dup = []; groups.forEach((arr, k) => { if (arr.length > 1) dup.push({ uid: `plan-dup|${iso}|${k}`, agent: arr[0].name, nice: k, n: arr.length, shifts: arr.map(r => r.shiftS != null ? `${fmtMin(r.shiftS)}→${fmtMin(r.shiftE)}` : '—').join(' + ') }); });
-  const overlap = [], ampli = [];
-  for (const r of recs) {
-    const segs = (r.segs || []).filter(s => s.s != null && s.e != null).sort((a, b) => a.s - b.s);
-    for (let i = 1; i < segs.length; i++) {
-      if (segs[i].s < segs[i - 1].e) { overlap.push({ uid: `plan-over|${iso}|${r.laNice || r.nice}|${i}`, agent: r.name, nice: r.laNice || r.nice, detail: `« ${segs[i - 1].act} » ${fmtMin(segs[i - 1].s)}–${fmtMin(segs[i - 1].e)} chevauche « ${segs[i].act} » ${fmtMin(segs[i].s)}–${fmtMin(segs[i].e)}` }); break; }
-    }
-    if (r.shiftS != null && r.shiftE != null && (r.shiftE - r.shiftS) > 720) ampli.push({ uid: `plan-ampli|${iso}|${r.laNice || r.nice}`, agent: r.name, nice: r.laNice || r.nice, detail: `Amplitude ${fmtDurMs((r.shiftE - r.shiftS) * 60000)} (${fmtMin(r.shiftS)} → ${fmtMin(r.shiftE)})` });
-  }
-  return { noPlan, notInProfil, dup, overlap, ampli, hasProfil: !!prof, planLoaded: !!plan };
-}
 
 /* ───────────────────────── 7. ROUTAGE ───────────────────────── */
 function routeItem(uid, item, requalValue) {
@@ -544,6 +284,10 @@ function injectStyles() {
   .au-syncdot.au-off{color:#b45309}.au-syncdot.au-off i{background:#f59e0b}
   .au-syncdot.au-wait i{animation:au-pulse 1.2s infinite}
   @keyframes au-pulse{0%,100%{opacity:1}50%{opacity:.3}}
+  #au-main{position:relative;min-height:260px}
+  .au-overlay{position:absolute;inset:0;z-index:6;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.55rem;backdrop-filter:blur(7px);-webkit-backdrop-filter:blur(7px);background:rgba(248,250,252,.55);border-radius:1rem}
+  .au-spin{width:28px;height:28px;border-radius:50%;border:3px solid var(--border,#e2e8f0);border-top-color:var(--accent,#0ea5e9);animation:au-rotate .8s linear infinite}
+  @keyframes au-rotate{to{transform:rotate(360deg)}}
   `;
   document.head.appendChild(st);
 }
@@ -573,6 +317,7 @@ function buildShell() {
     else if (b.dataset.act === 'prev') { S.date = addDays(S.date, -1); render(); remoteLoad(S.date); fetchCompute(S.date); }
     else if (b.dataset.act === 'next') { S.date = addDays(S.date, 1); render(); remoteLoad(S.date); fetchCompute(S.date); }
     else if (b.dataset.act === 'today') { S.date = todayISO(); render(); remoteLoad(S.date); fetchCompute(S.date); }
+    else if (b.dataset.act === 'retry-calc') { COMPUTE.cache.delete(S.date); paintCalc(); render(); fetchCompute(S.date); }
     else if (b.dataset.act === 'resetday') { if (confirm(`Effacer toutes les décisions d'audit du ${S.date} ?`)) { Object.keys(ST.decisions).filter(k => (k.split('|')[1] || '') === S.date).forEach(k => delete ST.decisions[k]); Object.keys(ST.nice).filter(k => (ST.nice[k].date || '') === S.date).forEach(k => delete ST.nice[k]); Object.keys(ST.pannes).filter(k => (ST.pannes[k].date || '') === S.date).forEach(k => delete ST.pannes[k]); saveStore(true); } }
   });
   root.addEventListener('change', (e) => { const inp = e.target; if (inp.id === 'au-date') { S.date = inp.value || todayISO(); render(); remoteLoad(S.date); fetchCompute(S.date); return; } if (inp.classList && inp.classList.contains('au-check')) onCheck(inp); });
@@ -622,7 +367,7 @@ function checkRow(item, cells, opts) {
   const destElsewhere = validated && (d.dest || '').startsWith('nice:');
   if (destElsewhere && !opts.keepRouted) return '';
   const niceDone = ST.nice[item.uid] && ST.nice[item.uid].done;
-  const requalSel = item.requal ? `<select class="au-sel" data-requal="${esc(item.uid)}">
+  const requalSel = (item.requal && Array.isArray(item.requal.options)) ? `<select class="au-sel" data-requal="${esc(item.uid)}">
       ${item.requal.options.map(o => `<option ${d.requal === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>` : '<span class="au-muted">—</span>';
   const comment = opts.comment !== false ? `<input class="au-inp" data-comment="${esc(item.uid)}" value="${esc(d.comment || '')}" placeholder="Commentaire…" />` : '<span class="au-muted">—</span>';
   const checkedAttr = (validated || niceDone) ? 'checked' : '';
@@ -663,16 +408,23 @@ function render() {
   else if (S.sub === 'pauses') renderPauses(main);
   else if (S.sub === 'nice') renderNice(main);
   else renderPannes(main);
+  /* Calculs 100 % serveur : tant que le calcul n'est pas prêt, un overlay flou
+     couvre l'affichage (plans/écart/pauses) ; en cas d'échec, erreur + réessai. */
+  if (S.sub === 'plan' || S.sub === 'ecart' || S.sub === 'pauses') {
+    const staleBanner = computeOverlay(S.date);
+    if (staleBanner) main.insertAdjacentHTML('afterbegin', staleBanner);
+  }
 }
 
 /* ── Sous-onglet 1 : Planning et effectif ── */
 function renderPlan(main) {
-  const iso = S.date, an = planAnomaliesFor(iso);
-  let html = degradedBanner(iso);
+  const iso = S.date;
+  const an = planAnomaliesFor(iso) || { noPlan: [], notInProfil: [], dup: [], overlap: [], ampli: [] };
+  let html = '';
   html += card('Agents des profils actifs sans planning attribué', an.noPlan.length,
     table(['Agent', 'Nice ID', 'Workday'], an.noPlan.map(r => checkRow(r, [esc(r.agent), esc(r.nice), esc(r.wd || '—')], { requal: false, comment: false, checkLabel: 'Vu' })).join('')));
   html += card('Agents présents au planning mais absents du profil agent', an.notInProfil.length,
-    (an.hasProfil ? '' : `<div class="au-empty">Fichier « Profil Agent » du mois non chargé — détection indisponible.</div>`) +
+    (an.hasProfil === false ? `<div class="au-empty">Fichier « Profil Agent » du mois non chargé — détection indisponible.</div>` : '') +
     table(['Agent', 'Nice ID', 'Shift prévu'], an.notInProfil.map(r => checkRow(r, [esc(r.agent), esc(r.nice), esc(r.shift)], { requal: false, comment: false, checkLabel: 'Vu' })).join('')));
   html += card('Doublons de planning sur la journée', an.dup.length,
     table(['Agent', 'Nice ID', 'Nb lignes', 'Shifts'], an.dup.map(r => checkRow(r, [esc(r.agent), esc(r.nice), String(r.n), esc(r.shifts)], { requal: false, comment: false, checkLabel: 'Vu' })).join('')));
@@ -680,7 +432,6 @@ function renderPlan(main) {
     table(['Agent', 'Nice ID', 'Détail'], an.overlap.map(r => checkRow(r, [esc(r.agent), esc(r.nice), esc(r.detail)], { requal: false, comment: false, checkLabel: 'Vu' })).join('')));
   html += card('Amplitudes horaires anormales (&gt; 12h)', an.ampli.length,
     table(['Agent', 'Nice ID', 'Détail'], an.ampli.map(r => checkRow(r, [esc(r.agent), esc(r.nice), esc(r.detail)], { requal: false, comment: false, checkLabel: 'Vu' })).join('')));
-  if (!an.planLoaded) html = `<div class="au-card"><div class="au-empty">Planning ${esc(monthKeyOf(iso))} en cours de chargement…</div></div>`;
   main.innerHTML = html;
   bindRequal();
 }
@@ -688,16 +439,15 @@ function renderPlan(main) {
 /* ── Sous-onglet 2 : Audit écart (4 checklists) ── */
 function renderEcart(main) {
   const iso = S.date;
-  const lates = latesFor(iso), gaps = gapsFor(iso), abs = absencesFor(iso), early = earlyFor(iso);
-  let html = degradedBanner(iso);
-  if (archMissing(iso)) html += `<div class="au-card" style="border-color:#f59e0b"><div class="au-empty" style="color:#b45309">⚠ Archive Timelines indisponible pour le ${esc(iso)} (hors fenêtre temps réel D-2 → aujourd'hui) — détection impossible pour cette date.</div></div>`;
+  const lates = latesFor(iso) || [], gaps = gapsFor(iso) || [], abs = absencesFor(iso) || [], early = earlyFor(iso) || [];
+  let html = '';
   html += card('A. Retards à l\'arrivée', lates.length, table(
     ['Agent', 'Début Shift', 'Fin Shift', 'Heure début retard', 'Heure fin retard', 'Durée totale', 'Statut / Requalification', 'Commentaire', 'Action'],
     lates.map(r => checkRow(r, [esc(r.agent), fmtMin(r.shiftS), fmtMin(r.shiftE), esc(r.start), esc(r.end), fmtDeltaSec(r.durSec)])).join('')));
   html += card('B. Gaps — déconnexions en cours de shift', gaps.length, table(
     ['Agent', 'Heure de délogage', 'Heure de relogage', 'Durée du gap', 'Requalification', 'Commentaire', 'Action'],
     gaps.map(r => checkRow(r, [esc(r.agent), esc(r.start), esc(r.end), fmtDurMs(r.durMs)])).join(''))
-    + `<div class="au-empty">Délogages (LoggedOut) ≥ 2 min bornés au shift planifié de l'agent · ${liveWindowHas(iso) ? 'temps réel (fenêtre D-2 → aujourd\u2019hui)' : 'archive Timelines'}.</div>`);
+    + `<div class="au-empty">Délogages (LoggedOut) ≥ 2 min bornés au shift planifié de l'agent sur la date affichée.</div>`);
   html += card('C. Absences détectées', abs.length, table(
     ['Agent', 'Shift prévu', 'Statut', 'Action'],
     abs.map(r => checkRow(r, [esc(r.agent), esc(r.shift)], { requal: true, comment: false })).join('')));
@@ -711,9 +461,8 @@ function renderEcart(main) {
 /* ── Sous-onglet 3 : Audit des pauses ── */
 function renderPauses(main) {
   const iso = S.date;
-  const lunch = lunchFor(iso), coffee = coffeeFor(iso), nopause = nopauseFor(iso);
-  let html = degradedBanner(iso);
-  if (archMissing(iso)) html += `<div class="au-card" style="border-color:#f59e0b"><div class="au-empty" style="color:#b45309">⚠ Archive Timelines indisponible pour le ${esc(iso)} (hors fenêtre temps réel D-2 → aujourd'hui) — détection impossible pour cette date.</div></div>`;
+  const lunch = lunchFor(iso) || [], coffee = coffeeFor(iso) || [], nopause = nopauseFor(iso) || [];
+  let html = '';
   html += card('A. Retards après pause « Déjeuner » (standard 01:00:00)', lunch.length, table(
     ['Agent', 'Heure début dépassement', 'Heure fin dépassement', 'Durée du dépassement', 'Action'],
     lunch.map(r => checkRow(r, [esc(r.agent), esc(r.start), esc(r.end), fmtDurMs(r.durMs)], { requal: false, comment: false, checkLabel: 'Retard confirmé' })).join(''))
@@ -765,8 +514,13 @@ function renderPannes(main) {
 }
 
 /* ───────────────────────── 10. INITIALISATION ───────────────────────── */
+function ensureAssiduite() {
+  const A = window.ASSIDUITE;
+  if (!A) return null;
+  if (!A.S.built && typeof A.init === 'function') { try { A.init(); } catch (e) { /* module indisponible */ } }
+  return A;
+}
 function init() {
-  loadStore();
   S.date = todayISO();
   buildShell();
   paintSync();
@@ -790,7 +544,6 @@ document.addEventListener('DOMContentLoaded', () => {
   if (btn) btn.addEventListener('click', () => { if (!S.built) init(); else render(); });
   if (location.hash.slice(1) === 'audit') init();
 });
-window.AUDIT = { init, render, S, ST, SYNC, COMPUTE, routeItem, unrouteItem, saveStore, mergeRemote, sliceForDate, remoteLoad, pushDate, paintSync, paintCalc, connectWS, fetchCompute,
-  latesFor, gapsFor, absencesFor, earlyFor, lunchFor, coffeeFor, nopauseFor, planAnomaliesFor,
-  detectLates, detectGaps, detectAbsences, detectEarlyOuts, detectLunchLate, detectCoffee, detectNoPause, detectPlanningAnomalies };
+window.AUDIT = { init, render, S, ST, SYNC, COMPUTE, routeItem, unrouteItem, saveStore, mergeRemote, sliceForDate, remoteLoad, pushDate, paintSync, paintCalc, connectWS, fetchCompute, computeStatus, computeFor,
+  latesFor, gapsFor, absencesFor, earlyFor, lunchFor, coffeeFor, nopauseFor, planAnomaliesFor };
 })();

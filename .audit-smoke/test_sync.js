@@ -61,13 +61,14 @@ A.S.date = '2026-12-18';
   check('Slice : nice du jour uniquement', Object.keys(sl.nice).length === 1 && sl.nice['abs|2026-12-18|C']);
   check('Slice : pannes du jour uniquement', Object.keys(sl.pannes).length === 1 && sl.pannes['gap|2026-12-18|E']);
 
-  // 3. Coupure réseau : sauvegarde locale + offline, puis récupération (flush)
+  // 3. Coupure réseau : écriture en attente conservée en mémoire, puis récupération (flush).
+  //    Plus AUCUN cache localStorage : l'état affiché vient toujours du serveur.
   A.S.date = '2026-12-18';
   A.ST.nice['abs|2026-12-18|C'].done = true; A.ST.nice['abs|2026-12-18|C'].at = 500;
   A.saveStore(false);
   await new Promise(r => setTimeout(r, 450));   // débouche le push (300 ms)
   check('Offline : statut Hors ligne après échec réseau', A.SYNC.status === 'off', A.SYNC.status);
-  check('Offline : cache local conservé', JSON.parse(ls.get('audit_state_v1')).nice['abs|2026-12-18|C'].done === true);
+  check('Offline : décision conservée en mémoire (pas de localStorage)', A.ST.nice['abs|2026-12-18|C'].done === true && ls.size === 0);
   check('Offline : écriture en attente conservée', A.SYNC.pending.has('2026-12-18'));
   NETWORK.ok = true;
   A.pushDate('2026-12-18');
@@ -99,7 +100,7 @@ A.S.date = '2026-12-18';
   A.SYNC.status = 'on'; A.paintSync();
   check('Indicateur : « Synchronisé en temps réel »', (els['au-sync']._html || '').includes('Synchronisé en temps réel'));
   A.SYNC.status = 'off'; A.paintSync();
-  check('Indicateur : « Hors ligne — local »', (els['au-sync']._html || '').includes('Hors ligne'));
+  check('Indicateur : « Hors ligne — reconnexion »', (els['au-sync']._html || '').includes('Hors ligne'));
 
   console.log(fails ? '\n' + fails + ' ÉCHEC(S)' : '\nTOUS LES TESTS SYNC PASSENT');
   process.exit(fails ? 1 : 0);
