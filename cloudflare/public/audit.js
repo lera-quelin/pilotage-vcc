@@ -135,6 +135,74 @@ function connectWS() {
   } catch (e) { SYNC.status = 'off'; paintSync(); scheduleRetry(); }
 }
 
+/* ───────────────────────── 2b. CALCUL SERVEUR (/api/audit/compute) ─────────────────────────
+   Les détections affichées sont calculées par le Worker (GET /api/audit/compute) à partir
+   de la base (planning parsé vcc_planning_parsed + Timelines du DO), avec l'horloge serveur
+   et le fuseau Indian/Antananarivo : affichage iso entre tous les utilisateurs.
+   Les détecteurs locaux (section 6) ne servent qu'au repli en cas d'indisponibilité. */
+const COMPUTE = { cache: new Map(), pending: new Set() };
+function computeFor(iso) { return COMPUTE.cache.get(iso) || null; }
+function paintCalc() {
+  const el = $('au-calc'); if (!el) return;
+  const c = computeFor(S.date);
+  if (c && c.data) { el.className = 'au-syncdot au-ok'; el.innerHTML = '<i></i>Calculs serveur — iso'; }
+  else if (c && c.failed) { el.className = 'au-syncdot au-off'; el.innerHTML = '<i></i>Calculs locaux (serveur indispo)'; }
+  else { el.className = 'au-syncdot au-wait'; el.innerHTML = '<i></i>Calculs serveur…'; }
+}
+function fetchCompute(iso) {
+  if (!iso || !apiBase() || COMPUTE.pending.has(iso)) return Promise.resolve(null);
+  COMPUTE.pending.add(iso);
+  return fetch(apiBase() + '/api/audit/compute?date=' + encodeURIComponent(iso), { cache: 'no-store' })
+    .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(j => {
+      if (j && j.date === iso && j.lates) COMPUTE.cache.set(iso, { data: j, failed: false });
+      else COMPUTE.cache.set(iso, { data: null, failed: true });
+      paintCalc();
+      if (iso === S.date) render();
+      return j || null;
+    })
+    .catch(() => {
+      COMPUTE.cache.set(iso, { data: null, failed: true });
+      paintCalc();
+      if (iso === S.date) render();
+      return null;
+    })
+    .finally(() => COMPUTE.pending.delete(iso));
+}
+/* Métadonnées de requalification/routage (côté client : elles pilotent l'UI, pas le calcul) */
+const SRV_REQUAL = {
+  late: { options: ['Vrai retard', 'Panne / Outage', 'Autre'], route: { 'Vrai retard': 'nice:retard', 'Panne / Outage': 'pannes:Retard' } },
+  gap: { options: ['Consultation médicale', 'Formation Concentrix', 'Panne / Outage', 'Autre'], route: { 'Consultation médicale': 'nice:consultation', 'Panne / Outage': 'pannes:Gap' } },
+  absence: { options: ['Absence confirmée', 'Anomalie planning'], route: { 'Absence confirmée': 'nice:absence' } },
+  early: { options: ['Départ anticipé', 'Panne / Outage', 'Autre'], route: { 'Départ anticipé': 'nice:depart', 'Panne / Outage': 'pannes:Départ' } },
+  lunch: { route: 'nice:retard' }
+};
+const SRV_REQUAL_KEY = { late: 'late', gaps: 'gap', absences: 'absence', early: 'early', lunch: 'lunch' };
+function srvList(iso, key) {
+  const c = computeFor(iso);
+  const l = c && c.data && c.data[key];
+  if (!Array.isArray(l)) return null;
+  const rq = SRV_REQUAL[SRV_REQUAL_KEY[key]];
+  return l.map(x => Object.assign({}, x, rq ? { requal: rq } : {}));
+}
+const latesFor = (iso) => srvList(iso, 'lates') || detectLates(iso);
+const gapsFor = (iso) => srvList(iso, 'gaps') || detectGaps(iso);
+const absencesFor = (iso) => srvList(iso, 'absences') || detectAbsences(iso);
+const earlyFor = (iso) => srvList(iso, 'early') || detectEarlyOuts(iso);
+const lunchFor = (iso) => srvList(iso, 'lunch') || detectLunchLate(iso);
+const coffeeFor = (iso) => srvList(iso, 'coffee') || detectCoffee(iso);
+const nopauseFor = (iso) => srvList(iso, 'nopause') || detectNoPause(iso);
+const planAnomaliesFor = (iso) => {
+  const c = computeFor(iso);
+  if (c && c.data && c.data.plan) return c.data.plan;
+  return detectPlanningAnomalies(iso);
+};
+const degradedBanner = (iso) => {
+  const c = computeFor(iso);
+  if (c && c.data) return '';
+  return `<div class="au-card" style="border-color:#f59e0b"><div class="au-empty" style="color:#b45309">⚠ Calculs serveur indisponibles — affichage calculé localement, susceptible de différer d'un poste à l'autre.</div></div>`;
+};
+
 /* ───────────────────────── 3. ÉTAT UI ───────────────────────── */
 const S = {
   date: null, sub: 'plan', built: false,
@@ -155,8 +223,16 @@ function parisKeysOf(iso) {
   }
   return [...keys];
 }
+function liveWindowHas(iso) {
+  /* Les Timelines temps réel couvrent 3 jours Paris (D-2 → aujourd'hui) :
+     utilisables directement pour ces dates, sans dépendre des archives. */
+  if (!liveAgents()) return false;
+  const t = todayISO();
+  for (let k = 0; k <= 2; k++) if (addDays(t, -k) === iso) return true;
+  return false;
+}
 function tlAgentsFor(iso) {
-  if (iso === todayISO()) return liveAgents() || [];
+  if (liveWindowHas(iso)) return liveAgents() || [];
   const keys = parisKeysOf(iso).filter(k => !S.archCache.has(k) && !S.archPending.has(k));
   if (keys.length && typeof API_BASE !== 'undefined') {
     keys.forEach(k => S.archPending.add(k));
@@ -171,18 +247,25 @@ function tlAgentsFor(iso) {
   parisKeysOf(iso).forEach(k => (S.archCache.get(k) || []).forEach(a => { if (!out.includes(a)) out.push(a); }));
   return out;
 }
+/* Archive Timelines absente pour cette date (hors fenêtre live) ? */
+function archMissing(iso) {
+  if (liveWindowHas(iso)) return false;
+  const keys = parisKeysOf(iso);
+  return keys.length > 0 && keys.every(k => S.archCache.has(k) && !(S.archCache.get(k) || []).length);
+}
 /* Index des timelines : agentId, WD résolu, prénom */
 let tlIdx = { src: null, byId: new Map(), byWd: new Map(), byFn: new Map() };
 function tlIndex(iso) {
   const agents = tlAgentsFor(iso);
-  const src = iso === todayISO() ? (liveAgents() ? 'live:' + ((STATE.agent_timelines.server_ts) || 0) : 'live:none') : 'arch:' + parisKeysOf(iso).map(k => S.archCache.has(k) ? 1 : 0).join('');
+  const src = liveWindowHas(iso) ? 'live:' + (((typeof STATE !== 'undefined') && STATE.agent_timelines && STATE.agent_timelines.server_ts) || 0) : 'arch:' + parisKeysOf(iso).map(k => S.archCache.has(k) ? 1 : 0).join('');
   if (tlIdx.src === src && tlIdx.byId.size) return tlIdx;
   const byId = new Map(), byWd = new Map(), byFn = new Map();
   const A = window.ASSIDUITE;
   for (const a of agents || []) {
     const evs = (a.timeline || []).filter(e => e && e.s && !e.lo);
-    if (!evs.length) continue;
-    const entry = { name: a.name, evs };
+    const loEvs = (a.timeline || []).filter(e => e && e.s && e.lo);
+    if (!evs.length && !loEvs.length) continue;
+    const entry = { name: a.name, evs, loEvs };
     byId.set(String(a.agentId), entry);
     const wd = (A && typeof A.resolveNiceId === 'function') ? A.resolveNiceId(a.name) : null;
     if (wd && !byWd.has(String(wd))) byWd.set(String(wd), entry);
@@ -278,22 +361,29 @@ function detectLates(iso) {
   }));
 }
 function detectGaps(iso) {
+  /* Délogages réels : événements LoggedOut ≥ 2 min bornés au shift planifié de
+     l'agent sur la date affichée (début = délogage, fin = relogage). Les simples
+     silences entre activités (pauses, wrap, déjeuner, réunions) ne sont PAS des
+     gaps : ils sont couverts par les checklists dédiées (pauses, retards…). */
   const tz = tzName(), out = [];
   for (const r of auditRecs(iso)) {
     if (!r.planned || r.shiftS == null) continue;
     const entry = tlEntryFor(r, iso); if (!entry) continue;
-    const ivs = tlIvs(entry, iso);
     const s0 = toAbs(iso, r.shiftS, tz), e0 = prodEndAbs(r, iso);
-    for (let i = 1; i < ivs.length; i++) {
-      const gap = ivs[i][0] - ivs[i - 1][1];
-      const a = Math.max(ivs[i - 1][1], s0), b = Math.min(ivs[i][0], e0 == null ? Infinity : e0);
-      if (gap >= GAP_MIN_MS && b - a >= GAP_MIN_MS) {
-        out.push({
-          uid: `gap|${iso}|${r.laNice || r.nice}|${a}`, date: iso, agent: r.name, nice: r.laNice || r.nice, kind: 'gap',
-          start: fmtAbsTime(a), end: fmtAbsTime(b), durMs: b - a,
-          requal: { options: ['Consultation médicale', 'Formation Concentrix', 'Panne / Outage', 'Autre'], route: { 'Consultation médicale': 'nice:consultation', 'Panne / Outage': 'pannes:Gap' } }
-        });
-      }
+    if (e0 == null || e0 <= s0) continue;
+    const loIvs = (entry.loEvs || [])
+      .map(e => { const s = Date.parse(e.s); return isNaN(s) ? null : [s, s + (e.d || 0)]; }).filter(Boolean)
+      .map(x => [Math.max(x[0], s0), Math.min(x[1], e0)])
+      .filter(x => x[1] - x[0] >= GAP_MIN_MS)
+      .sort((x, y) => x[0] - y[0]);
+    for (const [a, b] of loIvs) {
+      const uid = `gap|${iso}|${r.laNice || r.nice}|${a}`;
+      if (out.some(g => g.uid === uid)) continue;
+      out.push({
+        uid, date: iso, agent: r.name, nice: r.laNice || r.nice, kind: 'gap',
+        start: fmtAbsTime(a), end: fmtAbsTime(b), durMs: b - a,
+        requal: { options: ['Consultation médicale', 'Formation Concentrix', 'Panne / Outage', 'Autre'], route: { 'Consultation médicale': 'nice:consultation', 'Panne / Outage': 'pannes:Gap' } }
+      });
     }
   }
   return out;
@@ -469,6 +559,7 @@ function buildShell() {
       <button class="au-btn" data-act="today">Aujourd'hui</button>
       <div class="au-muted" id="au-datelabel" style="margin-left:.5rem"></div>
       <span id="au-sync" class="au-syncdot au-wait"><i></i>Synchronisation…</span>
+      <span id="au-calc" class="au-syncdot au-wait"><i></i>Calculs serveur…</span>
       <div style="flex:1"></div>
       <button class="au-btn" data-act="resetday" title="Efface les décisions d'audit de ce jour">Réinitialiser ce jour</button>
     </div>
@@ -479,12 +570,12 @@ function buildShell() {
   root.addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.sub) { S.sub = b.dataset.sub; root.querySelectorAll('#au-ribbon button').forEach(x => x.classList.toggle('on', x.dataset.sub === S.sub)); render(); }
-    else if (b.dataset.act === 'prev') { S.date = addDays(S.date, -1); render(); remoteLoad(S.date); }
-    else if (b.dataset.act === 'next') { S.date = addDays(S.date, 1); render(); remoteLoad(S.date); }
-    else if (b.dataset.act === 'today') { S.date = todayISO(); render(); remoteLoad(S.date); }
+    else if (b.dataset.act === 'prev') { S.date = addDays(S.date, -1); render(); remoteLoad(S.date); fetchCompute(S.date); }
+    else if (b.dataset.act === 'next') { S.date = addDays(S.date, 1); render(); remoteLoad(S.date); fetchCompute(S.date); }
+    else if (b.dataset.act === 'today') { S.date = todayISO(); render(); remoteLoad(S.date); fetchCompute(S.date); }
     else if (b.dataset.act === 'resetday') { if (confirm(`Effacer toutes les décisions d'audit du ${S.date} ?`)) { Object.keys(ST.decisions).filter(k => (k.split('|')[1] || '') === S.date).forEach(k => delete ST.decisions[k]); Object.keys(ST.nice).filter(k => (ST.nice[k].date || '') === S.date).forEach(k => delete ST.nice[k]); Object.keys(ST.pannes).filter(k => (ST.pannes[k].date || '') === S.date).forEach(k => delete ST.pannes[k]); saveStore(true); } }
   });
-  root.addEventListener('change', (e) => { const inp = e.target; if (inp.id === 'au-date') { S.date = inp.value || todayISO(); render(); remoteLoad(S.date); return; } if (inp.classList && inp.classList.contains('au-check')) onCheck(inp); });
+  root.addEventListener('change', (e) => { const inp = e.target; if (inp.id === 'au-date') { S.date = inp.value || todayISO(); render(); remoteLoad(S.date); fetchCompute(S.date); return; } if (inp.classList && inp.classList.contains('au-check')) onCheck(inp); });
   root.addEventListener('input', (e) => {
     const inp = e.target;
     if (inp.dataset && inp.dataset.comment && ST.decisions[inp.dataset.comment]) { ST.decisions[inp.dataset.comment].comment = inp.value; saveStore(false); }
@@ -506,13 +597,13 @@ function onCheck(inp) {
 function findItem(uid) {
   const iso = S.date;
   const kind = uid.split('|')[0];
-  if (kind === 'late') return detectLates(iso).find(x => x.uid === uid);
-  if (kind === 'gap') return detectGaps(iso).find(x => x.uid === uid);
-  if (kind === 'abs') return detectAbsences(iso).find(x => x.uid === uid);
-  if (kind === 'early') return detectEarlyOuts(iso).find(x => x.uid === uid);
-  if (kind === 'lunch') return detectLunchLate(iso).find(x => x.uid === uid);
-  if (kind === 'coffee') return detectCoffee(iso).find(x => x.uid === uid);
-  if (kind === 'nopause') return detectNoPause(iso).find(x => x.uid === uid);
+  if (kind === 'late') return latesFor(iso).find(x => x.uid === uid);
+  if (kind === 'gap') return gapsFor(iso).find(x => x.uid === uid);
+  if (kind === 'abs') return absencesFor(iso).find(x => x.uid === uid);
+  if (kind === 'early') return earlyFor(iso).find(x => x.uid === uid);
+  if (kind === 'lunch') return lunchFor(iso).find(x => x.uid === uid);
+  if (kind === 'coffee') return coffeeFor(iso).find(x => x.uid === uid);
+  if (kind === 'nopause') return nopauseFor(iso).find(x => x.uid === uid);
   return null;
 }
 
@@ -576,8 +667,8 @@ function render() {
 
 /* ── Sous-onglet 1 : Planning et effectif ── */
 function renderPlan(main) {
-  const iso = S.date, an = detectPlanningAnomalies(iso);
-  let html = '';
+  const iso = S.date, an = planAnomaliesFor(iso);
+  let html = degradedBanner(iso);
   html += card('Agents des profils actifs sans planning attribué', an.noPlan.length,
     table(['Agent', 'Nice ID', 'Workday'], an.noPlan.map(r => checkRow(r, [esc(r.agent), esc(r.nice), esc(r.wd || '—')], { requal: false, comment: false, checkLabel: 'Vu' })).join('')));
   html += card('Agents présents au planning mais absents du profil agent', an.notInProfil.length,
@@ -597,23 +688,22 @@ function renderPlan(main) {
 /* ── Sous-onglet 2 : Audit écart (4 checklists) ── */
 function renderEcart(main) {
   const iso = S.date;
-  const lates = detectLates(iso), gaps = detectGaps(iso), abs = detectAbsences(iso), early = detectEarlyOuts(iso);
-  const live = liveAgents() != null;
-  const nodata = (l, arr) => l + (!live ? `<div class="au-empty">⚠ Timelines temps réel non reçues du collector — détection indisponible.</div>` : '');
-  let html = '';
-  html += card('A. Retards à l\'arrivée', lates.length, nodata(table(
-    ['Agent', 'Heure début retard', 'Heure fin retard', 'Durée totale', 'Statut / Requalification', 'Commentaire', 'Action'],
-    lates.map(r => checkRow(r, [esc(r.agent), esc(r.start), esc(r.end), fmtDeltaSec(r.durSec)])).join(''))));
+  const lates = latesFor(iso), gaps = gapsFor(iso), abs = absencesFor(iso), early = earlyFor(iso);
+  let html = degradedBanner(iso);
+  if (archMissing(iso)) html += `<div class="au-card" style="border-color:#f59e0b"><div class="au-empty" style="color:#b45309">⚠ Archive Timelines indisponible pour le ${esc(iso)} (hors fenêtre temps réel D-2 → aujourd'hui) — détection impossible pour cette date.</div></div>`;
+  html += card('A. Retards à l\'arrivée', lates.length, table(
+    ['Agent', 'Début Shift', 'Fin Shift', 'Heure début retard', 'Heure fin retard', 'Durée totale', 'Statut / Requalification', 'Commentaire', 'Action'],
+    lates.map(r => checkRow(r, [esc(r.agent), fmtMin(r.shiftS), fmtMin(r.shiftE), esc(r.start), esc(r.end), fmtDeltaSec(r.durSec)])).join('')));
   html += card('B. Gaps — déconnexions en cours de shift', gaps.length, table(
     ['Agent', 'Heure de délogage', 'Heure de relogage', 'Durée du gap', 'Requalification', 'Commentaire', 'Action'],
     gaps.map(r => checkRow(r, [esc(r.agent), esc(r.start), esc(r.end), fmtDurMs(r.durMs)])).join(''))
-    + `<div class="au-empty">Gaps ≥ 2 min détectés entre deux activités dans le shift · ${iso === todayISO() ? 'temps réel' : 'archive Timelines'}.</div>`);
-  html += card('C. Absences détectées', abs.length, nodata(table(
+    + `<div class="au-empty">Délogages (LoggedOut) ≥ 2 min bornés au shift planifié de l'agent · ${liveWindowHas(iso) ? 'temps réel (fenêtre D-2 → aujourd\u2019hui)' : 'archive Timelines'}.</div>`);
+  html += card('C. Absences détectées', abs.length, table(
     ['Agent', 'Shift prévu', 'Statut', 'Action'],
-    abs.map(r => checkRow(r, [esc(r.agent), esc(r.shift)], { requal: true, comment: false })).join(''))));
-  html += card('D. Départs anticipés — déconnexion avant fin de shift', early.length, nodata(table(
+    abs.map(r => checkRow(r, [esc(r.agent), esc(r.shift)], { requal: true, comment: false })).join('')));
+  html += card('D. Départs anticipés — déconnexion avant fin de shift', early.length, table(
     ['Agent', 'Heure de fin prévue', 'Heure de départ réelle', 'Durée manquante', 'Requalification', 'Commentaire', 'Action'],
-    early.map(r => checkRow(r, [esc(r.agent), esc(r.endPrevu), esc(r.endReel), fmtDurMs(r.durMs)])).join(''))));
+    early.map(r => checkRow(r, [esc(r.agent), esc(r.endPrevu), esc(r.endReel), fmtDurMs(r.durMs)])).join('')));
   main.innerHTML = html;
   bindRequal();
 }
@@ -621,8 +711,9 @@ function renderEcart(main) {
 /* ── Sous-onglet 3 : Audit des pauses ── */
 function renderPauses(main) {
   const iso = S.date;
-  const lunch = detectLunchLate(iso), coffee = detectCoffee(iso), nopause = detectNoPause(iso);
-  let html = '';
+  const lunch = lunchFor(iso), coffee = coffeeFor(iso), nopause = nopauseFor(iso);
+  let html = degradedBanner(iso);
+  if (archMissing(iso)) html += `<div class="au-card" style="border-color:#f59e0b"><div class="au-empty" style="color:#b45309">⚠ Archive Timelines indisponible pour le ${esc(iso)} (hors fenêtre temps réel D-2 → aujourd'hui) — détection impossible pour cette date.</div></div>`;
   html += card('A. Retards après pause « Déjeuner » (standard 01:00:00)', lunch.length, table(
     ['Agent', 'Heure début dépassement', 'Heure fin dépassement', 'Durée du dépassement', 'Action'],
     lunch.map(r => checkRow(r, [esc(r.agent), esc(r.start), esc(r.end), fmtDurMs(r.durMs)], { requal: false, comment: false, checkLabel: 'Retard confirmé' })).join(''))
@@ -681,6 +772,7 @@ function init() {
   paintSync();
   render();
   remoteLoad(S.date);
+  fetchCompute(S.date);
   connectWS();
   ensureAssiduite();
   clearInterval(S.timer);
@@ -690,6 +782,7 @@ function init() {
     const el = document.activeElement;
     if (el && el.id !== 'au-date' && $('audit-root') && $('audit-root').contains(el)) return;   // ne pas écraser une saisie en cours
     render();
+    fetchCompute(S.date);
   }, 15000);
 }
 document.addEventListener('DOMContentLoaded', () => {
@@ -697,6 +790,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if (btn) btn.addEventListener('click', () => { if (!S.built) init(); else render(); });
   if (location.hash.slice(1) === 'audit') init();
 });
-window.AUDIT = { init, render, S, ST, SYNC, routeItem, unrouteItem, saveStore, mergeRemote, sliceForDate, remoteLoad, pushDate, paintSync, connectWS,
+window.AUDIT = { init, render, S, ST, SYNC, COMPUTE, routeItem, unrouteItem, saveStore, mergeRemote, sliceForDate, remoteLoad, pushDate, paintSync, paintCalc, connectWS, fetchCompute,
+  latesFor, gapsFor, absencesFor, earlyFor, lunchFor, coffeeFor, nopauseFor, planAnomaliesFor,
   detectLates, detectGaps, detectAbsences, detectEarlyOuts, detectLunchLate, detectCoffee, detectNoPause, detectPlanningAnomalies };
 })();

@@ -1,0 +1,318 @@
+{
+ "FLASH_ABS_TAG_MAPPING": {
+  "training": {
+   "obs": "FIM",
+   "com": "FC"
+  },
+  "training i": {
+   "obs": "FIM",
+   "com": "FC"
+  },
+  "training 1": {
+   "obs": "FIM",
+   "com": "FC"
+  },
+  "initiative training": {
+   "obs": "FIM",
+   "com": "FC"
+  },
+  "initiative training 1": {
+   "obs": "FIM",
+   "com": "FC"
+  },
+  "libre": {
+   "obs": "DO",
+   "com": "DO"
+  },
+  "open time": {
+   "obs": "PROD",
+   "com": "PROD"
+  },
+  "email online": {
+   "obs": "PROD",
+   "com": "PROD"
+  },
+  "conge paye": {
+   "obs": "CONGE",
+   "com": "PLANIFIE"
+  },
+  "recherche emploi demission": {
+   "obs": "DO",
+   "com": "DEMISSIONNAIRE"
+  },
+  "demission": {
+   "obs": "DEMISSION",
+   "com": "DEMISSION"
+  },
+  "retard": {
+   "obs": "RE",
+   "com": "RE"
+  },
+  "no call/no show": {
+   "obs": "NON PRESENTE",
+   "com": "NON PRESENTE"
+  },
+  "depart anticipe autorise": {
+   "obs": "DA",
+   "com": "AUTORISE"
+  },
+  "maladie": {
+   "obs": "ABS JUST",
+   "com": "MALADIE"
+  },
+  "retard navette": {
+   "obs": "RE",
+   "com": "NAVETTE"
+  },
+  "extra hours": {
+   "obs": "PROD",
+   "com": "HEURE SUP"
+  },
+  "consultation medicale": {
+   "obs": "CONSULTATION MEDICALE",
+   "com": "CONSULTATION MEDICALE"
+  },
+  "conge enfant malade remunere": {
+   "obs": "CONGE",
+   "com": "ENFANT MALADE"
+  },
+  "absence justifiee": {
+   "obs": "ABS",
+   "com": "JUSTIFIE"
+  },
+  "conge allaitement": {
+   "obs": "CONGE",
+   "com": "ALLAITEMENT"
+  },
+  "absence remuneree": {
+   "obs": "ABS",
+   "com": "JUSTIFIE"
+  },
+  "conge sans solde": {
+   "obs": "CONGE",
+   "com": "SANS SOLDE"
+  },
+  "unscheduled": {
+   "obs": "NON PLANIFIE",
+   "com": "NON PLANIFIE"
+  },
+  "jour ferie": {
+   "obs": "FERIE",
+   "com": "PLANIFIE"
+  },
+  "back office 1": {
+   "obs": "PROD",
+   "com": "PROD"
+  },
+  "coaching 1:1": {
+   "obs": "PROD",
+   "com": "PROD"
+  },
+  "voice 1": {
+   "obs": "PROD",
+   "com": "PROD"
+  },
+  "email 3": {
+   "obs": "PROD",
+   "com": "PROD"
+  },
+  "conge maternite": {
+   "obs": "CONGE",
+   "com": "MATERNITE"
+  },
+  "conge exceptionnel remunere": {
+   "obs": "CONGE",
+   "com": "EXCEPTIONNEL"
+  },
+  "conge pour demenagement": {
+   "obs": "CONGE",
+   "com": "DEMENAGEMENT"
+  },
+  "conge proche aidant remunere": {
+   "obs": "CONGE",
+   "com": "PROCHE AIDANT"
+  },
+  "conge rentree scolaire": {
+   "obs": "CONGE",
+   "com": "RENTRE SCOLAIRE"
+  },
+  "voice 2": {
+   "obs": "PROD",
+   "com": "PROD"
+  },
+  "voice 3": {
+   "obs": "PROD",
+   "com": "PROD"
+  },
+  "voice 4": {
+   "obs": "PROD",
+   "com": "PROD"
+  },
+  "voice 5": {
+   "obs": "PROD",
+   "com": "PROD"
+  },
+  "voice 6": {
+   "obs": "PROD",
+   "com": "PROD"
+  },
+  "voice 9": {
+   "obs": "PROD",
+   "com": "PROD"
+  },
+  "voice 10": {
+   "obs": "PROD",
+   "com": "PROD"
+  },
+  "voice 11": {
+   "obs": "PROD",
+   "com": "PROD"
+  },
+  "voice 12": {
+   "obs": "PROD",
+   "com": "PROD"
+  },
+  "voice 13": {
+   "obs": "PROD",
+   "com": "PROD"
+  },
+  "voice 14": {
+   "obs": "PROD",
+   "com": "PROD"
+  },
+  "assistance": {
+   "obs": "PROD",
+   "com": "PROD"
+  },
+  "back office": {
+   "obs": "PROD",
+   "com": "PROD"
+  },
+  "depart anticipe non autorise": {
+   "obs": "DA",
+   "com": "NON AUTORISE"
+  },
+  "chat online": {
+   "obs": "PROD",
+   "com": "PROD"
+  },
+  "chat 1": {
+   "obs": "PROD",
+   "com": "PROD"
+  },
+  "email 1": {
+   "obs": "PROD",
+   "com": "PROD"
+  },
+  "wfo": {
+   "obs": "PROD",
+   "com": "PROD"
+  },
+  "recuperation": {
+   "obs": "RECUP",
+   "com": "RECUP"
+  },
+  "abandon de poste": {
+   "obs": "AP",
+   "com": "AP"
+  },
+  "form. initiale": {
+   "obs": "FIM",
+   "com": "FIM/FC"
+  },
+  "form initiale": {
+   "obs": "FIM",
+   "com": "FIM/FC"
+  },
+  "break": {
+   "obs": "PROD",
+   "com": "PROD"
+  },
+  "conge deces": {
+   "obs": "CONGE",
+   "com": "DECES"
+  },
+  "med w/o": {
+   "obs": "VISITE MEDICALE",
+   "com": "VISITE MEDICALE"
+  },
+  "retard non justifie": {
+   "obs": "RE",
+   "com": "NON JUSTIFIE"
+  },
+  "mise a pied": {
+   "obs": "MISE A PIED",
+   "com": "MISE A PIED"
+  },
+  "igh": {
+   "obs": "DESTAFFING",
+   "com": "DESTAFFING"
+  },
+  "disponibilite": {
+   "obs": "DISPONIBILITE",
+   "com": "DISPONIBILITE"
+  },
+  "conge exhumation": {
+   "obs": "CONGE",
+   "com": "EXHUMATION"
+  },
+  "conge circoncision": {
+   "obs": "CONGE",
+   "com": "CIRCONCISION"
+  },
+  "conge mariage salarie": {
+   "obs": "CONGE",
+   "com": "MARIAGE SALARIE"
+  },
+  "conge paternite": {
+   "obs": "CONGE",
+   "com": "PATERNITE"
+  }
+ },
+ "EXTRA_MAPPING": {
+  "lunch": {
+   "obs": "PROD",
+   "com": "PROD"
+  },
+  "sme support": {
+   "obs": "PROD",
+   "com": "PROD"
+  }
+ },
+ "OBS_TO_FAM": {
+  "PROD": "PROD",
+  "FIM": "FORM",
+  "DO": "DO",
+  "CONGE": "CONGE",
+  "FERIE": "FERIE",
+  "RECUP": "RECUP",
+  "ABS": "ABS_J",
+  "ABS JUST": "ABS_J",
+  "CONSULTATION MEDICALE": "ABS_J",
+  "VISITE MEDICALE": "ABS_J",
+  "NON PRESENTE": "ABS_NJ",
+  "AP": "ABS_NJ",
+  "MISE A PIED": "ABS_NJ",
+  "RE": "RETARD",
+  "DA": "DEPART",
+  "DEMISSION": "DEMISSION",
+  "NON PLANIFIE": "NONPLAN",
+  "DESTAFFING": "AUTRE",
+  "DISPONIBILITE": "AUTRE"
+ },
+ "FAM_PRIORITY": [
+  "CONGE",
+  "FERIE",
+  "ABS_NJ",
+  "ABS_J",
+  "DEMISSION",
+  "DEPART",
+  "RETARD",
+  "DO",
+  "RECUP",
+  "FORM",
+  "PROD",
+  "NONPLAN",
+  "AUTRE"
+ ]
+}

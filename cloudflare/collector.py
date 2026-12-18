@@ -5,9 +5,9 @@ Conserve : Flash QS complet, Automatisation avancée, DMT API, Warmup, Scraping.
 Auth : Fonction login robuste de collector.py original (Azure AD, AngularJS).
 """
 
-import asyncio, base64, json, logging, re, sys, time, uuid, os, unicodedata, calendar
+import asyncio, base64, json, logging, math, re, sys, time, uuid, os, unicodedata, calendar
 from collections import deque
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, time as dtime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse, parse_qsl, urlencode
@@ -2230,6 +2230,338 @@ async def push_timelines_to_worker(data) -> bool:
         log.warning("[TL-PUSH] POST /timelines exc: %s", str(e)[:80])
         return False
 
+# ═══════════════ PLANNING PARSÉ (port assiduite.js — calcul audit côté serveur) ═══════════════
+# Parse les xlsx Horaire/Profil + Liste_Active.xlsx puis pousse POST /planning_parsed
+# (clé vcc_planning_parsed). Le Worker calcule ensuite les détections de l'audit
+# (GET /api/audit/compute) pour un affichage iso entre tous les utilisateurs.
+try:
+    import openpyxl
+except Exception:
+    openpyxl = None
+
+_PL_MAPPING_PATH = Path(__file__).resolve().parent / "planning_mapping.json"
+_PL_FAM_PRIORITY_DEFAULT = ['CONGE', 'FERIE', 'ABS_NJ', 'ABS_J', 'DEMISSION', 'DEPART', 'RETARD', 'DO', 'RECUP', 'FORM', 'PROD', 'NONPLAN', 'AUTRE']
+try:
+    _PL_MAPPING = json.loads(_PL_MAPPING_PATH.read_text(encoding="utf-8"))
+except Exception:
+    log.warning("[PLANNING-PARSED] planning_mapping.json introuvable: %s", _PL_MAPPING_PATH)
+    _PL_MAPPING = {"FLASH_ABS_TAG_MAPPING": {}, "EXTRA_MAPPING": {}, "OBS_TO_FAM": {}, "FAM_PRIORITY": _PL_FAM_PRIORITY_DEFAULT}
+
+_PL_MONTHS_FR = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre']
+
+
+def _pl_norm(s) -> str:
+    t = unicodedata.normalize("NFD", str(s if s is not None else "")).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def _pl_classify(raw_name) -> dict:
+    key = _pl_norm(raw_name)
+    m = _PL_MAPPING["FLASH_ABS_TAG_MAPPING"].get(key) or _PL_MAPPING["EXTRA_MAPPING"].get(key)
+    inferred = False
+    if not m:
+        if re.match(r"^(voice|chat|e-?mail|mail|back office|assistance|appel|call|wfo|coaching|sme|lunch|pause|dejeuner)", key):
+            m = {"obs": "PROD", "com": "PROD"}
+        elif re.match(r"^conge", key):
+            m = {"obs": "CONGE", "com": re.sub(r"^conge\s*", "", key).upper() or "CONGE"}
+        elif re.match(r"^(form|training|initiative)", key):
+            m = {"obs": "FIM", "com": "FC"}
+        elif re.match(r"^(absence|abs\b)", key):
+            m = {"obs": "ABS", "com": "JUSTIFIE"}
+        elif re.match(r"^retard", key):
+            m = {"obs": "RE", "com": "RE"}
+        if m:
+            inferred = True
+    if not m:
+        return {"key": key, "obs": "INCONNU", "com": str(raw_name or "").upper(), "fam": "AUTRE", "mapped": False, "inferred": False}
+    return {"key": key, "obs": m["obs"], "com": m["com"], "fam": _PL_MAPPING["OBS_TO_FAM"].get(m["obs"], "AUTRE"), "mapped": not inferred, "inferred": inferred}
+
+
+def _pl_parse_date_cell(v) -> str | None:
+    if v is None or v == "":
+        return None
+    if isinstance(v, datetime):
+        return f"{v.year:04d}-{v.month:02d}-{v.day:02d}"
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        if v < 20000:
+            return None
+        t = datetime(1970, 1, 1) + timedelta(days=float(v) - 25569)
+        return f"{t.year:04d}-{t.month:02d}-{t.day:02d}"
+    s = _pl_norm(v)
+    m = re.search(r"(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})", s)
+    if m:
+        y = 2000 + int(m.group(3)) if len(m.group(3)) == 2 else int(m.group(3))
+        return f"{y:04d}-{int(m.group(2)):02d}-{int(m.group(1)):02d}"
+    m = re.search(r"(\d{4})-(\d{1,2})-(\d{1,2})", s)
+    if m:
+        return f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
+    m = re.search(r"(\d{1,2})\s+([a-z]+)\.?\s+(\d{4})", s)
+    if m:
+        mi = next((i for i, x in enumerate(_PL_MONTHS_FR) if _pl_norm(x).startswith(m.group(2)[:3])), -1)
+        if mi >= 0:
+            return f"{int(m.group(3)):04d}-{mi + 1:02d}-{int(m.group(1)):02d}"
+    return None
+
+
+def _pl_parse_time_cell(v) -> int | None:
+    if v is None or v == "":
+        return None
+    if isinstance(v, datetime):
+        return v.hour * 60 + v.minute
+    if isinstance(v, dtime):
+        return v.hour * 60 + v.minute
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        fr = v - math.floor(v)
+        return round(fr * 1440) % 1440
+    m = re.search(r"(\d{1,2})\s*[:hH]\s*(\d{2})", str(v))
+    if m:
+        return int(m.group(1)) * 60 + int(m.group(2))
+    m2 = re.match(r"^\s*(\d{1,2})\s*[hH]\s*$", str(v))
+    return int(m2.group(1)) * 60 if m2 else None
+
+
+def _pl_cell_str(v):
+    if v is None:
+        return None
+    if isinstance(v, str):
+        return None if v.strip() == "" else v
+    return str(v)
+
+
+def _pl_parse_horaire_rows(rows, info=None) -> list:
+    if info is None:
+        info = {"shift": 0}
+    off = 0
+    for r in range(min(len(rows), 60)):
+        row = rows[r] or []
+        i_date = next((i for i, c in enumerate(row) if _pl_norm(c) == "date"), -1)
+        if i_date >= 0 and any(_pl_norm(c) == "debut" for c in row[i_date + 1:i_date + 4]):
+            off = i_date - 2
+            break
+    if off != 0:
+        info["shift"] = off
+
+    def col(row, n):
+        i = n - 1 + off
+        return row[i] if 0 <= i < len(row) else None
+
+    out = []
+    cur_date = None
+    cur_c2 = None
+    cur_proj = None
+    for row in rows:
+        if row is None:
+            continue
+        c2 = _pl_cell_str(col(row, 2))
+        date_v = col(row, 3)
+        ds = col(row, 4)
+        fs = col(row, 5)
+        act = _pl_cell_str(col(row, 7))
+        da = col(row, 8)
+        fa = col(row, 11)
+        if _pl_norm(date_v) == "date":
+            date_v = None
+        if _pl_norm(ds) == "debut":
+            ds = None
+        if _pl_norm(fs) == "fin":
+            fs = None
+        if _pl_norm(da) == "debut":
+            da = None
+        if _pl_norm(fa) == "fin":
+            fa = None
+        if c2 and "Remarque:" in c2:
+            cur_proj = re.sub(r"^.*?Remarque:\s*", "", c2).strip() or None
+        elif c2:
+            cur_c2 = c2
+        d_parsed = _pl_parse_date_cell(date_v)
+        if d_parsed:
+            cur_date = d_parsed
+        if cur_date is None or cur_c2 is None:
+            continue
+        if "Administration, IEX Platform" in cur_c2:
+            continue
+        if not act and isinstance(ds, str) and ds.strip() and _pl_parse_time_cell(ds) is None:
+            act = ds.strip()
+            ds = None
+        ds_m = _pl_parse_time_cell(ds)
+        fs_m = _pl_parse_time_cell(fs)
+        da_m = _pl_parse_time_cell(da)
+        fa_m = _pl_parse_time_cell(fa)
+        if ds_m is None and fs_m is None and not act and da_m is None and fa_m is None:
+            continue
+        m = re.match(r"^(\D*)(\d+)(.*)$", cur_c2, re.S)
+        if not m:
+            continue
+        out.append({"proj": cur_proj, "nice": str(int(m.group(2))),
+                    "agent": re.sub(r"^[\s:\-\u2013]+", "", m.group(3)).strip(),
+                    "date": cur_date, "ds": ds_m, "fs": fs_m, "act": act, "da": da_m, "fa": fa_m})
+    return out
+
+
+def _pl_parse_profil_rows(rows) -> list:
+    out = []
+    agent_line = None
+    for row in rows:
+        if row is None:
+            continue
+        cells = [_pl_cell_str(c) for c in row[:4]]
+        id_cell = next((c for c in cells if c and "ID personnel:" in c), None)
+        ag_cell = next((c for c in cells if c and "Agent:" in c), None)
+        if ag_cell:
+            agent_line = ag_cell
+        if not id_cell or not agent_line:
+            continue
+        wdm = re.search(r"\d+", id_cell[id_cell.index("ID personnel:") + 13:])
+        am = re.search(r"(\d+)(\D*)", agent_line[agent_line.index("Agent:") + 6:])
+        if not am:
+            continue
+        if re.search(r"Administration, IEX Platform", agent_line, re.I):
+            continue
+        out.append({"nice": str(int(am.group(1))), "wd": wdm.group(0) if wdm else "",
+                    "name": re.sub(r"[\s:\-\u2013]+$", "", (am.group(2) or "")).strip()})
+    return out
+
+
+def _pl_finalize_day(rec):
+    rec["segs"].sort(key=lambda s: s["s"] if s["s"] is not None else 9999)
+    dur = {}
+    any_dur = False
+    for s in rec["segs"]:
+        if s["s"] is not None and s["e"] is not None:
+            dur[s["fam"]] = dur.get(s["fam"], 0) + (s["e"] - s["s"])
+            any_dur = True
+    fams = []
+    for s in rec["segs"]:
+        if s["fam"] not in fams:
+            fams.append(s["fam"])
+    if not fams:
+        primary = "NONPLAN"
+    elif any_dur:
+        maxv = max(dur.get(f, 0) for f in fams)
+        cands = [f for f in fams if dur.get(f, 0) == maxv]
+        primary = "PROD" if "PROD" in cands else next((f for f in _PL_MAPPING["FAM_PRIORITY"] if f in cands), cands[0])
+    else:
+        primary = next((f for f in _PL_MAPPING["FAM_PRIORITY"] if f in fams), fams[0])
+    rec["fam"] = primary
+    rec["flags"] = [f for f in fams if f != primary and f != "PROD" and f != "DO"]
+    pseg = [s for s in rec["segs"] if s["fam"] == primary]
+    main_seg = None
+    if pseg:
+        main_seg = max(pseg, key=lambda s: (s["e"] if s["e"] is not None else 0) - (s["s"] if s["s"] is not None else 0))
+    elif rec["segs"]:
+        main_seg = rec["segs"][0]
+    if primary == "PROD":
+        sp = next((x for x in rec["segs"] if x["fam"] == "PROD" and x["com"] != "PROD"), None)
+        rec["obs"] = "PROD"
+        rec["com"] = sp["com"] if sp else "PROD"
+    else:
+        rec["obs"] = main_seg["obs"] if main_seg else "—"
+        rec["com"] = main_seg["com"] if main_seg else "—"
+    rec["actMain"] = main_seg["act"] if main_seg else ""
+    prod_like = [s for s in rec["segs"] if s["fam"] in ("PROD", "FORM") and s["s"] is not None]
+    if rec["shiftS"] is None and prod_like:
+        rec["shiftS"] = min(s["s"] for s in prod_like)
+    if rec["shiftE"] is None and prod_like:
+        rec["shiftE"] = max((s["e"] if s["e"] is not None else 0) for s in prod_like)
+    if rec["shiftS"] is not None and rec["shiftE"] is not None and rec["shiftE"] <= rec["shiftS"]:
+        rec["shiftE"] += 1440
+    rec["prodMin"] = dur.get("PROD", 0)
+    rec["planned"] = primary == "PROD"
+
+
+def _pl_build_plan(raw_rows) -> dict:
+    seen = set()
+    by_date = {}
+    for r in raw_rows:
+        k = "|".join("" if x is None else str(x) for x in (r["nice"], r["date"], r["ds"], r["fs"], r["act"], r["da"], r["fa"]))
+        if k in seen:
+            continue
+        seen.add(k)
+        dm = by_date.setdefault(r["date"], {})
+        rec = dm.get(r["nice"])
+        if not rec:
+            rec = {"nice": r["nice"], "name": r["agent"], "proj": r["proj"], "date": r["date"], "shiftS": None, "shiftE": None, "segs": []}
+            dm[r["nice"]] = rec
+        if not rec["name"] and r["agent"]:
+            rec["name"] = r["agent"]
+        if not rec["proj"] and r["proj"]:
+            rec["proj"] = r["proj"]
+        if rec["shiftS"] is None and r["ds"] is not None:
+            rec["shiftS"] = r["ds"]
+        if rec["shiftE"] is None and r["fs"] is not None:
+            rec["shiftE"] = r["fs"]
+        if r["act"]:
+            c = _pl_classify(r["act"])
+            s_ = r["da"]
+            e_ = r["fa"]
+            if s_ is not None and e_ is not None and e_ <= s_:
+                e_ += 1440
+            rec["segs"].append({"act": r["act"], "key": c["key"], "obs": c["obs"], "com": c["com"], "fam": c["fam"], "s": s_, "e": e_})
+    for dm in by_date.values():
+        for rec in dm.values():
+            _pl_finalize_day(rec)
+    return by_date
+
+
+def _pl_parse_liste_active(ws) -> dict:
+    la = {}
+
+    def clean(x):
+        return "" if x is None else str(x).replace("\xa0", " ").strip()
+
+    for row in ws.iter_rows(values_only=True):
+        vals = list(row) + [None] * 8
+        nice = vals[0]
+        if nice is None:
+            continue
+        s = str(nice).strip()
+        if not s.isdigit():
+            continue
+        la[s] = {"n": clean(vals[6]), "w": clean(vals[4]), "l": clean(vals[2]), "c": clean(vals[3])}
+    return la
+
+
+def _pl_load_workbook(b64_data):
+    import io
+    return openpyxl.load_workbook(io.BytesIO(base64.b64decode(b64_data)), data_only=True)
+
+
+def _planning_parse_payload(horaire_b64, profil_b64):
+    """xlsx Horaire (+Profil) + Liste_Active.xlsx → payload POST /planning_parsed."""
+    if openpyxl is None:
+        log.warning("[PLANNING-PARSED] openpyxl indisponible")
+        return None
+    try:
+        mk = datetime.now(PARIS_TZ).strftime("%m%Y")
+        wb_h = _pl_load_workbook(horaire_b64)
+        info = {"shift": 0}
+        raw_rows = []
+        for ws in wb_h.worksheets:
+            raw_rows.extend(_pl_parse_horaire_rows([list(r) for r in ws.iter_rows(values_only=True)], info))
+        by_date = _pl_build_plan(raw_rows)
+        months = {mk: {"byDate": {d: list(dm.values()) for d, dm in by_date.items()}, "profils": {}}}
+        if profil_b64:
+            wb_p = _pl_load_workbook(profil_b64)
+            prof_rows = []
+            for ws in wb_p.worksheets:
+                prof_rows.extend([list(r) for r in ws.iter_rows(values_only=True)])
+            months[mk]["profils"] = {p["nice"]: {"wd": p["wd"], "name": p["name"]} for p in _pl_parse_profil_rows(prof_rows)}
+        liste_active = {}
+        la_path = Path(__file__).resolve().parent.parent / "Liste_Active.xlsx"
+        if la_path.exists():
+            wb_la = openpyxl.load_workbook(str(la_path), data_only=True)
+            ws_la = next((ws for ws in wb_la.worksheets if _pl_norm(ws.title).startswith("liste active")), wb_la.worksheets[0])
+            liste_active = _pl_parse_liste_active(ws_la)
+        return {"month": mk, "months": months, "liste_active": liste_active, "ts": time.time()}
+    except Exception as e:
+        log.warning("[PLANNING-PARSED] parse KO: %s", str(e)[:200])
+        return None
+
+
 async def push_planning_to_worker() -> bool:
     """Télécharge les xlsx du planning (mois courant) depuis PLANNING_REPO et les pousse au Worker.
     Le token GitHub reste côté collector : le dashboard lit ensuite GET /planning sans token."""
@@ -2263,6 +2595,18 @@ async def push_planning_to_worker() -> bool:
             if pr.status_code != 200:
                 log.warning("[PLANNING] push KO HTTP %s", pr.status_code); return False
             log.info("[PLANNING] ✅ %s poussé au Worker (profil: %s)", horaire["name"], (profil or {}).get("name", "absent"))
+
+            # Planning parsé (port assiduite.js) → calcul audit serveur iso entre utilisateurs
+            parsed = await asyncio.to_thread(_planning_parse_payload,
+                                             payload["horaire"]["b64"], (payload.get("profil") or {}).get("b64"))
+            if parsed:
+                pr2 = await c.post(f"{WORKER_URL}/planning_parsed", json=parsed,
+                                   headers={"X-API-Key": PUSH_KEY, "Content-Type": "application/json"})
+                if pr2.status_code == 200:
+                    n_days = len((parsed.get("months") or {}).get(mk, {}).get("byDate") or {})
+                    log.info("[PLANNING-PARSED] ✅ poussé (%s, %d jours, %d agents LA)", mk, n_days, len(parsed.get("liste_active") or {}))
+                else:
+                    log.warning("[PLANNING-PARSED] push KO HTTP %s", pr2.status_code)
             return True
     except Exception as e:
         log.warning("[PLANNING] échec: %s", str(e)[:120]); return False

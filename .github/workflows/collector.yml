@@ -27,7 +27,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pip install --cache-dir ~/pip-cache playwright httpx websockets
+          pip install --cache-dir ~/pip-cache playwright httpx websockets openpyxl
           python -m playwright install chromium --with-deps 2>/dev/null || python -m playwright install-deps && python -m playwright install chromium
 
       - name: Run collector (4h50, 1s per tick)
