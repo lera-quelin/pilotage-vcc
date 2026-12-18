@@ -1683,7 +1683,17 @@ function bind() {
     if (b.dataset.facet) { toggleSet(S.filters[b.dataset.facet], b.dataset.val); return render(); }
     if (b.dataset.day) { setDate(b.dataset.day); return; }
     if (b.dataset.sort) { const k = b.dataset.sort; S.sort = { k, d: S.sort.k === k ? -S.sort.d : 1 }; return render(); }
-    if (b.dataset.exp) { const k = b.dataset.exp; S.expanded.has(k) ? S.expanded.delete(k) : S.expanded.add(k); return render(); }
+    if (b.dataset.exp) {
+      const k = b.dataset.exp, wasOpen = S.expanded.has(k);
+      S.expanded.has(k) ? S.expanded.delete(k) : S.expanded.add(k);
+      render();
+      /* render() reconstruit le tableau (saut vers le haut) : repositionner la
+         ligne cliquée — au top à l'ouverture pour que l'expansion soit visible
+         dessous, position conservée à la fermeture. */
+      const row = document.querySelector('[data-exp="' + (window.CSS && CSS.escape ? CSS.escape(k) : k) + '"]');
+      if (row) { try { row.scrollIntoView({ block: wasOpen ? 'nearest' : 'start' }); } catch (e) { row.scrollIntoView(); } }
+      return;
+    }
     if (b.dataset.chip) { applyQuick(b.dataset.chip); return; }
   });
   $('as-date').addEventListener('change', (e) => e.target.value && setDate(e.target.value));
@@ -2103,7 +2113,7 @@ function detailHtml(r) {
      ✉️ traitement mails — via le medium (m) et la direction (dir) Vonage. */
   const realLabel = (x) => {
     const m = x.m || '', l = x.l || '';
-    if (m === 'Case-SF') return '✉️ Traitement mails';
+    if (m === 'Case-SF') return '✉️ En traitement mails';
     if (m === 'Phone' || /^En appel/i.test(l)) {
       if (x.dir === 'Inbound') return '📞 En appel entrant';
       if (x.dir === 'Outbound') return '📞 En appel sortant';
