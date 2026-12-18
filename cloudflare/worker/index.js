@@ -618,6 +618,13 @@ export default {
       // ?date= déclenche le fetch à la demande côté collector (tlWantDate) :
       // la journée affichée est récupérée par le collector même hors fenêtre live.
       try { const r = await hubFetch(env, "/tl_live?date=" + encodeURIComponent(d)); if (r.ok) { const j = await r.json(); if (Array.isArray(j.agents) && j.agents.length) { agents = j.agents; src = "live"; } } } catch (e) { /* repli archive */ }
+      if (agents && !isLive) {
+        /* La fenêtre live (D-2→J) renvoie presque toujours un tableau d'agents,
+           mais elle peut ne contenir AUCUN événement de la journée affichée :
+           dans ce cas elle ne doit pas bloquer le repli archive. */
+        const idx = auTlIndex(agents, auBuildLAIndex((parsed.liste_active || [])));
+        if (!auTlHasDay(idx, auDayAbs(d, 0), auDayAbs(d, 1440))) { agents = null; src = null; }
+      }
       if (!agents) {
         try {
           const r = await hubFetch(env, "/arch?dates=" + encodeURIComponent(d));
@@ -625,9 +632,9 @@ export default {
         } catch (e) { /* indisponible */ }
       }
       if (agents && !isLive) {
-        /* Source live (fenêtre D-2→J + journée récupérée à la demande) : si aucun
-           événement n'existe pour la journée affichée, ce n'est pas une absence
-           générale — les données ne sont pas (encore) disponibles. */
+        /* Source live ou archive : si aucun événement n'existe pour la journée
+           affichée, ce n'est pas une absence générale — les données ne sont pas
+           (encore) disponibles. */
         const idx = auTlIndex(agents, auBuildLAIndex((parsed.liste_active || [])));
         if (!auTlHasDay(idx, auDayAbs(d, 0), auDayAbs(d, 1440))) agents = null;
       }
@@ -659,6 +666,13 @@ export default {
       const isLive = [0, 1, 2].some(k => auAddDays(today, -k) === d);
       // ?date= déclenche le fetch à la demande côté collector (tlWantDate).
       try { const r = await hubFetch(env, "/tl_live?date=" + encodeURIComponent(d)); if (r.ok) { const j = await r.json(); if (Array.isArray(j.agents) && j.agents.length) { agents = j.agents; src = "live"; } } } catch (e) { tlErr = "tl_live indisponible"; }
+      if (agents && !isLive) {
+        /* La fenêtre live (D-2→J) renvoie presque toujours un tableau d'agents,
+           mais elle peut ne contenir AUCUN événement de la journée affichée :
+           dans ce cas elle ne doit pas bloquer le repli archive. */
+        const idx = auTlIndex(agents, auBuildLAIndex((parsed.liste_active || [])));
+        if (!auTlHasDay(idx, auDayAbs(d, 0), auDayAbs(d, 1440))) { agents = null; src = null; }
+      }
       if (!agents) {
         try {
           const r = await hubFetch(env, "/arch?dates=" + encodeURIComponent(d));
@@ -666,9 +680,9 @@ export default {
         } catch (e) { /* indisponible */ }
       }
       if (agents && !isLive) {
-        /* Source live : aucun événement pour la journée affichée = données pas
-           (encore) récupérées — 404 pour que le dashboard réessaie, JAMAIS une
-           grille « tout le monde absent » avec le badge vert. */
+        /* Source live ou archive : aucun événement pour la journée affichée =
+           données pas (encore) récupérées — 404 pour que le dashboard réessaie,
+           JAMAIS une grille « tout le monde absent » avec le badge vert. */
         const idx = auTlIndex(agents, auBuildLAIndex((parsed.liste_active || [])));
         if (!auTlHasDay(idx, auDayAbs(d, 0), auDayAbs(d, 1440))) agents = null;
       }

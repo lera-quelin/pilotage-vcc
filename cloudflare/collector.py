@@ -664,6 +664,7 @@ _TL_PUSHED = {"data": None}   # dernière version de timelines poussée sur le c
 _TL_NEED = {"flag": False, "ts": 0.0, "date": ""}   # drapeau + jour affiché renvoyés par /push : fetch à la demande
 _TL_BACKOFF = {"until": 0.0}   # pause avant le prochain fetch : +2 s après un succès, progressive après un échec
 _TL_FAILS = {"n": 0}           # échecs consécutifs : backoff 10·n s (cap 60 s) quand le portail est instable
+_TL_WANT_FAIL = {"until": 0.0} # backoff du fetch « à la demande » : jamais de refetch back-to-back d'une journée en échec
 INTERACTIONS_MAX_AGE = 60.0   # fraîcheur max des interactions pour autoriser une action auto (s)
 _FORCE_REAUTH = False         # un 401 interactions → re-login au prochain tick (token API expiré)
 _BG_TASKS: dict[str, bool] = {}
@@ -1830,14 +1831,20 @@ async def fetch_agent_perf(page):
 def _new_stats():
     return {"call_offered":0,"call_answered":0,"call_talk_ms":0,"call_wrap_ms":0,"mail_offered":0,"mail_answered":0,"mail_talk_ms":0,"mail_wrap_ms":0,"outbound_calls":0}
 
-async def _tl_fetch_day(page, start_d: str) -> tuple[list, str]:
+async def _tl_fetch_day(page, start_d: str, stop_at: str = None) -> tuple[list, str]:
     """Requête paginée /stats/agent-activities pour une journée (16 pages max = 80k événements).
+
+    stop_at (start ISO de la borne de fin exclusive) : l'API n'a pas de paramètre
+    de fin — sans borne, une journée D-2 déborde sur les jours suivants et la
+    pagination atteint le cap 80k pour de mauvaises raisons. Les événements étant
+    triés du plus ancien au plus récent, on s'arrête dès qu'une page déborde de
+    la borne : la journée voulue est complète, sans erreur de cap.
 
     Chaque page est retentée ×3 avec réacquisition du container : le portail recharge
     souvent son iframe (scrape vide → reload) et une fetch en cours meurt avec
     « Failed to fetch » / « Frame was detached » — sans retry, la fetch complète
     n'aboutit jamais et aucune timeline n'est publiée."""
-    items_d: list = []; err = ""
+    items_d: list = []; err = ""; stopped = False; meta: dict = {}
     for pg in range(1, 17):
         r: dict = {}
         for attempt in range(3):
@@ -1864,13 +1871,21 @@ async def _tl_fetch_day(page, start_d: str) -> tuple[list, str]:
             # traité comme vide, il faisait disparaître des journées entières du dash.
             err = ("HTTP " + str(r.get("status"))) if not r.get("ok") else "réponse 200 non JSON (session expirée ?)"
             break
-        items_d.extend(r["data"].get("items") or []); meta = r["data"].get("meta") or {}
+        page_items = r["data"].get("items") or []
+        if stop_at:
+            items_d.extend(it for it in page_items if str(it.get("start") or "")[:19] < stop_at)
+        else:
+            items_d.extend(page_items)
+        meta = r["data"].get("meta") or {}
+        if stop_at and page_items and str(page_items[-1].get("start") or "")[:19] >= stop_at:
+            stopped = True   # la page déborde de la borne : la suite ne concerne plus cette journée
+        if stopped: break
         if pg >= int(meta.get("pageCount", 1) or 1): break
-    if not err:
-        if pg >= 16 and int((meta or {}).get("pageCount", 1) or 1) > 16:
+    if not err and not stopped:
+        if pg >= 16 and int(meta.get("pageCount", 1) or 1) > 16:
             err = "cap 80k événements (16 pages)"   # troncature silencieuse → ne pas publier
         else:
-            total = int((meta or {}).get("total", 0) or 0)
+            total = int(meta.get("total", 0) or 0)
             if total and len(items_d) < total:
                 err = f"tronqué ({len(items_d)}/{total})"   # toute pagination incomplète → ne pas publier
     return items_d, err
@@ -1962,7 +1977,7 @@ async def archive_past_days(page):
         sdt = datetime.strptime(d, "%Y-%m-%d").replace(tzinfo=PARIS_TZ)
         lo = sdt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")[:19]
         hi = (sdt + timedelta(days=1)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")[:19]
-        items, err = await _tl_fetch_day(page, lo)
+        items, err = await _tl_fetch_day(page, lo, stop_at=hi)
         if err: continue
         by_agent = {}
         for it in items:
@@ -2057,7 +2072,7 @@ async def fetch_timelines(page, force=False):
             # mais une fetch dure 30-50 s et le portail recharge son iframe entre-temps
             try: page = await _get_team_container(max_wait=8) or page
             except Exception: pass
-            items_d, err = await _tl_fetch_day(page, si)
+            items_d, err = await _tl_fetch_day(page, si, stop_at=hi)
             if err:
                 if not api_error: api_error = err
             elif not items_d:
@@ -2075,31 +2090,42 @@ async def fetch_timelines(page, force=False):
     # 🔥 Jour affiché par le dashboard, hors fenêtre D-2..J : fetch à la demande
     #    (jamais en auto — c'est l'affichage qui décide). Journée terminée = immuable,
     #    mise en cache _TL_PAST comme les autres (plafonné aux 7 derniers jours).
+    #    Cette journée part UNIQUEMENT dans l'archive (POST /tl_arch → DO /arch) :
+    #    elle ne rejoint JAMAIS le payload live — un échec ou un jour volumineux ne
+    #    doit ni gonfler la publication ni geler le canal /timelines, et les routes
+    #    compute (audit/assiduité) servent les dates passées depuis /arch.
+    #    Backoff _TL_WANT_FAIL : une journée en échec est retentée au bout de 10 min
+    #    (5 min si vide), jamais en back-to-back à chaque cycle.
     want = _TL_NEED.get("date") or ""
-    if want and want < starts[0][:10]:
+    if want and want < starts[0][:10] and now >= _TL_WANT_FAIL["until"]:
         try:
             sdt = datetime.strptime(want, "%Y-%m-%d").replace(tzinfo=PARIS_TZ)
             w_lo = sdt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")[:19]
             w_hi = (sdt + timedelta(days=1)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")[:19]
             c = _TL_PAST.get(w_lo)
             if c and c.get("ok"):
-                items_w = c["items"]
+                pass   # journée déjà fetched et archivée lors d'un cycle précédent
             else:
                 try: page = await _get_team_container(max_wait=8) or page
                 except Exception: pass
-                items_w, errw = await _tl_fetch_day(page, w_lo)
+                items_w, errw = await _tl_fetch_day(page, w_lo, stop_at=w_hi)
                 if errw:
                     if not api_error: api_error = errw
+                    _TL_WANT_FAIL["until"] = now + 600.0
+                    log.warning("[AGENT-TIMELINES] journée %s en échec (%s) — retry dans 10 min, publication live sans elle", want, errw)
                 elif not items_w:
                     if not api_error: api_error = "journée " + want + " vide (réponse dégradée)"
+                    _TL_WANT_FAIL["until"] = now + 300.0
+                    log.warning("[AGENT-TIMELINES] journée %s vide — retry dans 5 min, publication live sans elle", want)
                 else:
                     _TL_PAST[w_lo] = {"items": items_w, "ok": True}
                     if len(_TL_PAST) > 7:
                         for k in sorted(_TL_PAST)[:-7]: del _TL_PAST[k]
                     _spawn_bg("tl_arch_want", _arch_push_day, want, w_lo, w_hi, items_w)
-            all_items.extend(it for it in items_w if w_lo <= str(it.get("start") or "")[:19] < w_hi)
-        except Exception:
-            pass
+                    log.info("[AGENT-TIMELINES] journée %s archivée (%d événements) — servie par /arch", want, len(items_w))
+        except Exception as e:
+            _TL_WANT_FAIL["until"] = now + 600.0
+            log.warning("[AGENT-TIMELINES] fetch à la demande %s en exception (%s) — retry dans 10 min", want, str(e)[:80])
     try: _feed_dmt_creneaux(all_items)   # DMT par créneau (appels) reconstruit depuis les événements
     except Exception: pass
     if "401" in api_error or "session expirée" in api_error:
