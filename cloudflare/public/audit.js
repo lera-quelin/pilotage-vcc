@@ -155,8 +155,16 @@ function parisKeysOf(iso) {
   }
   return [...keys];
 }
+function liveWindowHas(iso) {
+  /* Les Timelines temps réel couvrent 3 jours Paris (D-2 → aujourd'hui) :
+     utilisables directement pour ces dates, sans dépendre des archives. */
+  if (!liveAgents()) return false;
+  const t = todayISO();
+  for (let k = 0; k <= 2; k++) if (addDays(t, -k) === iso) return true;
+  return false;
+}
 function tlAgentsFor(iso) {
-  if (iso === todayISO()) return liveAgents() || [];
+  if (liveWindowHas(iso)) return liveAgents() || [];
   const keys = parisKeysOf(iso).filter(k => !S.archCache.has(k) && !S.archPending.has(k));
   if (keys.length && typeof API_BASE !== 'undefined') {
     keys.forEach(k => S.archPending.add(k));
@@ -171,18 +179,25 @@ function tlAgentsFor(iso) {
   parisKeysOf(iso).forEach(k => (S.archCache.get(k) || []).forEach(a => { if (!out.includes(a)) out.push(a); }));
   return out;
 }
+/* Archive Timelines absente pour cette date (hors fenêtre live) ? */
+function archMissing(iso) {
+  if (liveWindowHas(iso)) return false;
+  const keys = parisKeysOf(iso);
+  return keys.length > 0 && keys.every(k => S.archCache.has(k) && !(S.archCache.get(k) || []).length);
+}
 /* Index des timelines : agentId, WD résolu, prénom */
 let tlIdx = { src: null, byId: new Map(), byWd: new Map(), byFn: new Map() };
 function tlIndex(iso) {
   const agents = tlAgentsFor(iso);
-  const src = iso === todayISO() ? (liveAgents() ? 'live:' + ((STATE.agent_timelines.server_ts) || 0) : 'live:none') : 'arch:' + parisKeysOf(iso).map(k => S.archCache.has(k) ? 1 : 0).join('');
+  const src = liveWindowHas(iso) ? 'live:' + (((typeof STATE !== 'undefined') && STATE.agent_timelines && STATE.agent_timelines.server_ts) || 0) : 'arch:' + parisKeysOf(iso).map(k => S.archCache.has(k) ? 1 : 0).join('');
   if (tlIdx.src === src && tlIdx.byId.size) return tlIdx;
   const byId = new Map(), byWd = new Map(), byFn = new Map();
   const A = window.ASSIDUITE;
   for (const a of agents || []) {
     const evs = (a.timeline || []).filter(e => e && e.s && !e.lo);
-    if (!evs.length) continue;
-    const entry = { name: a.name, evs };
+    const loEvs = (a.timeline || []).filter(e => e && e.s && e.lo);
+    if (!evs.length && !loEvs.length) continue;
+    const entry = { name: a.name, evs, loEvs };
     byId.set(String(a.agentId), entry);
     const wd = (A && typeof A.resolveNiceId === 'function') ? A.resolveNiceId(a.name) : null;
     if (wd && !byWd.has(String(wd))) byWd.set(String(wd), entry);
@@ -278,22 +293,29 @@ function detectLates(iso) {
   }));
 }
 function detectGaps(iso) {
+  /* Délogages réels : événements LoggedOut ≥ 2 min bornés au shift planifié de
+     l'agent sur la date affichée (début = délogage, fin = relogage). Les simples
+     silences entre activités (pauses, wrap, déjeuner, réunions) ne sont PAS des
+     gaps : ils sont couverts par les checklists dédiées (pauses, retards…). */
   const tz = tzName(), out = [];
   for (const r of auditRecs(iso)) {
     if (!r.planned || r.shiftS == null) continue;
     const entry = tlEntryFor(r, iso); if (!entry) continue;
-    const ivs = tlIvs(entry, iso);
     const s0 = toAbs(iso, r.shiftS, tz), e0 = prodEndAbs(r, iso);
-    for (let i = 1; i < ivs.length; i++) {
-      const gap = ivs[i][0] - ivs[i - 1][1];
-      const a = Math.max(ivs[i - 1][1], s0), b = Math.min(ivs[i][0], e0 == null ? Infinity : e0);
-      if (gap >= GAP_MIN_MS && b - a >= GAP_MIN_MS) {
-        out.push({
-          uid: `gap|${iso}|${r.laNice || r.nice}|${a}`, date: iso, agent: r.name, nice: r.laNice || r.nice, kind: 'gap',
-          start: fmtAbsTime(a), end: fmtAbsTime(b), durMs: b - a,
-          requal: { options: ['Consultation médicale', 'Formation Concentrix', 'Panne / Outage', 'Autre'], route: { 'Consultation médicale': 'nice:consultation', 'Panne / Outage': 'pannes:Gap' } }
-        });
-      }
+    if (e0 == null || e0 <= s0) continue;
+    const loIvs = (entry.loEvs || [])
+      .map(e => { const s = Date.parse(e.s); return isNaN(s) ? null : [s, s + (e.d || 0)]; }).filter(Boolean)
+      .map(x => [Math.max(x[0], s0), Math.min(x[1], e0)])
+      .filter(x => x[1] - x[0] >= GAP_MIN_MS)
+      .sort((x, y) => x[0] - y[0]);
+    for (const [a, b] of loIvs) {
+      const uid = `gap|${iso}|${r.laNice || r.nice}|${a}`;
+      if (out.some(g => g.uid === uid)) continue;
+      out.push({
+        uid, date: iso, agent: r.name, nice: r.laNice || r.nice, kind: 'gap',
+        start: fmtAbsTime(a), end: fmtAbsTime(b), durMs: b - a,
+        requal: { options: ['Consultation médicale', 'Formation Concentrix', 'Panne / Outage', 'Autre'], route: { 'Consultation médicale': 'nice:consultation', 'Panne / Outage': 'pannes:Gap' } }
+      });
     }
   }
   return out;
@@ -601,13 +623,14 @@ function renderEcart(main) {
   const live = liveAgents() != null;
   const nodata = (l, arr) => l + (!live ? `<div class="au-empty">⚠ Timelines temps réel non reçues du collector — détection indisponible.</div>` : '');
   let html = '';
+  if (archMissing(iso)) html += `<div class="au-card" style="border-color:#f59e0b"><div class="au-empty" style="color:#b45309">⚠ Archive Timelines indisponible pour le ${esc(iso)} (hors fenêtre temps réel D-2 → aujourd'hui) — détection impossible pour cette date.</div></div>`;
   html += card('A. Retards à l\'arrivée', lates.length, nodata(table(
-    ['Agent', 'Heure début retard', 'Heure fin retard', 'Durée totale', 'Statut / Requalification', 'Commentaire', 'Action'],
-    lates.map(r => checkRow(r, [esc(r.agent), esc(r.start), esc(r.end), fmtDeltaSec(r.durSec)])).join(''))));
+    ['Agent', 'Début Shift', 'Fin Shift', 'Heure début retard', 'Heure fin retard', 'Durée totale', 'Statut / Requalification', 'Commentaire', 'Action'],
+    lates.map(r => checkRow(r, [esc(r.agent), fmtMin(r.shiftS), fmtMin(r.shiftE), esc(r.start), esc(r.end), fmtDeltaSec(r.durSec)])).join(''))));
   html += card('B. Gaps — déconnexions en cours de shift', gaps.length, table(
     ['Agent', 'Heure de délogage', 'Heure de relogage', 'Durée du gap', 'Requalification', 'Commentaire', 'Action'],
     gaps.map(r => checkRow(r, [esc(r.agent), esc(r.start), esc(r.end), fmtDurMs(r.durMs)])).join(''))
-    + `<div class="au-empty">Gaps ≥ 2 min détectés entre deux activités dans le shift · ${iso === todayISO() ? 'temps réel' : 'archive Timelines'}.</div>`);
+    + `<div class="au-empty">Délogages (LoggedOut) ≥ 2 min bornés au shift planifié de l'agent · ${liveWindowHas(iso) ? 'temps réel (fenêtre D-2 → aujourd\u2019hui)' : 'archive Timelines'}.</div>`);
   html += card('C. Absences détectées', abs.length, nodata(table(
     ['Agent', 'Shift prévu', 'Statut', 'Action'],
     abs.map(r => checkRow(r, [esc(r.agent), esc(r.shift)], { requal: true, comment: false })).join(''))));
@@ -623,6 +646,7 @@ function renderPauses(main) {
   const iso = S.date;
   const lunch = detectLunchLate(iso), coffee = detectCoffee(iso), nopause = detectNoPause(iso);
   let html = '';
+  if (archMissing(iso)) html += `<div class="au-card" style="border-color:#f59e0b"><div class="au-empty" style="color:#b45309">⚠ Archive Timelines indisponible pour le ${esc(iso)} (hors fenêtre temps réel D-2 → aujourd'hui) — détection impossible pour cette date.</div></div>`;
   html += card('A. Retards après pause « Déjeuner » (standard 01:00:00)', lunch.length, table(
     ['Agent', 'Heure début dépassement', 'Heure fin dépassement', 'Durée du dépassement', 'Action'],
     lunch.map(r => checkRow(r, [esc(r.agent), esc(r.start), esc(r.end), fmtDurMs(r.durMs)], { requal: false, comment: false, checkLabel: 'Retard confirmé' })).join(''))
