@@ -628,7 +628,7 @@ export default {
       if (!agents) {
         try {
           const r = await hubFetch(env, "/arch?dates=" + encodeURIComponent(d));
-          if (r.ok) { const j = await r.json(); const rows = (j.days && j.days[d]) || []; if (rows.length) { agents = rows; src = "archive"; } }
+          if (r.ok) { const j = await r.json(); const day = (j.days && j.days[d]) || null; const rows = day && Array.isArray(day.agents) ? day.agents : []; if (rows.length) { agents = rows; src = "archive"; } }
         } catch (e) { /* indisponible */ }
       }
       if (agents && !isLive) {
@@ -676,7 +676,7 @@ export default {
       if (!agents) {
         try {
           const r = await hubFetch(env, "/arch?dates=" + encodeURIComponent(d));
-          if (r.ok) { const j = await r.json(); const rows = (j.days && j.days[d]) || []; if (rows.length) { agents = rows; src = "archive"; } }
+          if (r.ok) { const j = await r.json(); const day = (j.days && j.days[d]) || null; const rows = day && Array.isArray(day.agents) ? day.agents : []; if (rows.length) { agents = rows; src = "archive"; } }
         } catch (e) { /* indisponible */ }
       }
       if (agents && !isLive) {
