@@ -1492,8 +1492,13 @@ function paintSrv() {
   const el = $('as-srv'); if (!el) return;
   const c = ASRV.cache.get(S.date);
   if (c && c.rows) { el.style.color = '#059669'; el.innerHTML = '<span style="background:#10b981"></span>Statuts serveur — iso'; }
-  else if (c && c.failed) { el.style.color = '#b45309'; el.innerHTML = '<span style="background:#f59e0b;animation:au-pulse 1.2s infinite"></span>Récupération serveur…'; }
-  else { el.style.color = 'var(--muted,#64748b)'; el.innerHTML = '<span style="background:#94a3b8;animation:au-pulse 1.2s infinite"></span>Statuts serveur…'; }
+  else {
+    /* En attente du calcul serveur : animation (point pulsant + barre shimmer),
+       jamais de texte figé ni de chiffres calculés localement. */
+    el.style.color = 'var(--muted,#64748b)';
+    el.title = 'Calcul serveur en cours — les chiffres s\'afficheront dès l\'arrivée des données';
+    el.innerHTML = '<span style="background:#f59e0b;animation:au-pulse 1.2s infinite"></span><span class="skel" style="display:inline-block;width:110px;height:10px;vertical-align:middle"></span>';
+  }
 }
 function fetchAssiduiteCompute(iso, force) {
   if (!iso || !srvApiBase()) return Promise.resolve(null);
@@ -1589,7 +1594,7 @@ function activeFilterCount() { const f = S.filters; return (f.q ? 1 : 0) + f.fam
 
 /* ───────────────────────── 11. RENDU ───────────────────────── */
 const badge = (fam, txt) => { const F = FAMILIES[fam] || FAMILIES.AUTRE; return `<span class="as-badge" style="background:${F.soft};color:${F.text};border-color:${F.color}55">${esc(txt || F.label)}</span>`; };
-const cbadge = (k, txt) => { const C = CONN[k] || CONN.NA; return `<span class="as-badge" style="background:${C.soft};color:${C.text};border-color:${C.color}66">${esc(txt || C.label)}</span>`; };
+const cbadge = (k, txt) => { const C = CONN[k] || CONN.NA; return `<span class="as-badge" style="background:${C.soft};color:${C.text};border-color:${C.color}66${k === 'PENDING' ? ';animation:au-pulse 1.2s infinite' : ''}">${esc(txt || C.label)}</span>`; };
 
 function buildShell() {
   const root = $('as-root'); if (!root || S.built) return;
@@ -1719,7 +1724,7 @@ function paintStatus() {
     else parts.push(`<span class="as-chip as-chip-ok">⏱ Timelines live · ${S.tl.map.size} agents connectés aujourd'hui</span>`);
   } else {
     const c = ASRV.cache.get(S.date);
-    parts.push(c && c.byKey ? `<span class="as-chip as-chip-ok">⏱ Connexions : calcul serveur (iso)</span>` : `<span class="as-chip as-chip-warn">⏱ Connexions : récupération serveur en cours — aucun calcul local</span>`);
+    parts.push(c && c.byKey ? `<span class="as-chip as-chip-ok">⏱ Connexions : calcul serveur (iso)</span>` : `<span class="as-chip as-chip-warn" title="Calcul serveur en cours — aucun calcul local, les chiffres s'afficheront dès l'arrivée des données"><span class="as-srvwait-dot"></span> <span class="skel" style="display:inline-block;width:90px;height:9px;vertical-align:middle"></span></span>`);
   }
   if (plan && plan.shift) parts.push(`<span class="as-chip as-chip-muted">Colonnes décalées de ${plan.shift} détectées</span>`);
   el.innerHTML = parts.join('');
@@ -1776,8 +1781,12 @@ function paintKpis(recs, iso) {
     : (flagsCount > 1 ? 'absences partielles' : 'absence partielle');
   // Planifié + aucune connexion à l'heure du début (tolérance incluse) = absent
   const missingLive = recs.filter(r => r.planned && r.shiftS != null && r.conn.k === 'MISSING').length;
+  const connPending = recs.some(r => r.conn && r.conn.k === 'PENDING');
+  const missSub = connPending
+    ? ` · <span class="skel" style="display:inline-block;width:76px;height:9px;vertical-align:middle" title="Non connectés : calcul serveur en cours"></span>`
+    : (missingLive ? ` · ${missingLive} non connecté${missingLive > 1 ? 's' : ''}` : '');
   const absTotal = absj + absnj + missingLive;
-  const absSub = `${absj} justif. · ${absnj} non justif.` + (missingLive ? ` · ${missingLive} non connecté${missingLive > 1 ? 's' : ''}` : '');
+  const absSub = `${absj} justif. · ${absnj} non justif.${missSub}`;
   // Un absent est un planifié : les absents (ABS_J/ABS_NJ) restent comptés dans les planifiés
   const prod = cnt('PROD') + absj + absnj;
   const absInProd = absTotal;
@@ -1797,7 +1806,17 @@ function paintKpis(recs, iso) {
   const c = (k) => planned.filter(r => r.conn.k === k).length;
   const hasLive = planned.some(r => !['NA', 'NODATA', 'PENDING'].includes(r.conn.k));
   const isToday = iso === todayISO(tzName());
-  if (hasLive || isToday) {
+  /* Pendant l'attente du calcul serveur (ou de la réception des timelines du
+     jour) : skeletons animés sur les chiffres — JAMAIS de compteurs faux. */
+  const tlWait = isToday && (!S.tl.ok || S.tl.map.size === 0);
+  const srvWait = !isToday && !hasLive;
+  if ((tlWait || srvWait) && planned.length) {
+    html += `<div class="as-h as-sec">Assiduité réelle vs planning <span class="as-sub">· ${isToday ? 'timelines du jour en cours de réception' : 'calcul serveur en cours — aucun calcul local'}</span></div>
+    <div class="as-kpis as-kpis-live">
+      ${'<div class="skel skel-kpi" style="min-width:150px"></div>'.repeat(6)}
+    </div>`;
+  }
+  if (!tlWait && !srvWait && (hasLive || isToday)) {
     const due = planned.filter(r => ['ONTIME', 'LATE', 'MISSING', 'EARLYOUT'].includes(r.conn.k)).length;
     const present = c('ONTIME') + c('LATE') + c('EARLYOUT');
     const rate = due ? Math.round(present / due * 100) : null;
@@ -1828,6 +1847,13 @@ function paintStaffing(recs, iso) {
   const el = $('as-staffing'); if (!el) return;
   const prod = recs.filter(r => r.fam === 'PROD' && r.planned);
   if (!prod.length) { el.innerHTML = ''; return; }
+  /* Pendant l'attente du calcul serveur : skeletons animés, pas de 0 trompeurs */
+  if (prod.some(r => r.conn.k === 'PENDING')) {
+    el.innerHTML = `<div class="as-h">État du staffing <span class="as-sub">· calcul serveur en cours — aucun calcul local</span></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">${'<div class="skel skel-kpi" style="flex:1;min-width:110px"></div>'.repeat(4)}</div>
+      <div style="margin-top:10px">${'<div class="skel skel-row"></div>'.repeat(4)}</div>`;
+    return;
+  }
   const stat = (arr) => ({
     plan: arr.length,
     pres: arr.filter(r => r.conn.k === 'ONTIME' || r.conn.k === 'EARLYOUT').length,
@@ -2006,7 +2032,7 @@ function connCell(r) {
   const first = c.first != null ? t(c.first) : '—';
   let ecart = '<span class="as-muted">—</span>';
   if (c.delta != null) ecart = `<b style="color:${c.delta > (+S.cfg.tol || 0) * 60 ? 'var(--err-tx)' : c.delta < 0 ? 'var(--info-tx)' : 'var(--ok-tx)'}">${fmtDelta(c.delta)}</b>`;
-  else if (c.k === 'PENDING') ecart = `<span class="as-srvwait" title="Calcul serveur en cours — aucun calcul local"><span class="as-srvwait-dot"></span>serveur…</span>`;
+  else if (c.k === 'PENDING') ecart = `<span class="as-srvwait" title="Calcul serveur en cours — aucun calcul local"><span class="as-srvwait-dot"></span><span class="skel" style="display:inline-block;width:48px;height:10px"></span></span>`;
   else if (c.k === 'MISSING') ecart = `<b style="color:var(--err-tx)">${fmtDelta(c.late)}…</b>`;
   else if (c.k === 'UPCOMING') ecart = `<span class="as-muted">dans ${fmtDur(c.wait)}</span>`;
   let live = '<span class="as-muted">—</span>';
