@@ -160,6 +160,30 @@ function auFirstLast(entry, d0, d1) {
   ivs.sort((x, y) => x[0] - y[0]);
   return { first: ivs[0][0], last: Math.max(...ivs.map(x => x[1])) };
 }
+/* Segments réalisés d'un agent pour une journée (Timelines) : événements du jour
+   regroupés par activité contiguë (PROD, pause, déconnexion…) — alimente le
+   panneau « réalisé » de l'onglet Assiduité (calcul serveur, affichage iso). */
+function auRealSegs(entry, d0, d1, max) {
+  if (!entry) return [];
+  const evs = [];
+  for (const e of (entry.evs || []).concat(entry.loEvs || [])) {
+    const s = Date.parse(e.s || "");
+    if (isNaN(s)) continue;
+    const a = Math.max(s, d0), b = Math.min(s + (e.d || 0), d1);
+    if (b - a < 30000) continue;
+    evs.push([a, b, e]);
+  }
+  evs.sort((x, y) => x[0] - y[0]);
+  const out = [];
+  for (const [a, b, e] of evs) {
+    const p = out[out.length - 1];
+    const l = e.l || (e.lo ? "Déconnecté" : "");
+    if (p && p.l === l && p.lo === !!e.lo && a - p._e <= 120000) { p._e = b; continue; }
+    out.push({ _e: b, l, p: !!e.p, lo: !!e.lo, c: e.c || "", s: a });
+    if (out.length >= (max || 120)) break;
+  }
+  return out.map(x => ({ s: auFmtTime(x.s), e: auFmtTime(x._e), l: x.l, p: x.p, lo: x.lo, c: x.c }));
+}
 /* Lignes du jour : planning parsé + matching Liste Active (exclut les managers) */
 function auAuditRecs(parsed, iso) {
   const month = (parsed.months || {})[auMonthKeyOf(iso)];
@@ -254,12 +278,13 @@ function auAssiduiteRows(parsed, iso, agents, now, liveStateOf, src, tlErr) {
   const isLive = [0, 1, 2].some(k => auAddDays(auTodayISO(), -k) === iso);
   const d0 = auDayAbs(iso, 0), d1 = auDayAbs(iso, 1440);
   const noTlToday = today && isLive && (!agents || !agents.length || !auTlHasDay(idx, d0, d1));
+  const realOf = (r) => auRealSegs(auTlEntryFor(r, idx, LA), d0, d1);
   const rows = auAuditRecs(parsed, iso).map(r => {
     let conn;
     if (noTlToday && r.planned && r.shiftS != null) conn = { k: "NODATA", startAbs: auDayAbs(iso, r.shiftS), endAbs: r.shiftE != null ? auDayAbs(iso, r.shiftE) : auDayAbs(iso, r.shiftS) + 8 * 3600e3, err: tlErr || "" };
     else if (!src && r.planned && r.shiftS != null) conn = { k: now > (r.shiftE != null ? auDayAbs(iso, r.shiftE) : auDayAbs(iso, r.shiftS) + 8 * 3600e3) ? "MISSING" : "NA", startAbs: auDayAbs(iso, r.shiftS), endAbs: r.shiftE != null ? auDayAbs(iso, r.shiftE) : auDayAbs(iso, r.shiftS) + 8 * 3600e3, noArchive: true };
     else conn = auConnStatus(r, iso, idx, LA, now, today ? liveStateOf : null);
-    return { nice: r.nice, laNice: r.laNice || null, name: r.name, wd: r.wd || "", proj: r.proj || null, fam: r.fam, flags: r.flags || [], obs: r.obs, com: r.com, shiftS: r.shiftS, shiftE: r.shiftE, prodMin: r.prodMin, planned: r.planned, inProfil: r.inProfil, conn };
+    return { nice: r.nice, laNice: r.laNice || null, name: r.name, wd: r.wd || "", proj: r.proj || null, fam: r.fam, flags: r.flags || [], obs: r.obs, com: r.com, shiftS: r.shiftS, shiftE: r.shiftE, prodMin: r.prodMin, planned: r.planned, inProfil: r.inProfil, conn, real: realOf(r) };
   });
   const month = (parsed.months || {})[auMonthKeyOf(iso)];
   const prof = (month && month.profils) || {};
@@ -268,7 +293,7 @@ function auAssiduiteRows(parsed, iso, agents, now, liveStateOf, src, tlErr) {
     const la = LA.liste[nice] ? Object.assign({ nice }, LA.liste[nice]) : null;
     if (!la || used.has(la.nice)) continue;
     used.add(la.nice);
-    rows.push({ nice, laNice: la.nice, name: la.n, wd: p.wd || la.w || "", proj: null, fam: "NOPLAN", flags: [], obs: "—", com: "—", shiftS: null, shiftE: null, prodMin: 0, planned: false, inProfil: true, conn: { k: "NA" } });
+    rows.push({ nice, laNice: la.nice, name: la.n, wd: p.wd || la.w || "", proj: null, fam: "NOPLAN", flags: [], obs: "—", com: "—", shiftS: null, shiftE: null, prodMin: 0, planned: false, inProfil: true, conn: { k: "NA" }, real: realOf({ nice, laNice: la.nice, name: la.n, wd: p.wd || la.w || "" }) });
   }
   return rows;
 }
