@@ -147,13 +147,36 @@ const agents = [
   check('compute → 200 + src live', r.status === 200 && j.src === 'live', JSON.stringify(j).slice(0, 160));
   check('compute → champ tz = Antananarivo', j.tz === 'Indian/Antananarivo', String(j.tz));
   check('A. Retard 15 min pour Kadafi (uid iso)', j.lates.length === 1 && j.lates[0].uid === `late|${iso}|3062146` && j.lates[0].durSec === 900, JSON.stringify(j.lates));
-  check('A. Colonnes Début/Fin Shift présentes', j.lates[0].debutShift === '08:00' && j.lates[0].finShift === '17:00', JSON.stringify(j.lates[0]));
+  check('A. Colonnes Début/Fin Shift présentes', j.lates[0].debutShift === '08:00:00' && j.lates[0].finShift === '17:00:00', JSON.stringify(j.lates[0]));
   check('C. Absence détectée pour Alida', j.absences.length === 1 && j.absences[0].uid === `abs|${iso}|3062115`, JSON.stringify(j.absences));
-  check('D. Départ anticipé pour Olivia (15:00 vs 17:00)', j.early.length === 1 && j.early[0].uid === `early|${iso}|3062095` && j.early[0].endReel === '15:00' && j.early[0].durMs === 2 * 3600e3, JSON.stringify(j.early));
+  check('D. Départ anticipé pour Olivia (15:00 vs 17:00)', j.early.length === 1 && j.early[0].uid === `early|${iso}|3062095` && j.early[0].endReel === '15:00:00' && j.early[0].durMs === 2 * 3600e3, JSON.stringify(j.early));
   check('Pause A. Déjeuner 90 min → dépassement 30 min pour Lalaina', j.lunch.length === 1 && j.lunch[0].uid.startsWith(`lunch|${iso}|3031509`) && j.lunch[0].durMs === 30 * 60000, JSON.stringify(j.lunch));
   check('Pause B/C : pas de café excessif ; sans-pause = Lalaina uniquement (Lunch ≠ pause Away)', j.coffee.length === 0 && j.nopause.length === 1 && j.nopause[0].uid === `nopause|${iso}|3031509`, JSON.stringify({ coffee: j.coffee, nopause: j.nopause }));
   check('Gaps : aucun (aucun LoggedOut)', j.gaps.length === 0, JSON.stringify(j.gaps));
   check('Sous-onglet 1 : plan renvoyé (4 recs, 0 anomalie)', j.plan && j.plan.planLoaded === true && j.plan.noPlan.length === 0 && j.plan.dup.length === 0, JSON.stringify(j.plan).slice(0, 200));
+  check('Pause A. Déjeuner : colonnes Début pause / Durée pause présentes', j.lunch.length === 1 && j.lunch[0].pauseStart === '12:00:00' && j.lunch[0].pauseDur === '01:30:00', JSON.stringify(j.lunch[0]));
+
+  /* 4b. Événements d'une AUTRE journée dans l'entrée Timelines live : ignorés
+     (pas de dépassement/pause comptée sur une date qui n'a pas commencé) */
+  const yIso = new Date(Date.parse(iso + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10);
+  const prevAgents = [
+    { agentId: '102573444', name: 'Kadafi WEB_PST42_148', timeline: [
+      { s: isoOf(abs(720) - 86400000), d: 100 * 60000, l: 'Lunch' },
+      { s: isoOf(abs(720) - 86400000), d: 100 * 60000, l: 'Break', p: true },
+      { s: isoOf(abs(480) - 86400000), d: 8 * 3600e3, l: 'Voice 1' }
+    ] }
+  ];
+  r = await worker.fetch(req('POST', '/timelines', { agents: prevAgents, server_ts: Date.now() }, { 'X-API-Key': 'k' }), env);
+  check('POST /timelines (événements veille) → ok', r.status === 200, String(r.status));
+  r = await worker.fetch(req('GET', '/api/audit/compute?date=' + iso), env);
+  j = await r.json();
+  const lunchPoll = j.lunch.filter(x => x.uid.startsWith(`lunch|${iso}|3062146`));
+  const coffeePoll = j.coffee.filter(x => x.uid === `coffee|${iso}|3062146`);
+  const nopausePoll = j.nopause.filter(x => x.uid === `nopause|${iso}|3062146`);
+  check('Événements de la veille ignorés : pas de déjeuner/café/sans-pause pollués pour le jour affiché', lunchPoll.length === 0 && coffeePoll.length === 0 && nopausePoll.length === 0, JSON.stringify({ lunch: lunchPoll, coffee: coffeePoll, nopause: nopausePoll }));
+  r = await worker.fetch(req('GET', '/api/audit/compute?date=' + yIso), env);
+  const jy = await r.json();
+  check('La veille reste calculable (200) sans planning ce jour → détections vides', r.status === 200 && (jy.lunch || []).length === 0, JSON.stringify(jy.lunch || []).slice(0, 120));
 
   /* 5. compute date sans données → 404 explicite */
   const old = new Date(Date.parse(today + 'T00:00:00Z') - 30 * 86400000).toISOString().slice(0, 10);

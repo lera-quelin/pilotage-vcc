@@ -38,7 +38,7 @@ function auSubseq(a, b) { let i = 0; for (const ch of b) { if (ch === a[i]) i++;
 function auDayAbs(iso, minutes) { const [y, m, d] = iso.split("-").map(Number); return Date.UTC(y, m - 1, d) - AUDIT_TZ_OFFSET_MS + minutes * 60000; }
 function auTodayISO() { return new Date(Date.now() + AUDIT_TZ_OFFSET_MS).toISOString().slice(0, 10); }
 function auAddDays(iso, n) { const t = new Date(Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10) + n)); return t.toISOString().slice(0, 10); }
-function auFmtTime(abs) { return (abs == null || isNaN(abs)) ? "—" : new Date(abs).toLocaleTimeString("fr-FR", { timeZone: AUDIT_TZ, hour: "2-digit", minute: "2-digit" }); }
+function auFmtTime(abs) { return (abs == null || isNaN(abs)) ? "—" : new Date(abs).toLocaleTimeString("fr-FR", { timeZone: AUDIT_TZ, hour: "2-digit", minute: "2-digit", second: "2-digit" }); }
 function auFmtDur(ms) { if (ms == null || isNaN(ms) || ms < 0) return "—"; const s = Math.round(ms / 1000); const p = (n) => String(n).padStart(2, "0"); return `${p(Math.floor(s / 3600))}:${p(Math.floor(s / 60) % 60)}:${p(s % 60)}`; }
 function auIsOffline(s) { const t = String(s || "").toLowerCase(); return t.includes("éconnexion") || t.includes("deconnexion") || t.includes("logged out") || t.includes("logout") || t === "offline"; }
 function auStateFirstname(name) { const s = String(name || ""); const m = s.match(/^(.+?)\s+WEB_PST42_\d+/); return m ? m[1].trim() : s.split(/\s+/)[0]; }
@@ -361,15 +361,21 @@ function auComputeDetections(parsed, iso, agents, now, liveAgentsRaw) {
   for (const r of recs) {
     if (!r.planned && r.shiftS == null) continue;
     const entry = auTlEntryFor(r, idx, LA); if (!entry) continue;
-    const ivs = auIvsDay(entry, tzAbs(iso, 0), tzAbs(iso, 1440));
+    const dayS = tzAbs(iso, 0), dayE = tzAbs(iso, 1440);
+    const ivs = auIvsDay(entry, dayS, dayE);
     for (const ev of entry.evs) {
       if (!ev || ev.lo || !auIsLunchEv(ev)) continue;
       const s = Date.parse(ev.s); if (isNaN(s)) continue;
+      /* Événements de la SEULE journée affichée : l'entrée Timelines live peut
+         encore contenir les événements des jours précédents (après redémarrage
+         du collector ou bascule de minuit) — sans ce filtre, des dépassements
+         d'hier apparaissent sur une date qui n'a pas encore commencé. */
+      if (s < dayS || s >= dayE) continue;
       const d = ev.d || 0;
       const iv = ivs.find(x => x[0] === s) || null;
       const e = iv ? iv[1] : s + d;
       if (e - s > AUDIT_LUNCH_STD_MS) {
-        lunch.push({ uid: `lunch|${iso}|${r.laNice || r.nice}|${s}`, date: iso, agent: r.name, nice: r.laNice || r.nice, kind: "lunch", start: auFmtTime(s + AUDIT_LUNCH_STD_MS), end: auFmtTime(e), durMs: Math.max(0, e - s - AUDIT_LUNCH_STD_MS) });
+        lunch.push({ uid: `lunch|${iso}|${r.laNice || r.nice}|${s}`, date: iso, agent: r.name, nice: r.laNice || r.nice, kind: "lunch", pauseStart: auFmtTime(s), pauseDur: auFmtDur(e - s), start: auFmtTime(s + AUDIT_LUNCH_STD_MS), end: auFmtTime(e), durMs: Math.max(0, e - s - AUDIT_LUNCH_STD_MS) });
       }
     }
   }
@@ -380,13 +386,24 @@ function auComputeDetections(parsed, iso, agents, now, liveAgentsRaw) {
     const prodMin = r.prodMin != null ? r.prodMin : 0;
     if (prodMin >= 60 && entry) {
       const alloted = AUDIT_COFFEE_BAR[Math.min(12, Math.floor(prodMin / 60))] * 60000;
+      const dayS = tzAbs(iso, 0), dayE = tzAbs(iso, 1440);
       let pris = 0;
-      for (const ev of entry.evs) { if (ev && !ev.lo && ev.p && !auIsLunchEv(ev)) pris += (ev.d || 0); }
+      for (const ev of entry.evs) {
+        if (!ev || ev.lo || !ev.p) continue;
+        if (auIsLunchEv(ev)) continue;
+        const s = Date.parse(ev.s); if (isNaN(s) || s < dayS || s >= dayE) continue;
+        pris += (ev.d || 0);
+      }
       if (pris > alloted) coffee.push({ uid: `coffee|${iso}|${r.laNice || r.nice}`, date: iso, agent: r.name, nice: r.laNice || r.nice, kind: "coffee", prod: auFmtDur(prodMin * 60000), alloted: auFmtDur(alloted), pris: auFmtDur(pris), over: auFmtDur(pris - alloted) });
     }
     if (entry) {
+      const dayS = tzAbs(iso, 0), dayE = tzAbs(iso, 1440);
       let work = 0, pause = 0;
-      for (const ev of entry.evs) { if (!ev || ev.lo) continue; if (ev.p) pause += (ev.d || 0); else work += (ev.d || 0); }
+      for (const ev of entry.evs) {
+        if (!ev || ev.lo) continue;
+        const s = Date.parse(ev.s); if (isNaN(s) || s < dayS || s >= dayE) continue;
+        if (ev.p) pause += (ev.d || 0); else work += (ev.d || 0);
+      }
       if (work > AUDIT_NOPAUSE_WORK_MS && pause === 0) nopause.push({ uid: `nopause|${iso}|${r.laNice || r.nice}`, date: iso, agent: r.name, nice: r.laNice || r.nice, kind: "nopause", work: auFmtDur(work), shift: r.shiftS != null ? auFmtTime(tzAbs(iso, r.shiftS)) : "—" });
     }
   }
@@ -630,7 +647,8 @@ export default {
         state: {
           decisions: b.state.decisions || {},
           nice: b.state.nice || {},
-          pannes: b.state.pannes || {}
+          pannes: b.state.pannes || {},
+          tolere: b.state.tolere || {}
         }
       };
       const raw = JSON.stringify(payload);

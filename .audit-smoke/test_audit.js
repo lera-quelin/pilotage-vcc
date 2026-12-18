@@ -128,6 +128,27 @@ check('Retard après déjeuner confirmé → Nice section Retards', A.ST.nice[lu
 A.unrouteItem(lunch2.uid);
 check('unroute nettoie tout', !A.ST.decisions[late2.uid] && !A.ST.nice[late2.uid] && !A.ST.pannes[late2.uid]);
 
+/* ── 3b. Sous-onglet 6 : retards & dépassements < 1 minute → tolérés ── */
+const lateSmall = { uid: `late|${isoToday}|3060001`, date: isoToday, agent: 'TEST Petit Retard', nice: '3060001', kind: 'late', shiftS: 480, shiftE: 1020, start: '08:00', end: '08:01', durSec: 30,
+  requal: { options: ['Vrai retard', 'Panne / Outage', 'Autre'], route: { 'Vrai retard': 'nice:retard', 'Panne / Outage': 'pannes:Retard' } } };
+A.routeItem(lateSmall.uid, lateSmall, 'Vrai retard');
+check('Vrai retard < 1 min → sous-onglet 6 Tolérés', A.ST.tolere[lateSmall.uid] && A.ST.tolere[lateSmall.uid].type === 'Retard arrivée' && !A.ST.nice[lateSmall.uid], JSON.stringify(A.ST.tolere[lateSmall.uid]));
+A.unrouteItem(lateSmall.uid);
+A.routeItem(lateSmall.uid, lateSmall, 'Panne / Outage');
+check('Retard < 1 min requalifié Panne → reste onglet Pannes', A.ST.pannes[lateSmall.uid] && !A.ST.tolere[lateSmall.uid]);
+A.unrouteItem(lateSmall.uid);
+const lateBig = Object.assign({}, lateSmall, { uid: `late|${isoToday}|3060002`, nice: '3060002', durSec: 900 });
+A.routeItem(lateBig.uid, lateBig, 'Vrai retard');
+check('Vrai retard ≥ 1 min → toujours Nice (règle inchangée)', A.ST.nice[lateBig.uid] && A.ST.nice[lateBig.uid].section === 'retard' && !A.ST.tolere[lateBig.uid]);
+A.unrouteItem(lateBig.uid);
+const lunchSmall = { uid: `lunch|${isoToday}|3060003|1`, date: isoToday, agent: 'TEST Petit Dépassement', nice: '3060003', kind: 'lunch', pauseStart: '12:00', pauseDur: '01:00:20', start: '13:00', end: '13:01', durMs: 20000, route: 'nice:retard' };
+A.routeItem(lunchSmall.uid, lunchSmall, null);
+check('Dépassement déjeuner < 1 min → sous-onglet 6 Tolérés', A.ST.tolere[lunchSmall.uid] && A.ST.tolere[lunchSmall.uid].type === 'Dépassement pause déjeuner' && !A.ST.nice[lunchSmall.uid], JSON.stringify(A.ST.tolere[lunchSmall.uid]));
+A.unrouteItem(lunchSmall.uid);
+A.S.sub = 'tolere'; A.render();
+check('render sous-onglet 6 Tolérés', (els['au-main']._html || '').includes('tolérés') || (els['au-main']._html || '').includes('Tolérés'));
+A.S.sub = 'ecart';
+
 check('état sérialisable (JSON)', (() => { try { JSON.stringify(A.ST); return true; } catch (e) { return false; } })());
 
 /* ── 4. Échec serveur : pas de repli local, dernières données conservées ── */

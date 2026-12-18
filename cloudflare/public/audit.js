@@ -1,10 +1,11 @@
 /* ═══════════════════════════════════════════════════════════════════════
-   MODULE AUDIT — onglet « Audit » (5 sous-onglets)
+   MODULE AUDIT — onglet « Audit » (6 sous-onglets)
    1. Planning et effectif      — incohérences RH (profils actifs) × plannings
    2. Audit écart               — retards / gaps / absences / départs anticipés
    3. Audit des pauses          — déjeuner, pause café, sans pause prise
    4. Audit saisie écart sur Nice — centralisation des écarts validés
    5. Pannes impactantes recensées — historique des requalifications « Panne / Outage »
+   6. Retards & dépassements tolérés — retards / dépassements déjeuner < 1 minute
 
    Calculs : 100 % serveur (GET /api/audit/compute — Worker, base + Timelines DO,
    horloge et fuseau serveur) → affichage iso entre tous les postes. Aucun
@@ -25,7 +26,7 @@ const TZ = { paris: 'Europe/Paris', mada: 'Indian/Antananarivo' };
 const tzName = () => TZ[(window.ASSIDUITE && window.ASSIDUITE.S && window.ASSIDUITE.S.cfg && window.ASSIDUITE.S.cfg.tz) || 'paris'] || TZ.paris;
 const todayISO = (tz) => new Date().toLocaleDateString('sv-SE', { timeZone: tz || tzName() });
 const addDays = (iso, n) => { const [y, m, d] = iso.split('-').map(Number); const t = new Date(Date.UTC(y, m - 1, d + n)); return `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())}`; };
-const fmtMin = (m) => (m == null || isNaN(m)) ? '—' : `${pad(Math.floor(((m % 1440) + 1440) % 1440 / 60))}:${pad(Math.round(((m % 1440) + 1440) % 1440 % 60))}`;
+const fmtMin = (m) => (m == null || isNaN(m)) ? '—' : `${pad(Math.floor(((m % 1440) + 1440) % 1440 / 60))}:${pad(Math.round(((m % 1440) + 1440) % 1440 % 60))}:00`;
 const fmtDurMs = (ms) => { if (ms == null || isNaN(ms) || ms < 0) return '—'; const s = Math.round(ms / 1000); return `${pad(Math.floor(s / 3600))}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`; };
 const fmtDeltaSec = (sec) => (sec == null || isNaN(sec)) ? '—' : (sec < 0 ? '-' : '') + fmtDurMs(Math.abs(sec) * 1000);
 
@@ -35,18 +36,19 @@ const fmtDeltaSec = (sec) => (sec == null || isNaN(sec)) ? '—' : (sec < 0 ? '-
    « AUDIT_UPDATED » (canal ?channel=audit). Pas de stockage local : l'état
    affiché vient toujours du serveur → identique sur tous les postes.
    Fusion concurrente : chaque entrée est horodatée (`at`) — la plus récente gagne. */
-const ST = { v: 1, decisions: {}, nice: {}, pannes: {} };
+const ST = { v: 1, decisions: {}, nice: {}, pannes: {}, tolere: {} };
 const SYNC = { status: 'init', ws: null, wsRetry: 0, pushTimer: 0, pending: new Map() };
 const apiBase = () => (typeof API_BASE !== 'undefined' && API_BASE) ? API_BASE : (window.API_BASE || '');
 function decision(uid) { return ST.decisions[uid] || (ST.decisions[uid] = {}); }
 
 /* Tranche du state limitée à un jour (les uids portent la date : kind|date|agent) */
 function sliceForDate(date) {
-  const dec = {}, nice = {}, pannes = {};
+  const dec = {}, nice = {}, pannes = {}, tolere = {};
   Object.entries(ST.decisions).forEach(([k, v]) => { if ((k.split('|')[1] || '') === date) dec[k] = v; });
   Object.entries(ST.nice).forEach(([k, v]) => { if ((v.date || '') === date) nice[k] = v; });
   Object.entries(ST.pannes).forEach(([k, v]) => { if ((v.date || '') === date) pannes[k] = v; });
-  return { decisions: dec, nice, pannes };
+  Object.entries(ST.tolere).forEach(([k, v]) => { if ((v.date || '') === date) tolere[k] = v; });
+  return { decisions: dec, nice, pannes, tolere };
 }
 /* Fusion d'un état distant : dernière écriture (at) gagne, jamais d'écrasement brutal */
 function mergeRemote(date, state) {
@@ -59,7 +61,7 @@ function mergeRemote(date, state) {
       if (!cur || (v.at || 0) > (cur.at || 0)) { dst[k] = v; changed = true; }
     });
   };
-  take(ST.decisions, state.decisions); take(ST.nice, state.nice); take(ST.pannes, state.pannes);
+  take(ST.decisions, state.decisions); take(ST.nice, state.nice); take(ST.pannes, state.pannes); take(ST.tolere, state.tolere);
   return changed;
 }
 function paintSync() {
@@ -224,17 +226,24 @@ const S = {
 function routeItem(uid, item, requalValue) {
   const d = decision(uid);
   d.requal = requalValue; d.status = 'validated'; d.at = Date.now();
-  const route = ((item.requal && item.requal.route && item.requal.route[requalValue]) || item.route || null);
+  let route = ((item.requal && item.requal.route && item.requal.route[requalValue]) || item.route || null);
+  delete ST.nice[uid]; delete ST.pannes[uid]; delete ST.tolere[uid];
+  /* Retards & dépassements < 1 minute : tolérés → sous-onglet 6 au lieu de Nice */
+  const under1min = (item.kind === 'lunch' && item.durMs != null && item.durMs < 60000)
+    || (item.kind === 'late' && requalValue === 'Vrai retard' && item.durSec != null && item.durSec < 60);
+  if (under1min && (route || '').startsWith('nice:')) route = 'tolere';
   d.dest = route;
   if (route === 'nice:absence' || route === 'nice:retard' || route === 'nice:consultation' || route === 'nice:depart') {
     ST.nice[uid] = { section: route.split(':')[1], agent: item.agent, nice: item.nice, date: item.date, detail: niceDetail(item), done: false, at: Date.now() };
   } else if (route && route.startsWith('pannes:')) {
     ST.pannes[uid] = { agent: item.agent, nice: item.nice, date: item.date, type: route.split(':')[1], start: item.start || '', end: item.end || item.endReel || '', dur: item.durSec != null ? fmtDeltaSec(item.durSec) : (item.durMs != null ? fmtDurMs(item.durMs) : '—'), comment: '', at: Date.now() };
+  } else if (route === 'tolere') {
+    ST.tolere[uid] = { agent: item.agent, nice: item.nice, date: item.date, type: item.kind === 'lunch' ? 'Dépassement pause déjeuner' : 'Retard arrivée', start: item.start || '', end: item.end || '', dur: item.kind === 'lunch' ? fmtDurMs(item.durMs) : fmtDeltaSec(item.durSec), at: Date.now() };
   }
   saveStore(true);
 }
 function unrouteItem(uid) {
-  delete ST.decisions[uid]; delete ST.nice[uid]; delete ST.pannes[uid];
+  delete ST.decisions[uid]; delete ST.nice[uid]; delete ST.pannes[uid]; delete ST.tolere[uid];
   saveStore(true);
 }
 function niceDetail(item) {
@@ -252,7 +261,8 @@ const SUBS = [
   ['ecart', 'Audit écart'],
   ['pauses', 'Audit des pauses'],
   ['nice', 'Audit saisie écart sur Nice'],
-  ['pannes', 'Pannes impactantes recensées']
+  ['pannes', 'Pannes impactantes recensées'],
+  ['tolere', 'Retards & dépassements tolérés']
 ];
 function injectStyles() {
   if ($('au-styles')) return;
@@ -318,7 +328,7 @@ function buildShell() {
     else if (b.dataset.act === 'next') { S.date = addDays(S.date, 1); render(); remoteLoad(S.date); fetchCompute(S.date); }
     else if (b.dataset.act === 'today') { S.date = todayISO(); render(); remoteLoad(S.date); fetchCompute(S.date); }
     else if (b.dataset.act === 'retry-calc') { COMPUTE.cache.delete(S.date); paintCalc(); render(); fetchCompute(S.date); }
-    else if (b.dataset.act === 'resetday') { if (confirm(`Effacer toutes les décisions d'audit du ${S.date} ?`)) { Object.keys(ST.decisions).filter(k => (k.split('|')[1] || '') === S.date).forEach(k => delete ST.decisions[k]); Object.keys(ST.nice).filter(k => (ST.nice[k].date || '') === S.date).forEach(k => delete ST.nice[k]); Object.keys(ST.pannes).filter(k => (ST.pannes[k].date || '') === S.date).forEach(k => delete ST.pannes[k]); saveStore(true); } }
+    else if (b.dataset.act === 'resetday') { if (confirm(`Effacer toutes les décisions d'audit du ${S.date} ?`)) { Object.keys(ST.decisions).filter(k => (k.split('|')[1] || '') === S.date).forEach(k => delete ST.decisions[k]); Object.keys(ST.nice).filter(k => (ST.nice[k].date || '') === S.date).forEach(k => delete ST.nice[k]); Object.keys(ST.pannes).filter(k => (ST.pannes[k].date || '') === S.date).forEach(k => delete ST.pannes[k]); Object.keys(ST.tolere).filter(k => (ST.tolere[k].date || '') === S.date).forEach(k => delete ST.tolere[k]); saveStore(true); } }
   });
   root.addEventListener('change', (e) => { const inp = e.target; if (inp.id === 'au-date') { S.date = inp.value || todayISO(); render(); remoteLoad(S.date); fetchCompute(S.date); return; } if (inp.classList && inp.classList.contains('au-check')) onCheck(inp); });
   root.addEventListener('input', (e) => {
@@ -364,7 +374,7 @@ function checkRow(item, cells, opts) {
   opts = opts || {};
   const d = ST.decisions[item.uid] || {};
   const validated = !!d.status;
-  const destElsewhere = validated && (d.dest || '').startsWith('nice:');
+  const destElsewhere = validated && ((d.dest || '').startsWith('nice:') || d.dest === 'tolere');
   if (destElsewhere && !opts.keepRouted) return '';
   const niceDone = ST.nice[item.uid] && ST.nice[item.uid].done;
   const requalSel = (item.requal && Array.isArray(item.requal.options)) ? `<select class="au-sel" data-requal="${esc(item.uid)}">
@@ -388,7 +398,7 @@ function bindRequal() {
       d.requal = sel.value;
       if (d.status) {
         const item = findItem(uid);
-        if (item) { const keep = d.comment; const done = ST.nice[uid] && ST.nice[uid].done; const pc = ST.pannes[uid] && ST.pannes[uid].comment; delete ST.decisions[uid]; delete ST.nice[uid]; delete ST.pannes[uid]; routeItem(uid, item, sel.value); if (keep != null) ST.decisions[uid].comment = keep; if (ST.nice[uid] && done) ST.nice[uid].done = true; if (ST.pannes[uid] && pc != null) ST.pannes[uid].comment = pc; saveStore(true); }
+        if (item) { const keep = d.comment; const done = ST.nice[uid] && ST.nice[uid].done; const pc = ST.pannes[uid] && ST.pannes[uid].comment; delete ST.decisions[uid]; delete ST.nice[uid]; delete ST.pannes[uid]; delete ST.tolere[uid]; routeItem(uid, item, sel.value); if (keep != null) ST.decisions[uid].comment = keep; if (ST.nice[uid] && done) ST.nice[uid].done = true; if (ST.pannes[uid] && pc != null) ST.pannes[uid].comment = pc; saveStore(true); }
       } else saveStore(true);
     });
   });
@@ -407,6 +417,7 @@ function render() {
   else if (S.sub === 'ecart') renderEcart(main);
   else if (S.sub === 'pauses') renderPauses(main);
   else if (S.sub === 'nice') renderNice(main);
+  else if (S.sub === 'tolere') renderTolere(main);
   else renderPannes(main);
   /* Calculs 100 % serveur : tant que le calcul n'est pas prêt, un overlay flou
      couvre l'affichage (plans/écart/pauses) ; en cas d'échec, erreur + réessai. */
@@ -443,7 +454,8 @@ function renderEcart(main) {
   let html = '';
   html += card('A. Retards à l\'arrivée', lates.length, table(
     ['Agent', 'Début Shift', 'Fin Shift', 'Heure début retard', 'Heure fin retard', 'Durée totale', 'Statut / Requalification', 'Commentaire', 'Action'],
-    lates.map(r => checkRow(r, [esc(r.agent), fmtMin(r.shiftS), fmtMin(r.shiftE), esc(r.start), esc(r.end), fmtDeltaSec(r.durSec)])).join('')));
+    lates.map(r => checkRow(r, [esc(r.agent), fmtMin(r.shiftS), fmtMin(r.shiftE), esc(r.start), esc(r.end), fmtDeltaSec(r.durSec)])).join(''))
+    + `<div class="au-empty">« Vrai retard » validé : &lt; 1 minute → « Retards &amp; dépassements tolérés », sinon → « Audit saisie écart sur Nice » (section Retards) · « Panne / Outage » → « Pannes impactantes recensées ».</div>`);
   html += card('B. Gaps — déconnexions en cours de shift', gaps.length, table(
     ['Agent', 'Heure de délogage', 'Heure de relogage', 'Durée du gap', 'Requalification', 'Commentaire', 'Action'],
     gaps.map(r => checkRow(r, [esc(r.agent), esc(r.start), esc(r.end), fmtDurMs(r.durMs)])).join(''))
@@ -464,9 +476,9 @@ function renderPauses(main) {
   const lunch = lunchFor(iso) || [], coffee = coffeeFor(iso) || [], nopause = nopauseFor(iso) || [];
   let html = '';
   html += card('A. Retards après pause « Déjeuner » (standard 01:00:00)', lunch.length, table(
-    ['Agent', 'Heure début dépassement', 'Heure fin dépassement', 'Durée du dépassement', 'Action'],
-    lunch.map(r => checkRow(r, [esc(r.agent), esc(r.start), esc(r.end), fmtDurMs(r.durMs)], { requal: false, comment: false, checkLabel: 'Retard confirmé' })).join(''))
-    + `<div class="au-empty">Temps de déjeuner &gt; 01:00:00 dans les Timelines. Une fois confirmé, l'élément bascule vers « Audit saisie écart sur Nice » (section Retards).</div>`);
+    ['Agent', 'Début pause déjeuner', 'Durée pause déjeuner', 'Heure début dépassement', 'Heure fin dépassement', 'Durée du dépassement', 'Action'],
+    lunch.map(r => checkRow(r, [esc(r.agent), esc(r.pauseStart || '—'), esc(r.pauseDur || '—'), esc(r.start), esc(r.end), fmtDurMs(r.durMs)], { requal: false, comment: false, checkLabel: 'Retard confirmé' })).join(''))
+    + `<div class="au-empty">Temps de déjeuner &gt; 01:00:00 dans les Timelines de la journée affichée. Une fois confirmé : dépassement &lt; 1 minute → « Retards &amp; dépassements tolérés », sinon → « Audit saisie écart sur Nice » (section Retards).</div>`);
   html += card('B. Dépassements de « Pause café »', coffee.length, table(
     ['Agent', 'Heures de prod planifiées', 'Temps accordé', 'Temps pris', 'Dépassement', 'Action'],
     coffee.map(r => checkRow(r, [esc(r.agent), esc(r.prod), esc(r.alloted), esc(r.pris), esc(r.over)], { requal: false, comment: false, checkLabel: 'Vu / suivi' })).join(''))
@@ -500,6 +512,19 @@ function renderNice(main) {
   }
   main.innerHTML = html;
 }
+/* ── Sous-onglet 6 : Retards & dépassements tolérés (< 1 minute) ── */
+function renderTolere(main) {
+  const rows = Object.entries(ST.tolere);
+  main.innerHTML = card('Retards & dépassements tolérés (&lt; 1 minute)', rows.length,
+    table(['Agent', 'Date', 'Type', 'Heure début', 'Heure fin', 'Durée', 'Commentaire'],
+      rows.map(([uid, v]) => `<tr>
+        <td>${esc(v.agent)}</td><td>${esc(v.date || '')}</td><td>${esc(v.type || '')}</td>
+        <td>${esc(v.start || '')}</td><td>${esc(v.end || '')}</td><td>${esc(v.dur || '')}</td>
+        <td><input class="au-inp" data-comment="${esc(uid)}" value="${esc((ST.decisions[uid] || {}).comment || '')}" placeholder="Commentaire…" /></td>
+      </tr>`).join('')))
+    + `<div class="au-card"><div class="au-empty">Alimenté automatiquement par les « Vrai retard » et dépassements de pause déjeuner confirmés de moins d'une minute (tolérés, sans saisie Nice).</div></div>`;
+}
+
 /* ── Sous-onglet 5 : Pannes impactantes recensées ── */
 function renderPannes(main) {
   const rows = Object.entries(ST.pannes);
