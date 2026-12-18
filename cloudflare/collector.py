@@ -2227,6 +2227,12 @@ async def push_day_arch(kind: str, date: str, data) -> bool:
     du jour (= cumuls finaux) reste disponible pour les exports."""
     try:
         async with httpx.AsyncClient(timeout=15) as c:
+            data = dict(data) if isinstance(data, dict) else data
+            if kind == "flash" and isinstance(data, dict):
+                # Historique mails Case-SF inclus dans le snapshot : le tableau
+                # « MAILS TRAITÉS PAR CRÉNEAU » reste synchronisé avec la date
+                # consultée en historique (sinon il resterait sur le live).
+                data["mail_hist"] = {"day": _MAIL_HIST.get("day") or "", "buckets": _MAIL_HIST.get("buckets") or {}}
             r = await c.post(f"{WORKER_URL}/day_arch", json={"kind": kind, "date": date, "data": data},
                              headers={"Content-Type": "application/json", "X-API-Key": PUSH_KEY})
             return r.status_code == 200
