@@ -1561,6 +1561,58 @@ function connStatus(rec, iso) {
 
 /* ───────────────────────── 9. DONNÉES DU JOUR ───────────────────────── */
 function profilFor(mk) { return S.profils.get(mk) || S.profilAny || null; }
+/* ── Calcul serveur des statuts de connexion (affichage iso entre utilisateurs) ──
+   GET /api/assiduite/compute : le Worker calcule les statuts (ONTIME/LATE/…)
+   avec son horloge et les Timelines du DO au moment de la requête. Le temps réel
+   n'est pas affecté : les Timelines restent poussées en continu par le collector
+   et les lignes brutes restent rendues localement. Repli : calcul local. */
+const ASRV = { cache: new Map(), pending: new Set(), lastFetch: 0 };
+function srvApiBase() { return (typeof API_BASE !== 'undefined' && API_BASE) ? API_BASE : (window.API_BASE || ''); }
+function paintSrv() {
+  const el = $('as-srv'); if (!el) return;
+  const c = ASRV.cache.get(S.date);
+  if (c && c.rows) { el.style.color = '#059669'; el.innerHTML = '<span style="background:#10b981"></span>Statuts serveur — iso'; }
+  else if (c && c.failed) { el.style.color = '#b45309'; el.innerHTML = '<span style="background:#f59e0b"></span>Statuts locaux (serveur indispo)'; }
+  else { el.style.color = 'var(--muted,#64748b)'; el.innerHTML = '<span style="background:#94a3b8;animation:au-pulse 1.2s infinite"></span>Statuts serveur…'; }
+}
+function fetchAssiduiteCompute(iso, force) {
+  if (!iso || !srvApiBase()) return Promise.resolve(null);
+  if (ASRV.pending.has(iso)) return Promise.resolve(null);
+  if (!force && Date.now() - (ASRV.lastFetch || 0) < 10000) return Promise.resolve(null);
+  ASRV.lastFetch = Date.now();
+  ASRV.pending.add(iso);
+  return fetch(srvApiBase() + '/api/assiduite/compute?date=' + encodeURIComponent(iso), { cache: 'no-store' })
+    .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(j => {
+      if (j && j.date === iso && Array.isArray(j.rows)) {
+        const byKey = new Map();
+        j.rows.forEach(row => { if (row && row.conn) { byKey.set(String(row.laNice || row.nice), row); byKey.set(String(row.nice), row); } });
+        ASRV.cache.set(iso, { rows: j.rows, byKey, failed: false });
+      } else ASRV.cache.set(iso, { rows: null, byKey: null, failed: true });
+      paintSrv();
+      if (iso === S.date) render();
+      return j || null;
+    })
+    .catch(() => {
+      ASRV.cache.set(iso, { rows: null, byKey: null, failed: true });
+      paintSrv();
+      if (iso === S.date) render();
+      return null;
+    })
+    .finally(() => ASRV.pending.delete(iso));
+}
+/* Remplace les conn calculées localement par celles du serveur quand disponibles */
+function applySrvConns(iso, recs) {
+  const c = ASRV.cache.get(iso);
+  if (!c || !c.byKey) return false;
+  let hit = 0;
+  recs.forEach(r => {
+    const row = c.byKey.get(String(r.laNice || r.nice)) || c.byKey.get(String(r.nice));
+    if (row && row.conn) { r.conn = row.conn; hit++; }
+  });
+  return hit > 0;
+}
+
 function dayRecords(iso) {
   const mk = monthKeyOf(iso), plan = S.plans.get(mk), prof = profilFor(mk);
   const dm = plan ? plan.byDate.get(iso) : null;
@@ -1585,6 +1637,7 @@ function dayRecords(iso) {
     out.push({ nice: p.nice, name: la.n, wd: p.wd || la.w || '', proj: null, date: iso, shiftS: null, shiftE: null, segs: [], fam: 'NOPLAN', flags: [], obs: '—', com: '—', actMain: '', planned: false, inProfil: true, prodMin: 0, laNice: la.nice });
   });
   out.forEach(r => { r.conn = connStatus(r, iso); });
+  applySrvConns(iso, out);
   return out;
 }
 
@@ -1627,6 +1680,7 @@ function buildShell() {
         <button class="as-btn as-btn-dark" data-act="today">Aujourd'hui</button>
       </div>
       <div id="as-datelabel" class="as-datelabel"></div>
+      <span id="as-srv" style="display:inline-flex;align-items:center;gap:.35rem;font-size:10.5px;font-weight:700;color:var(--muted,#64748b);white-space:nowrap"><span style="width:8px;height:8px;border-radius:50%;background:#94a3b8;display:inline-block"></span>Statuts serveur…</span>
       <div class="flex-1"></div>
       <label class="as-lbl">Fuseau du planning
         <select id="as-tz" class="as-input"><option value="paris">Paris</option><option value="mada">Madagascar</option></select></label>
@@ -1697,7 +1751,7 @@ function bind() {
 function toggleSet(set, v) { set.has(v) ? set.delete(v) : set.add(v); }
 function toast(m, t, d) { if (typeof window.toast === 'function') window.toast(m, t || 'info', d || 4000); else console.log(m); }
 
-function setDate(iso) { S.date = iso; S.expanded.clear(); const el = $('as-date'); if (el) el.value = iso; loadMonth(monthKeyOf(iso)); render(); }
+function setDate(iso) { S.date = iso; S.expanded.clear(); const el = $('as-date'); if (el) el.value = iso; loadMonth(monthKeyOf(iso)); render(); paintSrv(); fetchAssiduiteCompute(iso, true); }
 function action(a) {
   if (a === 'prev') return setDate(addDays(S.date, -1));
   if (a === 'next') return setDate(addDays(S.date, 1));
@@ -2208,6 +2262,8 @@ function init() {
   S.date = todayISO(tzName());
   buildShell();
   render();
+  paintSrv();
+  fetchAssiduiteCompute(S.date);
   loadMonth(monthKeyOf(S.date));
   clearInterval(timer);
   timer = setInterval(() => {
@@ -2215,10 +2271,11 @@ function init() {
     if (!tab || tab.classList.contains('hidden')) { syncTimelines(); return; }   // archive des connexions même hors onglet
     const mk = monthKeyOf(S.date);
     if (!S.plans.has(mk) && !S.loading.has(mk)) loadMonth(mk, true);             // réessai auto tant que le planning n'est pas arrivé
-    if (S.date === todayISO(tzName())) render();
+    if (S.date === todayISO(tzName())) { render(); fetchAssiduiteCompute(S.date); }
   }, 5000);
 }
 window.ASSIDUITE = { init, S, parseHoraireRows, parseProfilRows, buildPlan, classify, connStatus, toAbs, detectKind, FAMILIES, _render: render,
+  fetchAssiduiteCompute, ASRV,
   resolveNiceId, listeActiveEntry, LISTE_ACTIVE_AGENTS };
 document.addEventListener('DOMContentLoaded', () => {
   const btn = document.querySelector('[data-tab="assiduite"]');

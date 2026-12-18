@@ -197,7 +197,7 @@ function auConnStatus(r, iso, idx, LA, now, liveStateOf) {
     }
     return { k, delta, first, last, startAbs, endAbs };
   }
-  if (now < startAbs) return { k: "UPCOMING", startAbs, endAbs };
+  if (now < startAbs) return { k: "UPCOMING", startAbs, endAbs, wait: Math.round((startAbs - now) / 60000) };
   if (now <= startAbs) return { k: "DUE", startAbs, endAbs };
   return { k: "MISSING", startAbs, endAbs, late: Math.round((now - startAbs) / 1000), over: now > endAbs };
 }
@@ -229,6 +229,41 @@ function auPlanAnomalies(parsed, iso) {
     if (r.shiftS != null && r.shiftE != null && (r.shiftE - r.shiftS) > 720) ampli.push({ uid: `plan-ampli|${iso}|${r.laNice || r.nice}`, agent: r.name, nice: r.laNice || r.nice, detail: `Amplitude ${auFmtDur((r.shiftE - r.shiftS) * 60000)} (${auFmtTime(auDayAbs(iso, r.shiftS))} → ${auFmtTime(auDayAbs(iso, r.shiftE))})` });
   }
   return { noPlan, notInProfil, dup, overlap, ampli, hasProfil, planLoaded: !!month };
+}
+/* Au moins un agent a une connexion dans la journée ? (parité avec la map client
+   assiduite.js : vide → NODATA, pas MISSING) */
+function auTlHasDay(idx, d0, d1) {
+  if (!idx) return false;
+  for (const e of idx.byId.values()) { if (auIvsDay(e, d0, d1).length) return true; }
+  return false;
+}
+/* Lignes de l'onglet Assiduité : planning parsé + Listes + statut de connexion
+   calculés serveur (affichage iso entre utilisateurs, temps réel préservé : le
+   Worker lit les Timelines du DO au moment de la requête). */
+function auAssiduiteRows(parsed, iso, agents, now, liveStateOf, src, tlErr) {
+  const LA = auBuildLAIndex(parsed.liste_active);
+  const idx = auTlIndex(agents || [], LA);
+  const today = iso === auTodayISO();
+  const isLive = [0, 1, 2].some(k => auAddDays(auTodayISO(), -k) === iso);
+  const d0 = auDayAbs(iso, 0), d1 = auDayAbs(iso, 1440);
+  const noTlToday = today && isLive && (!agents || !agents.length || !auTlHasDay(idx, d0, d1));
+  const rows = auAuditRecs(parsed, iso).map(r => {
+    let conn;
+    if (noTlToday && r.planned && r.shiftS != null) conn = { k: "NODATA", startAbs: auDayAbs(iso, r.shiftS), endAbs: r.shiftE != null ? auDayAbs(iso, r.shiftE) : auDayAbs(iso, r.shiftS) + 8 * 3600e3, err: tlErr || "" };
+    else if (!src && r.planned && r.shiftS != null) conn = { k: now > (r.shiftE != null ? auDayAbs(iso, r.shiftE) : auDayAbs(iso, r.shiftS) + 8 * 3600e3) ? "MISSING" : "NA", startAbs: auDayAbs(iso, r.shiftS), endAbs: r.shiftE != null ? auDayAbs(iso, r.shiftE) : auDayAbs(iso, r.shiftS) + 8 * 3600e3, noArchive: true };
+    else conn = auConnStatus(r, iso, idx, LA, now, today ? liveStateOf : null);
+    return { nice: r.nice, laNice: r.laNice || null, name: r.name, wd: r.wd || "", proj: r.proj || null, fam: r.fam, flags: r.flags || [], obs: r.obs, com: r.com, shiftS: r.shiftS, shiftE: r.shiftE, prodMin: r.prodMin, planned: r.planned, inProfil: r.inProfil, conn };
+  });
+  const month = (parsed.months || {})[auMonthKeyOf(iso)];
+  const prof = (month && month.profils) || {};
+  const used = new Set(rows.map(r => String(r.laNice || r.nice)));
+  for (const [nice, p] of Object.entries(prof)) {
+    const la = LA.liste[nice] ? Object.assign({ nice }, LA.liste[nice]) : null;
+    if (!la || used.has(la.nice)) continue;
+    used.add(la.nice);
+    rows.push({ nice, laNice: la.nice, name: la.n, wd: p.wd || la.w || "", proj: null, fam: "NOPLAN", flags: [], obs: "—", com: "—", shiftS: null, shiftE: null, prodMin: 0, planned: false, inProfil: true, conn: { k: "NA" } });
+  }
+  return rows;
 }
 function auComputeDetections(parsed, iso, agents, now, liveAgentsRaw) {
   const LA = auBuildLAIndex(parsed.liste_active);
@@ -589,6 +624,40 @@ export default {
       }
       const result = auComputeDetections(parsed, d, agents, Date.now(), liveStateOf);
       return json({ date: d, tz: AUDIT_TZ, src, computed_at: Date.now(), ...result }, 200, CORS);
+    }
+
+    // ─── Onglet Assiduité : statuts de connexion calculés serveur (affichage iso) ───
+    // GET /api/assiduite/compute?date=YYYY-MM-DD — même moteur que /api/audit/compute
+    // mais renvoie les lignes complètes avec leur statut de connexion. Le temps
+    // réel n'est pas affecté : les Timelines restent poussées/poussées en continu
+    // par le collector et lues dans le DO au moment de la requête.
+    if (path === "/api/assiduite/compute" && request.method === "GET") {
+      const d = url.searchParams.get("date") || auTodayISO();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return json({ error: "bad_date" }, 400, CORS);
+      let parsed = null;
+      try { const r = await hubFetch(env, "/kv?key=vcc_planning_parsed"); if (r.ok) parsed = await r.json(); } catch (e) { /* repli KV */ }
+      if (!parsed) { try { const raw = await env.STATE_KV.get("vcc_planning_parsed", "text"); if (raw) parsed = JSON.parse(raw); } catch (e) { parsed = null; } }
+      if (!parsed || !parsed.months) return json({ error: "no_planning_parsed", date: d }, 503, CORS);
+      const month = (parsed.months || {})[auMonthKeyOf(d)];
+      if (!month) return json({ error: "month_not_parsed", date: d, months: Object.keys(parsed.months || {}) }, 404, CORS);
+      const today = auTodayISO();
+      let agents = null, src = null, tlErr = "";
+      const isLive = [0, 1, 2].some(k => auAddDays(today, -k) === d);
+      if (isLive) {
+        try { const r = await hubFetch(env, "/tl_live"); if (r.ok) { const j = await r.json(); if (Array.isArray(j.agents)) { agents = j.agents; src = "live"; } } } catch (e) { tlErr = "tl_live indisponible"; }
+      }
+      if (!agents) {
+        try {
+          const r = await hubFetch(env, "/arch?dates=" + encodeURIComponent(d));
+          if (r.ok) { const j = await r.json(); const rows = (j.days && j.days[d]) || []; if (rows.length) { agents = rows; src = "archive"; } }
+        } catch (e) { /* indisponible */ }
+      }
+      let liveStateOf = null;
+      if (d === today) {
+        try { const r = await hubFetch(env, "/state"); if (r.ok) { const st = await r.json(); const ags = Array.isArray(st.agents) ? st.agents : []; const LA = auBuildLAIndex(parsed.liste_active); liveStateOf = (rec) => { const laNice = rec.laNice || rec.nice; let a = ags.find(x => String(x.agentNumber) === String(laNice)); if (!a) { for (const ag of ags) { const res = auResolveNiceId(ag.name, LA); if (res && String(res) === String(laNice)) { a = ag; break; } } } if (!a) { const s = String(rec.name || ""); const pf = s.includes(",") ? s.split(",")[1].trim() : s.split(/\s+/)[0]; const fn = auNormName(pf); if (fn) a = ags.find(x => auNormName(auStateFirstname(x.name || "")) === fn); } return a ? { state: a.agentState || "", off: auIsOffline(a.agentState) } : null; }; } } catch (e) { /* état live indisponible */ }
+      }
+      const rows = auAssiduiteRows(parsed, d, agents, Date.now(), liveStateOf, src, tlErr);
+      return json({ date: d, tz: AUDIT_TZ, src, computed_at: Date.now(), rows }, 200, CORS);
     }
 
     // ─── Endpoints collector (protégés par X-API-Key) ───
