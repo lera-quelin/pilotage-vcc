@@ -174,6 +174,13 @@ function auRealSegs(entry, d0, d1, max) {
     evs.push([a, b, e]);
   }
   evs.sort((x, y) => x[0] - y[0]);
+  /* LoggedOut hors temps travaillés (avant la 1re activité du jour / après la
+     dernière) non affiché — même règle que la vue Timelines : un agent qui
+     n'est pas encore connecté à 00:00 n'est pas « déconnecté » à afficher. */
+  const work = evs.filter(x => !x[2].lo);
+  if (!work.length) return [];
+  const fw = Math.min(...work.map(x => x[0])), lw = Math.max(...work.map(x => x[1]));
+  for (let i = evs.length - 1; i >= 0; i--) { const x = evs[i]; if (x[2].lo && !(x[0] < lw && x[1] > fw)) evs.splice(i, 1); }
   const out = [];
   for (const [a, b, e] of evs) {
     const p = out[out.length - 1];
