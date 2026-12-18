@@ -81,13 +81,26 @@ function auLaLastCoheres(entryName, recName) {
 }
 /* Index Liste Active : matching vonage → nice, wd → nice, nom civil, famille */
 function auBuildLAIndex(liste) {
-  const byWd = {}, byCivil = {}, byLast = {}, byLog = {};
+  const byWd = {}, byCivil = {}, byLast = {}, byLog = {}, byPst = {}, byFirst = {};
   for (const [nice, v] of Object.entries(liste || {})) {
     if (v && v.w) byWd[String(v.w)] = nice;
-    if (v && v.n) { byCivil[auNormName(v.n)] = nice; const t = auToks(v.n); if (t[0]) byLast[t[0].length >= 4 ? t[0] : t.join("")] = nice; }
-    if (v && v.l) { byLog[String(v.l).trim().toLowerCase()] = nice; }
+    if (v && v.n) {
+      byCivil[auNormName(v.n)] = nice; const t = auToks(v.n); if (t[0]) byLast[t[0].length >= 4 ? t[0] : t.join("")] = nice;
+      /* Index par token de nom civil unique (parité avec le fallback « prénom nu »
+         de la table du client) : un token ne matche que s'il désigne UNE seule
+         personne de la Liste Active — sinon ignoré (aucun risque de confusion). */
+      for (const tok of t) { const k = auNormName(tok); if (!k || k.length < 3) continue; if (byFirst[k] === undefined) byFirst[k] = nice; else if (byFirst[k] !== nice) byFirst[k] = null; }
+    }
+    if (v && v.l) {
+      byLog[String(v.l).trim().toLowerCase()] = nice;
+      /* Index par ID de session Vonage (WEB_PST42_xxx) : stable même quand le
+         prénom du log diffère du login attendu (parité avec la table de matching
+         du client — ex. « FANOMEZANA WEB_PST42_030 » → LA « Lalatiana WEB_PST42_030 »). */
+      const m = String(v.l).match(/web_pst(\d+)_(\d+)/i);
+      if (m && !byPst[m[1] + "_" + m[2]]) byPst[m[1] + "_" + m[2]] = nice;
+    }
   }
-  return { byWd, byCivil, byLast, byLog, liste: liste || {} };
+  return { byWd, byCivil, byLast, byLog, byPst, byFirst, liste: liste || {} };
 }
 function auResolveNiceId(vonageName, LA) {
   if (!vonageName) return null;
@@ -95,7 +108,12 @@ function auResolveNiceId(vonageName, LA) {
   if (LA.byLog[key]) return LA.byLog[key];
   for (const [k, v] of Object.entries(LA.byLog)) { if (k.includes(key) || key.includes(k)) return v; }
   const pst = key.match(/web_pst(\d+)_(\d+)/i);
-  if (pst) { const k2 = "web_pst" + pst[1] + "_" + pst[2]; if (LA.byLog[k2]) return LA.byLog[k2]; }
+  if (pst) {
+    const k2 = "web_pst" + pst[1] + "_" + pst[2];
+    if (LA.byLog[k2]) return LA.byLog[k2];
+    if (LA.byPst && LA.byPst[pst[1] + "_" + pst[2]]) return LA.byPst[pst[1] + "_" + pst[2]];
+  }
+  if (LA.byFirst) { const fn = LA.byFirst[auNormName(auStateFirstname(vonageName))]; if (fn) return fn; }
   return null;
 }
 function auLaEntry(rec, LA) {
