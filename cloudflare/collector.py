@@ -92,6 +92,55 @@ STATS_HEADERS = {"accept": "application/vnd.newvoicemedia.v3+json", "content-typ
 INTERACTIONS_HEADERS = {"accept": "application/vnd.newvoicemedia.v5+json", "x-nvm-application": "TeamDashboardsUI"}
 PRESENCE_HEADERS = {"accept": "application/vnd.newvoicemedia.v1+json", "x-nvm-application": "TeamDashboardsUI"}
 
+# ─── Présence : catalogue des états + présence live par agent (API Vonage) ───
+# GET /agents/presence-definitions : catalogue complet (presenceId, description,
+# catégorie, selectable) - alimente le sélecteur de changement de présence du dashboard.
+# GET /agents/presences/users?userId=u1,u2,… : présence actuelle par agent (source
+# officielle, identique Vonage) - remplace l'état scrapé (texte exact + catégorie).
+_PRESENCE_DEFS: dict[str, Any] = {"data": [], "ts": 0.0}
+_PRESENCE_DEFS_TTL = 600.0
+_PRESENCE_LIVE: dict[str, Any] = {"data": {}, "ts": 0.0}
+_PRESENCE_LIVE_TTL = 10.0
+
+async def fetch_presence_defs(c) -> list:
+    now = time.time()
+    if _PRESENCE_DEFS["data"] and now - _PRESENCE_DEFS["ts"] < _PRESENCE_DEFS_TTL:
+        return _PRESENCE_DEFS["data"]
+    r = await _api_fetch(c, "/agents/presence-definitions", "GET", None, timeout=15, extra_headers=PRESENCE_HEADERS)
+    items = []
+    if r.get("ok") and isinstance(r.get("data"), dict):
+        for d in (r["data"].get("presenceDefinitions") or []):
+            if not isinstance(d, dict) or not d.get("presenceId"): continue
+            cat = d.get("category") or {}
+            items.append({"presenceId": str(d.get("presenceId")), "description": str(d.get("description") or ""),
+                "categoryType": str(cat.get("categoryType") or ""), "categoryDescription": str(cat.get("description") or ""),
+                "selectable": bool(d.get("selectable", True)), "isCustomState": bool(d.get("isCustomState"))})
+        if items:
+            _PRESENCE_DEFS["data"] = items; _PRESENCE_DEFS["ts"] = now
+            log.info("[PRESENCE] catalogue : %d états (%d sélectionnables)", len(items), sum(1 for x in items if x["selectable"]))
+    return _PRESENCE_DEFS["data"]
+
+async def fetch_presence_live(c, uuids: list) -> dict:
+    """Présence actuelle par agent : uuid → {presenceId, description, categoryType, updated}."""
+    now = time.time()
+    if _PRESENCE_LIVE["data"] and now - _PRESENCE_LIVE["ts"] < _PRESENCE_LIVE_TTL:
+        return _PRESENCE_LIVE["data"]
+    out = dict(_PRESENCE_LIVE["data"])   # un échec partiel ne vide jamais les dernières valeurs
+    for i in range(0, len(uuids), 50):
+        chunk = [u for u in uuids[i:i + 50] if _is_uuid(u)]
+        if not chunk: continue
+        r = await _api_fetch(c, "/agents/presences/users?userId=" + ",".join(chunk), "GET", None, timeout=12, extra_headers=PRESENCE_HEADERS)
+        if not r.get("ok") or not isinstance(r.get("data"), list): continue
+        for row in r["data"]:
+            if not isinstance(row, dict): continue
+            uid = str(row.get("userId") or ""); pres = row.get("presence") or {}
+            if uid and pres.get("presenceId"):
+                out[uid] = {"presenceId": str(pres.get("presenceId")), "description": str(pres.get("description") or ""),
+                    "categoryType": str((pres.get("category") or {}).get("categoryType") or ""), "updated": str(row.get("updated") or "")}
+    if out:
+        _PRESENCE_LIVE["data"] = out; _PRESENCE_LIVE["ts"] = now
+    return _PRESENCE_LIVE["data"]
+
 def _ns(s) -> str:
     t = unicodedata.normalize("NFD", str(s or "")).encode("ascii", "ignore").decode().lower()
     return re.sub(r"[\s_\-]+", " ", t).strip()
@@ -796,7 +845,10 @@ def _agent_in_scope(a: dict) -> bool:
     return True if not comps else any(_agent_has_comp(a, c) for c in comps)
 
 def _presence_ready_dom(a: dict) -> bool:
+    if _ns(a.get("presenceCategory")) == "Ready": return True   # source API (presenceCategory), la plus fiable
     p = _ns(a.get("presenceState"))
+    # Le scrapé : nom d'état (« Prêt » → _ns = "pret") ; la branche durée couvre les
+    # données encore produites par un ancien collector (presenceState = durée).
     return bool(re.fullmatch(r"(\d+\s*[dhms]\s*)+", p)) or p in ("ready", "pret", "pret pour appel sortant")
 
 def _smap_has_rejected(real: dict) -> bool:
@@ -1121,9 +1173,16 @@ _AGENTS_JS = r"""
         return parts.join(' | ');
     };
     const parseState = (text) => {
-        if (!text) return ['', ''];
-        if (text.includes('|')) { const [a, b] = text.split('|', 2); return [b.trim(), a.trim()]; }
-        return [text.trim(), ''];
+        /* Ordre-indépendant : la durée est le fragment "1h 41m" / "3w 2d" / "44s",
+           l'état est tout le reste. L'ordre badge/durée varie selon la colonne
+           (l'ancien parse inversait Présence : l'état « Prêt » était jeté et la
+           durée finissait dans presenceState). */
+        const parts = (text || '').split('|').map(s => s.trim()).filter(Boolean);
+        if (!parts.length) return ['', ''];
+        const DUR_RE = /^(?:\d+\s*[smhdw]\b)(?:\s+\d+\s*[smhdw]\b)*$/i;
+        const dur = parts.find(p => DUR_RE.test(p)) || '';
+        const st = parts.find(p => p !== dur) || '';
+        return [st, dur];
     };
     const rows = table.querySelectorAll('tbody tr[data-testid^="row-"]');
     const agents = [];
@@ -1144,7 +1203,7 @@ _AGENTS_JS = r"""
         const skills = skRaw.split('|').map(s => s.trim()).filter(s => s && !s.startsWith('+'));
         const grRaw = cells[5] ? extractCellText(cells[5]) : '';
         const groups = grRaw.split('|').map(g => g.trim()).filter(g => g && !g.startsWith('+'));
-        agents.push({ uuid: isUuid ? rowUuid : '', agentNumber, name, agentState: st||'Unknown', agentStateDuration: stD, presenceState: pr||'Unknown', interactionState: it||'No interaction', interactionDuration: itD, skills, groups });
+        agents.push({ uuid: isUuid ? rowUuid : '', agentNumber, name, agentState: st||'Unknown', agentStateDuration: stD, presenceState: pr||'Unknown', presenceStateDuration: prD, interactionState: it||'No interaction', interactionDuration: itD, skills, groups });
     });
     return agents;
 }
@@ -1627,6 +1686,36 @@ def _apply_skills_override(new_agents: list) -> None:
             log.info("[OVERRIDE] skills confirmés ré-appliqués pour %s", SKILLS_OVERRIDE_AGENT)
         break
 
+async def do_presence_change(cmd: dict) -> dict:
+    """Changement de présence d'un agent demandé par le dashboard : PATCH /agents/{uuid}/presence
+    (identique à l'action manuelle Vonage capturée : body {"presenceId": …}, headers TeamDashboardsUI)."""
+    rid = uuid.uuid4().hex[:8]
+    pid = str(cmd.get("presenceId") or "").strip()
+    agent_ref = str(cmd.get("agent") or "").strip()
+    res = {"id": rid, "agent": agent_ref, "presenceId": pid, "ok": False}
+    if not pid:
+        res["error"] = "presenceId manquant"; return res
+    uuid_v = agent_ref if _is_uuid(agent_ref) else ""
+    if not uuid_v:
+        uuid_v = await _ensure_agent_uuid(agent_ref, rid=f"presence-{rid}") or ""
+    if not _is_uuid(uuid_v):
+        res["error"] = "uuid agent introuvable"; return res
+    c = await _get_team_container(max_wait=5)
+    if not c:
+        res["error"] = "session Vonage indisponible"; return res
+    r = await _api_fetch(c, f"/agents/{uuid_v}/presence", "PATCH", {"presenceId": pid}, timeout=10, extra_headers=PRESENCE_HEADERS)
+    ok = bool(r.get("ok"))
+    res["ok"] = ok; res["status"] = r.get("status")
+    if ok and isinstance(r.get("data"), dict):
+        pres = r["data"].get("presence") or {}
+        res["description"] = str(pres.get("description") or "")
+        res["categoryType"] = str((pres.get("category") or {}).get("categoryType") or "")
+    else:
+        res["error"] = str(r.get("error") or f"HTTP {r.get('status')}")[:160]
+    _PRESENCE_LIVE["ts"] = 0.0   # le prochain tick re-interroge l'API : le nouvel état s'affiche sans attendre le TTL
+    log.info("[PRESENCE %s] agent=%r presenceId=%s → %s", rid, agent_ref, pid, "OK " + res.get("description", "") if ok else f"KO {res.get('error')}")
+    return res
+
 async def do_batch(agent_name: str, changes: list[dict]) -> dict:
     """Portage identique de pilot.py do_batch : GET skills → PUT delta → confirmation GET."""
     rid = uuid.uuid4().hex[:8]
@@ -1832,7 +1921,10 @@ async def process_commands(data: dict) -> tuple[bool, bool]:
     for cmd in cmds:
         cid = str(cmd.get("id") or "")
         try:
-            res = await do_batch(cmd.get("agent"), cmd.get("changes") or [])
+            if cmd.get("kind") == "presence":
+                res = await do_presence_change(cmd)
+            else:
+                res = await do_batch(cmd.get("agent"), cmd.get("changes") or [])
         except Exception as e:
             res = {"ok": False, "error": str(e)[:200]}
         if res.get("ok") and not res.get("noop"): changed = True
@@ -3247,6 +3339,20 @@ async def run_session(start_time: float, restore: bool = True):
                         _merge_frozen_skills(agents)           # protège les skills tout juste modifiés
                         _apply_skills_override(agents)         # 🔥 ré-applique les skills confirmés jusqu'à synchro DOM
                         _attach_interactions(agents)           # sinon "En traitement" et Alertes sont vides au push
+                        # Présence exacte (API bulk, source Vonage) : état textuel + catégorie.
+                        # Jamais bloquant : un échec garde l'état scrapé (parse corrigé).
+                        try:
+                            p_uuids = [a.get("uuid") for a in agents if a.get("uuid")]
+                            p_live = await fetch_presence_live(c_team, p_uuids) if (c_team and p_uuids) else {}
+                            for a in agents:
+                                lp = p_live.get(a.get("uuid") or "")
+                                if lp:
+                                    if lp.get("description"): a["presenceState"] = lp["description"]
+                                    a["presenceCategory"] = lp.get("categoryType") or ""
+                            p_defs = await fetch_presence_defs(c_team)
+                            if p_defs: STATE["presence_defs"] = [d for d in p_defs if d.get("selectable")]
+                        except Exception as p_err:
+                            log.warning("[PRESENCE] enrich KO: %s", str(p_err)[:80])
                         STATE["agents"] = agents
                         STATE["last_agent_scrape"] = time.time()
                     if rta.get("queues") or rta.get("globals"):

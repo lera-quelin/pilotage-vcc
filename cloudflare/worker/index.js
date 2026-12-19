@@ -877,6 +877,23 @@ export default {
       }
     }
 
+    // ─── POST /api/presence (Dashboard : commande de changement de présence) ───
+    // Même file que les skills (kind: "presence") ; le collector l'exécute par
+    // PATCH /agents/{uuid}/presence et publie le résultat via /cmdresult.
+    if (path === "/api/presence" && request.method === "POST") {
+      let body = null;
+      try { body = await request.json(); } catch (e) { return json({ error: "bad json" }, 400, CORS); }
+      if (!body || !body.agent || !body.presenceId) return json({ error: "bad body" }, 400, CORS);
+      try {
+        const id = crypto.randomUUID().slice(0, 8);
+        const r = await hubPost(env, "/cmd", { id, kind: "presence", agent: body.agent, agentName: body.agentName || "", presenceId: body.presenceId, description: body.description || "", ts: Date.now() });
+        if (!r.ok) throw new Error("hub /cmd status " + r.status);
+        return json({ id, queued: true }, 200, CORS);
+      } catch (e) {
+        return json({ error: "hub_error", detail: String(e).slice(0, 120) }, 500, CORS);
+      }
+    }
+
     // ─── GET /action_batch/result?id=… (Dashboard : long-poll du résultat, ~25 s max) ───
     if (path === "/action_batch/result" && request.method === "GET") {
       const id = url.searchParams.get("id") || "";
@@ -1586,7 +1603,9 @@ export class StateHub {
     // ─── Files hors quota KV (commandes skills, ops Flash QS, automation) ───
     if (url.pathname === "/cmd" && request.method === "POST") {
       const item = await request.json().catch(() => null);
-      if (!item || !item.agent || !Array.isArray(item.changes)) return json({ error: "bad body" }, 400, CORS);
+      const isSkills = item && item.agent && Array.isArray(item.changes);
+      const isPresence = item && item.kind === "presence" && item.agent && item.presenceId;
+      if (!isSkills && !isPresence) return json({ error: "bad body" }, 400, CORS);
       await this._restoreQueues();
       this.cmds.push(item);
       if (this.cmds.length > 50) this.cmds = this.cmds.slice(-50);
