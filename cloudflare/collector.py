@@ -87,6 +87,18 @@ def _dur_s(txt) -> int | None:
     mult = {"d": 86400, "h": 3600, "m": 60, "s": 1}
     return sum(int(n) * mult[u] for n, u in m)
 
+_DUR_COLON = re.compile(r"^(?:(\d+):)?(\d{1,2}):(\d{2})$")
+
+def _aht_s(txt) -> int | None:
+    """AHT affiché par le portail : « 6m 20s » (lettre) ou « 06:20 » / « 1:06:20 » (h:mm:ss).
+    Un format non reconnu (N/A, %) → None ; ne jamais inventer une valeur."""
+    t = str(txt or "").strip()
+    v = _dur_s(t)
+    if v is not None: return v
+    c = _DUR_COLON.match(t)
+    if not c: return None
+    return int(c.group(1) or 0) * 3600 + int(c.group(2)) * 60 + int(c.group(3))
+
 def _start_of_day_utc_iso(days_back: int = 0):
     n = datetime.now(PARIS_TZ)
     s = (n - timedelta(days=days_back)).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -307,7 +319,7 @@ class FlashQS:
                 if sla_pct is not None: self.current_cumuls[comp]["answered_lt60"] = round(sla_pct * off / 100)
                 aht = q.get("avgHandleTime")
                 if aht is not None:
-                    aht_secs = _dur_s(str(aht))
+                    aht_secs = _aht_s(str(aht))
                     if aht_secs and aht_secs > 0 and ans > 0: self.current_cumuls[comp]["dmt_actual"] = aht_secs
         cur_idx = self.current_creneau_idx()
         if cur_idx < 0: return
@@ -348,9 +360,10 @@ class FlashQS:
         cre_events: dict[str, dict[int, list]] = {c: {} for c in self.competencies}
         start_today = self._start_today_paris()
         for item in all_items:
-            aid = str(item.get("agentId") or ""); comp = agent_comp_map.get(aid)
-            if not comp: continue
+            aid = str(item.get("agentId") or "")
             inter = item.get("interaction") or {}
+            comp = _queue_comp_of(inter) or agent_comp_map.get(aid)
+            if not comp: continue
             if (inter.get("direction") or "").lower() == "outbound": continue
             medium = (inter.get("medium") or "").lower(); mmgr = (inter.get("mediumManager") or "").lower()
             if "case" in medium or "salesforce" in mmgr: continue
@@ -2012,22 +2025,30 @@ def _agent_comp_map() -> dict:
                 m[aid] = comp; break
     return m
 
-def _feed_dmt_creneaux(items) -> None:
-    """DMT par créneau (APPELS uniquement : hors outbound et mails case/salesforce)
-    calculé depuis les événements agent-activities du jour (start + category +
-    duration). Rétroactif et indépendant des snapshots Flash QS : un créneau dont
-    la fetch DMT a échoué est reconstruit au lieu de rester « - »."""
+_QUEUE_COMP_NS = {_ns(k): v for k, v in FLASH_QUEUE_COMP.items()}
+
+def _queue_comp_of(inter) -> str | None:
+    """Compétence d'après la file d'arrivée de l'interaction (queueName), si l'API
+    l'expose. Les agents polyvalents (skills HYPER + DRIVE…) étaient sinon tous
+    attribués à la 1re compétence de la liste — d'où une DMT DRIVE vide alors que
+    la file Drive avait du trafic. None → repli sur le mappage skills (historique)."""
+    i = inter or {}
+    return _QUEUE_COMP_NS.get(_ns(i.get("queueName") or i.get("queue") or ""))
+
+def _dmt_acc_for_window(items, win_start_paris, cre_min: int, n_cre: int) -> dict:
+    """Agrège (durée_ms, nb appels Connected) par (comp, idx créneau) pour une
+    fenêtre démarrant à win_start_paris (grille = début de journée). APPELS
+    uniquement : hors outbound et mails case/salesforce. Compétence = file
+    d'arrivée si exposée, sinon skills de l'agent."""
     comp_map = _agent_comp_map()
-    if not comp_map: return
-    start_today = FLASH_QS._start_today_paris()
-    cre_min = FLASH_QS.creneau_minutes; n_cre = FLASH_QS.creneaux_count
     acc: dict = {}
+    if not comp_map: return acc
     for it in items:
         s = str(it.get("start") or "")[:19]
         if not s: continue
-        comp = comp_map.get(str(it.get("agentId") or ""))
-        if not comp: continue
         inter = it.get("interaction") or {}
+        comp = _queue_comp_of(inter) or comp_map.get(str(it.get("agentId") or ""))
+        if not comp: continue
         if (inter.get("direction") or "").lower() == "outbound": continue
         med = (inter.get("medium") or "").lower(); mm = (inter.get("mediumManager") or "").lower()
         if "case" in med or "salesforce" in mm: continue
@@ -2035,15 +2056,86 @@ def _feed_dmt_creneaux(items) -> None:
         if cat not in ("Connected", "Wrap"): continue
         try: dt_par = datetime.fromisoformat(s).replace(tzinfo=timezone.utc).astimezone(PARIS_TZ)
         except Exception: continue
-        if dt_par < start_today: continue
-        idx = int((dt_par - start_today).total_seconds() // 60 // cre_min)
+        if dt_par < win_start_paris: continue
+        idx = int((dt_par - win_start_paris).total_seconds() // 60 // cre_min)
         if not (0 <= idx < n_cre): continue
         a = acc.setdefault((comp, idx), [0, 0])
         a[0] += int(it.get("duration") or 0)
         if cat == "Connected": a[1] += 1
+    return acc
+
+def _feed_dmt_creneaux(items) -> None:
+    """DMT par créneau (APPELS uniquement : hors outbound et mails case/salesforce)
+    calculé depuis les événements agent-activities du jour (start + category +
+    duration). Rétroactif et indépendant des snapshots Flash QS : un créneau dont
+    la fetch DMT a échoué est reconstruit au lieu de rester « - »."""
+    start_today = FLASH_QS._start_today_paris()
+    cre_min = FLASH_QS.creneau_minutes; n_cre = FLASH_QS.creneaux_count
+    acc = _dmt_acc_for_window(items, start_today, cre_min, n_cre)
     for (comp, idx), (dur_ms, cnt) in acc.items():
         if cnt > 0 and dur_ms > 0:
             FLASH_QS.dmt_creneau_events.setdefault(comp, {})[idx] = int(round(dur_ms / 1000 / cnt))
+
+_DMT_REPAIR = {"date": "", "done": False, "running": False}
+
+async def _repair_dmt_yesterday(items) -> None:
+    """Réparation J-1 : une compétence restée sans DMT mesurable hier (AHT de file
+    non exposé + agents polyvalents attribués à une autre compétence — cas DRIVE du
+    18/12) est reconstruite depuis les événements agent-activities de J-1, encore
+    dans la fenêtre D-2..J, et le snapshot flash archivé (/day_arch) est re-poussé
+    corrigé. Seules les mesures directes comblent les trous — jamais d'invention ;
+    une valeur déjà présente n'est jamais écrasée."""
+    today = FLASH_QS._today_paris()
+    if _DMT_REPAIR["date"] != today:
+        _DMT_REPAIR.update(date=today, done=False, running=False)
+    if _DMT_REPAIR["done"] or _DMT_REPAIR["running"]: return
+    _DMT_REPAIR["running"] = True
+    try:
+        yday = (datetime.strptime(today, "%Y-%m-%d") - timedelta(days=1)).strftime("%Y-%m-%d")
+        cre_min = FLASH_QS.creneau_minutes; n_cre = FLASH_QS.creneaux_count
+        y_start = (datetime.strptime(yday, "%Y-%m-%d").replace(tzinfo=PARIS_TZ)
+                   + timedelta(hours=FLASH_QS.start_hour_paris, minutes=FLASH_QS.start_minute_paris))
+        acc = _dmt_acc_for_window(items, y_start, cre_min, n_cre)
+        if not acc:
+            _DMT_REPAIR["done"] = True; return
+        async with httpx.AsyncClient(timeout=15) as c:
+            r = await c.get(f"{WORKER_URL}/day_arch", params={"kind": "flash", "dates": yday})
+            day = ((r.json() or {}).get("days") or {}).get(yday) if r.status_code == 200 else None
+        if not isinstance(day, dict) or not isinstance(day.get("creneaux"), list):
+            _DMT_REPAIR["done"] = True; return
+        comps = day.get("competencies") or []
+        patched = 0
+        for cre in day["creneaux"]:
+            if not isinstance(cre, dict): continue
+            idx = cre.get("idx")
+            data = cre.get("data") if isinstance(cre.get("data"), dict) else None
+            if data is None: continue
+            for comp in comps:
+                d = data.get(comp) if isinstance(data.get(comp), dict) else None
+                ev = acc.get((comp, idx))
+                if d is not None and ev and ev[1] > 0 and ev[0] > 0 and d.get("dmt_creneau") is None:
+                    d["dmt_creneau"] = int(round(ev[0] / 1000 / ev[1])); patched += 1
+        totals = day.get("totals") if isinstance(day.get("totals"), dict) else None
+        if totals:
+            day_acc: dict[str, list] = {}
+            for (comp, _i), (dur_ms, cnt) in acc.items():
+                a = day_acc.setdefault(comp, [0, 0]); a[0] += dur_ms; a[1] += cnt
+            for comp, (dur_ms, cnt) in day_acc.items():
+                t = totals.get(comp) if isinstance(totals.get(comp), dict) else None
+                if t and cnt > 0 and dur_ms > 0 and t.get("dmt_actual") is None:
+                    t["dmt_actual"] = int(round(dur_ms / 1000 / cnt))
+                    tgt = DMT_TARGETS.get(comp)
+                    t["dmt_ecart"] = (tgt - t["dmt_actual"]) if tgt is not None else None
+                    patched += 1
+        if not patched:
+            _DMT_REPAIR["done"] = True; return
+        ok = await push_day_arch("flash", yday, day)
+        log.info("[DMT-REPAIR] %s : %d valeur(s) DMT reconstruite(s) depuis les événements (push %s)", yday, patched, "OK" if ok else "KO")
+        if ok: _DMT_REPAIR["done"] = True
+    except Exception as e:
+        log.warning("[DMT-REPAIR] KO: %s", str(e)[:120])
+    finally:
+        _DMT_REPAIR["running"] = False
 
 async def fetch_timelines(page, force=False):
     """Identique pilot.py /agent_timelines : chronologies de TOUS les agents du dashboard.
@@ -2132,6 +2224,7 @@ async def fetch_timelines(page, force=False):
             log.warning("[AGENT-TIMELINES] fetch à la demande %s en exception (%s) — retry dans 10 min", want, str(e)[:80])
     try: _feed_dmt_creneaux(all_items)   # DMT par créneau (appels) reconstruit depuis les événements
     except Exception: pass
+    if all_items: _spawn_bg("dmt_repair", _repair_dmt_yesterday, list(all_items))
     if "401" in api_error or "session expirée" in api_error:
         _FORCE_REAUTH = True   # token/session API expirés : re-login au prochain tick (même mécanisme qu'interactions)
     by_agent = {}
@@ -2258,10 +2351,12 @@ async def push_day_arch(kind: str, date: str, data) -> bool:
     try:
         async with httpx.AsyncClient(timeout=15) as c:
             data = dict(data) if isinstance(data, dict) else data
-            if kind == "flash" and isinstance(data, dict):
+            if kind == "flash" and isinstance(data, dict) and (_MAIL_HIST.get("day") or "") == date:
                 # Historique mails Case-SF inclus dans le snapshot : le tableau
                 # « MAILS TRAITÉS PAR CRÉNEAU » reste synchronisé avec la date
                 # consultée en historique (sinon il resterait sur le live).
+                # Uniquement pour le jour courant : la réparation DMT d'une
+                # journée passée ne doit pas écraser ses mails archivés.
                 data["mail_hist"] = {"day": _MAIL_HIST.get("day") or "", "buckets": _MAIL_HIST.get("buckets") or {}}
             r = await c.post(f"{WORKER_URL}/day_arch", json={"kind": kind, "date": date, "data": data},
                              headers={"Content-Type": "application/json", "X-API-Key": PUSH_KEY})
