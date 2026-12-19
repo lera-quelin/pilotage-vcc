@@ -527,7 +527,7 @@ function auEffRows(parsed, iso, agents, now, liveStateOf) {
   const rows = auAuditRecs(parsed, iso).map(r => {
     const conn = auConnStatus(r, iso, idx, LA, now, liveStateOf);
     const entry = auTlEntryFor(r, idx, LA);
-    const b = { logged: 0, logout: 0, lunch: 0, cafe: 0, reunion: 0, brief: 0, coaching: 0, panne: 0, formation: 0, autres: 0, connexion: 0, ready: 0, talk: 0, wrap: 0, ringing: 0, unexpected: 0, nConnected: 0, nUnexpected: 0, lunchOver: 0, qPhone: {}, qMail: {} };
+    const b = { logged: 0, logout: 0, lunch: 0, cafe: 0, reunion: 0, brief: 0, coaching: 0, panne: 0, formation: 0, autres: 0, connexion: 0, ready: 0, talk: 0, wrap: 0, ringing: 0, unexpected: 0, nConnected: 0, nUnexpected: 0, lunchOver: 0, qPhone: {}, qMail: {}, qTalk: {}, qWrap: {} };
     if (entry) {
       const evs = [];
       for (const e of (entry.evs || []).concat(entry.loEvs || [])) {
@@ -563,9 +563,10 @@ function auEffRows(parsed, iso, agents, now, liveStateOf) {
           const isMail = (e.m || "") === "Case-SF";
           const q = e.q || (isMail ? "MAIL" : "AUTRE");
           if (isMail) b.qMail[q] = (b.qMail[q] || 0) + 1; else b.qPhone[q] = (b.qPhone[q] || 0) + 1;
+          b.qTalk[q] = (b.qTalk[q] || 0) + d;
           continue;
         }
-        if (c === "violet") { b.wrap += d; continue; }
+        if (c === "violet") { b.wrap += d; if (e.q) b.qWrap[e.q] = (b.qWrap[e.q] || 0) + d; continue; }
         if (c === "cyan") { b.ringing += d; continue; }
         if (c === "rose") { b.unexpected += d; b.nUnexpected++; continue; }
         b.autres += d;
@@ -613,7 +614,7 @@ function auEffRows(parsed, iso, agents, now, liveStateOf) {
       readyMs: b.ready, talkMs: b.talk, wrapMs: b.wrap, ringingMs: b.ringing,
       unexpectedMs: b.unexpected, nConnected: b.nConnected, nUnexpected: b.nUnexpected,
       traitementMs, logNetMs, prodDispoMs, adherenceMs,
-      absent, connK: conn ? conn.k : "NA", retardMs, earlyMs, absMs, taux, traitesPhone: b.qPhone, traitesMail: b.qMail
+      absent, connK: conn ? conn.k : "NA", retardMs, earlyMs, absMs, taux, traitesPhone: b.qPhone, traitesMail: b.qMail, qTalkMs: b.qTalk, qWrapMs: b.qWrap
     };
   });
   return rows;
