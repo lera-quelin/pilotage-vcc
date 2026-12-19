@@ -442,6 +442,7 @@
   <button data-tab="prev" role="tab" class="tab-btn"><span class="tab-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/><rect x="3" y="3" width="18" height="18" rx="2"/></svg></span>Prévision</button>
   <button data-tab="assiduite" role="tab" class="tab-btn"><span class="tab-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><path d="M9 16l2 2 4-4"/></svg></span>Check assiduit&eacute;</button>
   <button data-tab="audit" role="tab" class="tab-btn"><span class="tab-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span>Audit</button>
+  <button data-tab="effisciency" role="tab" class="tab-btn"><span class="tab-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg></span>Analyse effisciency</button>
 </nav>
 </div>
 
@@ -709,6 +710,9 @@
 
   <!-- ═══ Onglet AUDIT (module isolé — voir audit.js) ═══ -->
   <div id="tab-audit" class="tab-panel hidden"><div id="audit-root"></div></div>
+
+  <!-- ═══ Onglet ANALYSE EFFISCIENCY (module isolé — voir effisciency.js) ═══ -->
+  <div id="tab-effisciency" class="tab-panel hidden"><div id="eff-root"></div></div>
 
   <!-- ═══ Onglet TIMELINES ═══ -->
   <div id="tab-timelines" class="tab-panel hidden space-y-4">
@@ -3737,5 +3741,6 @@ setInterval(alertsTick, 3000);
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="assiduite.js?v=34"></script>
 <script src="audit.js?v=4"></script>
+<script src="effisciency.js?v=1"></script>
 </body>
 </html>

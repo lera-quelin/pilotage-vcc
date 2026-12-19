@@ -468,6 +468,152 @@ async function auRecurrences(env, parsed, iso, days) {
   return { window, dates_no_data: datesNoData, lunch, coffee, manques };
 }
 
+/* ═══ Module Analyse effisciency : calcul serveur des 7 taux WFM (affichage iso) ═══
+   Formules demandées :
+   - H_log_net      = Heures loguées totales − Pause Déjeuner − LogOut
+   - H_prod_dispo   = H_log_net − Pause Café − Réunion − Brief − Panne (− Coaching si présent)
+   - Taux d'occupation   = Temps de traitement / H_log_net
+   - Taux d'efficiency   = Temps de traitement / H_prod_dispo
+   - Taux de congé       = Heures de congé / Heures planifiées
+   - Taux de pause café  = Pause Café / H_log_net
+   - Taux de retrait autre  = (Réunion + Coaching + Brief) / H_log_net
+   - Taux de retrait global = (Réunion + Coaching + Brief + Pause Café) / H_log_net
+   - Taux d'absentéisme  = (Dépassement Déjeuner + Retards + Départ anticipé OU
+                            Absence totale si absent toute la journée) / Heures planifiées
+   NB : aucune catégorie structurée « Réunion / Brief / Coaching / Panne » n'existe
+   dans les Timelines — seuls les libellés libres des pauses Away les portent
+   éventuellement. Classification par libellé, fallback « autres retraits ». */
+const EFF_RE = {
+  coaching: /coaching/i,
+  reunion: /r[ée]union|meeting/i,
+  brief: /brief/i,
+  panne: /panne|outage|incident|indisponib/i,
+  formation: /formation|training/i,
+  cafe: /caf[ée]|coffee/i
+};
+function auEffPauseBucket(label) {
+  const s = String(label || "");
+  if (auIsLunchEv({ l: s })) return "lunch";
+  for (const k of ["coaching", "reunion", "brief", "panne", "formation", "cafe"]) if (EFF_RE[k].test(s)) return k;
+  return "autres";
+}
+function auEffRows(parsed, iso, agents, now, liveStateOf) {
+  const LA = auBuildLAIndex(parsed.liste_active);
+  const idx = auTlIndex(agents, LA);
+  const dayS = auDayAbs(iso, 0), dayE = auDayAbs(iso, 1440);
+  const rows = auAuditRecs(parsed, iso).map(r => {
+    const conn = auConnStatus(r, iso, idx, LA, now, liveStateOf);
+    const entry = auTlEntryFor(r, idx, LA);
+    const b = { logged: 0, logout: 0, lunch: 0, cafe: 0, reunion: 0, brief: 0, coaching: 0, panne: 0, formation: 0, autres: 0, connexion: 0, ready: 0, talk: 0, wrap: 0, ringing: 0, unexpected: 0, nConnected: 0, nUnexpected: 0, lunchOver: 0 };
+    if (entry) {
+      const evs = [];
+      for (const e of (entry.evs || []).concat(entry.loEvs || [])) {
+        const s = Date.parse(e.s || "");
+        if (isNaN(s)) continue;
+        const a = Math.max(s, dayS), z = Math.min(s + (e.d || 0), dayE);
+        if (z - a < 30000) continue;
+        evs.push([a, z, e]);
+      }
+      evs.sort((x, y) => x[0] - y[0]);
+      const work = evs.filter(x => !x[2].lo);
+      const fw = work.length ? Math.min(...work.map(x => x[0])) : null;
+      const lw = work.length ? Math.max(...work.map(x => x[1])) : null;
+      for (const [a, z, e] of evs) {
+        const d = z - a;
+        if (e.lo) { if (fw != null && a < lw && z > fw) b.logout += d; continue; }
+        b.logged += d;
+        if (e.p) {
+          const k = auEffPauseBucket(e.l);
+          if (k === "lunch") { b.lunch += d; if (d > AUDIT_LUNCH_STD_MS) b.lunchOver += d - AUDIT_LUNCH_STD_MS; }
+          else b[k] = (b[k] || 0) + d;
+          continue;
+        }
+        if (String(e.l || "") === "Connexion") { b.connexion += d; continue; }
+        if (e.w) { b.ready += d; continue; }
+        const c = e.c || "";
+        if (c === "blue") { b.talk += d; b.nConnected++; continue; }
+        if (c === "violet") { b.wrap += d; continue; }
+        if (c === "cyan") { b.ringing += d; continue; }
+        if (c === "rose") { b.unexpected += d; b.nUnexpected++; continue; }
+        b.autres += d;
+      }
+    }
+    const plannedMs = (r.prodMin != null ? r.prodMin : 0) * 60000;
+    let congeMs = 0;
+    for (const s of (r.segs || [])) if (s.fam === "CONGE" && s.s != null && s.e != null) congeMs += Math.max(0, s.e - s.s) * 60000;
+    const refEnd = auProdEndAbs(r, iso);
+    const startAbs = r.shiftS != null ? auDayAbs(iso, r.shiftS) : null;
+    let adherenceMs = null;
+    if (entry && startAbs != null && refEnd != null && plannedMs > 0) {
+      const ivs = (entry.evs || []).map(e => { const s = Date.parse(e.s); return (isNaN(s) || e.lo) ? null : [Math.max(s, startAbs), Math.min(s + (e.d || 0), refEnd)]; })
+        .filter(x => x && x[1] > x[0]).sort((x, y) => x[0] - y[0]);
+      let tot = 0, curS = null, curE = null;
+      for (const iv of ivs) {
+        if (curE != null && iv[0] <= curE) curE = Math.max(curE, iv[1]);
+        else { if (curE != null) tot += curE - curS; curS = iv[0]; curE = iv[1]; }
+      }
+      if (curE != null) tot += curE - curS;
+      adherenceMs = tot;
+    }
+    const logNetMs = b.logged - b.lunch - b.logout;
+    const prodDispoMs = logNetMs - b.cafe - b.reunion - b.brief - b.coaching - b.panne;
+    const traitementMs = b.talk + b.wrap;
+    const pc = (num, den) => (den > 0 ? num / den : null);
+    const absent = !!(r.planned && conn && conn.k === "MISSING");
+    const retardMs = (conn && conn.k === "LATE" && conn.delta > 0) ? conn.delta * 1000 : 0;
+    const earlyMs = (conn && conn.k === "EARLYOUT" && conn.last != null && refEnd != null) ? Math.max(0, refEnd - conn.last) : 0;
+    const absMs = absent ? plannedMs : Math.min(plannedMs, retardMs + b.lunchOver + earlyMs);
+    const taux = {
+      occupation: pc(traitementMs, logNetMs),
+      efficiency: pc(traitementMs, prodDispoMs),
+      conge: pc(congeMs, plannedMs),
+      pauseCafe: pc(b.cafe, logNetMs),
+      retraitAutre: pc(b.reunion + b.coaching + b.brief, logNetMs),
+      retraitGlobal: pc(b.reunion + b.coaching + b.brief + b.cafe, logNetMs),
+      absenteisme: pc(absMs, plannedMs)
+    };
+    return {
+      nice: r.laNice || r.nice, name: r.name, wd: r.wd || "", planned: !!r.planned,
+      plannedMs, congeMs, loggedMs: b.logged, logoutMs: b.logout, lunchMs: b.lunch, lunchOverMs: b.lunchOver,
+      cafeMs: b.cafe, reunionMs: b.reunion, briefMs: b.brief, coachingMs: b.coaching, panneMs: b.panne,
+      formationMs: b.formation, autresMs: b.autres, connexionMs: b.connexion,
+      readyMs: b.ready, talkMs: b.talk, wrapMs: b.wrap, ringingMs: b.ringing,
+      unexpectedMs: b.unexpected, nConnected: b.nConnected, nUnexpected: b.nUnexpected,
+      traitementMs, logNetMs, prodDispoMs, adherenceMs,
+      absent, connK: conn ? conn.k : "NA", retardMs, earlyMs, absMs, taux
+    };
+  });
+  return rows;
+}
+function auEffGlobal(rows) {
+  const sum = k => rows.reduce((a, r) => a + (r[k] || 0), 0);
+  const plannedMs = sum("plannedMs"), congeMs = sum("congeMs"), logNetMs = sum("logNetMs"), prodDispoMs = sum("prodDispoMs"), traitementMs = sum("traitementMs");
+  const cafeMs = sum("cafeMs"), reunionMs = sum("reunionMs"), briefMs = sum("briefMs"), coachingMs = sum("coachingMs"), panneMs = sum("panneMs"), autresMs = sum("autresMs"), formationMs = sum("formationMs"), lunchMs = sum("lunchMs"), logoutMs = sum("logoutMs"), readyMs = sum("readyMs");
+  const lunchOverMs = sum("lunchOverMs"), retardMs = sum("retardMs"), earlyMs = sum("earlyMs"), absMs = sum("absMs");
+  const talkMs = sum("talkMs"), wrapMs = sum("wrapMs"), nConnected = sum("nConnected");
+  const adhRows = rows.filter(r => r.adherenceMs != null && r.plannedMs > 0);
+  const adherencePct = (() => { const a = adhRows.reduce((x, r) => x + r.adherenceMs, 0), p = adhRows.reduce((x, r) => x + r.plannedMs, 0); return p > 0 ? a / p : null; })();
+  const pc = (num, den) => (den > 0 ? num / den : null);
+  return {
+    agents: rows.length,
+    absents: rows.filter(r => r.absent).length,
+    plannedMs, congeMs, logNetMs, prodDispoMs, traitementMs,
+    cafeMs, reunionMs, briefMs, coachingMs, panneMs, autresMs, formationMs, lunchMs, logoutMs, readyMs,
+    lunchOverMs, retardMs, earlyMs, absMs, adherencePct,
+    dmtSec: nConnected > 0 ? Math.round((talkMs + wrapMs) / 1000 / nConnected) : null,
+    acwPct: (talkMs + wrapMs) > 0 ? wrapMs / (talkMs + wrapMs) : null,
+    taux: {
+      occupation: pc(traitementMs, logNetMs),
+      efficiency: pc(traitementMs, prodDispoMs),
+      conge: pc(congeMs, plannedMs),
+      pauseCafe: pc(cafeMs, logNetMs),
+      retraitAutre: pc(reunionMs + coachingMs + briefMs, logNetMs),
+      retraitGlobal: pc(reunionMs + coachingMs + briefMs + cafeMs, logNetMs),
+      absenteisme: pc(absMs, plannedMs)
+    }
+  };
+}
+
 
 export default {
   async fetch(request, env) {
@@ -838,6 +984,66 @@ export default {
       }
       const rows = auAssiduiteRows(parsed, d, agents, Date.now(), liveStateOf, src, tlErr);
       return json({ date: d, tz: AUDIT_TZ, src, computed_at: Date.now(), rows }, 200, CORS);
+    }
+
+    // ─── Onglet Analyse effisciency : 7 taux WFM calculés serveur (affichage iso) ───
+    // GET /api/effisciency/compute?date=YYYY-MM-DD&days=N — N jours terminés à `date`.
+    // Même moteur Timelines que /api/audit/compute : live D-2→J, repli archives
+    // multi-dates puis KV ; jamais de calcul local côté dashboard.
+    if (path === "/api/effisciency/compute" && request.method === "GET") {
+      const d = url.searchParams.get("date") || auTodayISO();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return json({ error: "bad_date" }, 400, CORS);
+      let nDays = parseInt(url.searchParams.get("days") || "1", 10);
+      if (!isFinite(nDays) || nDays < 1) nDays = 1;
+      if (nDays > 31) nDays = 31;
+      let parsed = null;
+      try { const r = await hubFetch(env, "/kv?key=vcc_planning_parsed"); if (r.ok) parsed = await r.json(); } catch (e) { /* repli KV */ }
+      if (!parsed) { try { const raw = await env.STATE_KV.get("vcc_planning_parsed", "text"); if (raw) parsed = JSON.parse(raw); } catch (e) { parsed = null; } }
+      if (!parsed || !parsed.months) return json({ error: "no_planning_parsed", date: d }, 503, CORS);
+      const today = auTodayISO();
+      const dates = [];
+      for (let k = nDays - 1; k >= 0; k--) dates.push(auAddDays(d, -k));
+      const isLiveDate = (x) => [0, 1, 2].some(k => auAddDays(today, -k) === x);
+      let liveAgents = null;
+      if (dates.some(isLiveDate)) {
+        try { const r = await hubFetch(env, "/tl_live"); if (r.ok) { const j = await r.json(); if (Array.isArray(j.agents) && j.agents.length) liveAgents = j.agents; } } catch (e) { /* repli archive */ }
+      }
+      const archDates = dates.filter(x => !isLiveDate(x));
+      let archDays = {};
+      if (archDates.length) {
+        try {
+          const r = await hubFetch(env, "/arch?dates=" + encodeURIComponent(archDates.join(",")));
+          if (r.ok) { const j = await r.json(); archDays = j.days || {}; }
+        } catch (e) { /* repli KV ci-dessous */ }
+      }
+      for (const x of archDates) {
+        if (archDays[x] && Array.isArray(archDays[x].agents) && archDays[x].agents.length) continue;
+        try { const raw = await env.STATE_KV.get("tl_arch:" + x, "text"); if (raw) { const j = JSON.parse(raw); if (j && Array.isArray(j.agents) && j.agents.length) archDays[x] = j; } } catch (e) { /* journée ignorée */ }
+      }
+      let liveStateOf = null;
+      if (liveAgents && dates.includes(today)) {
+        try { const r = await hubFetch(env, "/state"); if (r.ok) { const st = await r.json(); const ags = Array.isArray(st.agents) ? st.agents : []; const LA = auBuildLAIndex(parsed.liste_active); liveStateOf = (rec) => { const laNice = rec.laNice || rec.nice; let a = ags.find(x => String(x.agentNumber) === String(laNice)); if (!a) { for (const ag of ags) { const res = auResolveNiceId(ag.name, LA); if (res && String(res) === String(laNice)) { a = ag; break; } } } if (!a) { const s = String(rec.name || ""); const pf = s.includes(",") ? s.split(",")[1].trim() : s.split(/\s+/)[0]; const fn = auNormName(pf); if (fn) a = ags.find(x => auNormName(auStateFirstname(x.name || "")) === fn); } return a ? { state: a.agentState || "", off: auIsOffline(a.agentState) } : null; }; } } catch (e) { /* état live indisponible */ }
+      }
+      const series = [];
+      for (const x of dates) {
+        let agents = null, src = null;
+        if (liveAgents && isLiveDate(x)) {
+          const idx = auTlIndex(liveAgents, auBuildLAIndex(parsed.liste_active || []));
+          if (auTlHasDay(idx, auDayAbs(x, 0), auDayAbs(x, 1440))) { agents = liveAgents; src = "live"; }
+        }
+        if (!agents) {
+          const day = archDays[x];
+          const rows = day && Array.isArray(day.agents) ? day.agents : [];
+          if (rows.length) {
+            const idx = auTlIndex(rows, auBuildLAIndex(parsed.liste_active || []));
+            if (auTlHasDay(idx, auDayAbs(x, 0), auDayAbs(x, 1440))) { agents = rows; src = "archive"; }
+          }
+        }
+        if (!agents) { series.push({ date: x, error: "no_timelines_for_date" }); continue; }
+        const rows = auEffRows(parsed, x, agents, Date.now(), x === today ? liveStateOf : null);
+        series.push({ date: x, src, rows, global: auEffGlobal(rows) });
+      }
+      return json({ date: d, days: nDays, tz: AUDIT_TZ, computed_at: Date.now(), series }, 200, CORS);
     }
 
     // ─── Endpoints collector (protégés par X-API-Key) ───
