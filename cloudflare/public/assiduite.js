@@ -1885,6 +1885,10 @@ function paintKpis(recs, iso) {
       ${cardC('EARLYOUT', 'Déconnectés avant fin de shift', c('EARLYOUT'), 'départ anticipé constaté')}
       <div class="as-kpi" style="--c:#175b69"><span class="as-kpi-l">Taux d'adhérence au planning</span><span class="as-kpi-v">${rate == null ? '-' : rate + '%'}</span><span class="as-kpi-s">${present}/${due} agents dont le shift a démarré</span></div>
       <div class="as-kpi" style="--c:${CONN.MISSING.color}"><span class="as-kpi-l">Taux d'absentéisme</span><span class="as-kpi-v">${absMain}</span><span class="as-kpi-s">${absSub}</span></div>
+      ${kpiAbs
+        ? `<div class="as-kpi" style="--c:#175b69"><span class="as-kpi-l">Heures planifiées</span><span class="as-kpi-v">${hms(kpiAbs.plannedMs)}</span><span class="as-kpi-s">somme des heures planifiées (Prod)</span></div>
+      <div class="as-kpi" style="--c:#b45309"><span class="as-kpi-l">Heures d'absences</span><span class="as-kpi-v">${hms(kpiAbs.absMs)}</span><span class="as-kpi-s">absences + retards + dépassements déjeuner${isToday ? ' · arrêté à l\'heure actuelle' : ''}</span></div>`
+        : `<div class="as-kpi" style="--c:#175b69"><span class="as-kpi-l">Heures planifiées / Heures d'absences</span><span class="as-kpi-v"><span class="wait-spin" style="width:10px;height:10px;border-width:2px;vertical-align:middle;display:inline-block"></span></span><span class="as-kpi-s">calcul serveur en cours</span></div>`}
     </div>`;
   }
   $('as-kpis').innerHTML = html;

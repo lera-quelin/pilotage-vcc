@@ -617,7 +617,13 @@ function auEffRows(parsed, iso, agents, now, liveStateOf) {
     const absent = !!(r.planned && conn && conn.k === "MISSING");
     const retardMs = (conn && conn.k === "LATE" && conn.delta > 0) ? conn.delta * 1000 : 0;
     const earlyMs = (conn && conn.k === "EARLYOUT" && conn.last != null && refEnd != null) ? Math.max(0, refEnd - conn.last) : 0;
-    const absMs = absent ? plannedMs : Math.min(plannedMs, retardMs + b.lunchOver + earlyMs);
+    /* Absence = heures planifiées non travaillées. Aujourd'hui, l'absence est
+       plafonnée à l'heure courante (« heure d'arrêt ») : un agent absent depuis
+       2 h sur un shift de 8 h compte 2 h d'absence, pas 8 h. Jours passés :
+       absence totale (journée terminée). */
+    const absMs = absent
+      ? ((iso === auTodayISO() && startAbs != null && plannedMs > 0) ? Math.min(plannedMs, Math.max(0, now - startAbs)) : plannedMs)
+      : Math.min(plannedMs, retardMs + b.lunchOver + earlyMs);
     const taux = {
       occupation: pc(traitementMs, logNetMs),
       efficiency: pc(traitementMs, prodDispoMs),
