@@ -173,7 +173,9 @@ function fetchCompute(iso) {
       if (j && j.date === iso && j.lates) COMPUTE.cache.set(iso, { data: j, failed: false, err: null });
       else { const prev = COMPUTE.cache.get(iso); COMPUTE.cache.set(iso, { data: (prev && prev.data) || null, failed: true, err: 'bad_payload' }); }
       paintCalc();
-      if (iso === S.date) render();
+      /* Re-rendu dès qu'un calcul de la fenêtre affichée arrive (mode période
+         inclus) : les checklists suivent la date sans attendre le tick 15 s. */
+      if (iso === S.date || (S.range && rangeDays().indexOf(iso) !== -1)) render();
       return j || null;
     })
     .catch((e) => {
