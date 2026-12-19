@@ -1,0 +1,613 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   ONGLET « Analyse effisciency » — module isolé (aucune logique existante modifiée)
+
+   7 taux WFM + KPIs de contexte, calculés à 100 % serveur :
+   GET /api/effisciency/compute?date=YYYY-MM-DD&days=N
+   - Aucun localStorage, aucun fallback local : en attendant le serveur → spinner,
+     en cas d'erreur → message d'erreur distinct (jamais confondu avec « vide »).
+   - Graphiques ApexCharts (chargé à la demande depuis le CDN ; le tableau détaillé
+     reste utilisable si la librairie est indisponible).
+   ═══════════════════════════════════════════════════════════════════════════ */
+(function () {
+  "use strict";
+
+  /* ── Constantes métier ── */
+  const C = {
+    primary: "#2563EB", green: "#10B981", amber: "#F59E0B", red: "#EF4444",
+    violet: "#8B5CF6", cyan: "#0EA5E9", slate: "#64748B", ink: "#0F172A",
+    border: "#E8ECF2", bg: "#F6F8FB", soft: "#EEF2FF"
+  };
+  const TARGETS = { occupation: 0.85, efficiency: 0.80, pauseCafe: 0.06, retraitAutre: 0.06, retraitGlobal: 0.12, absenteisme: 0.05, dmtSec: 600, acwPct: 0.30 };
+  const KPI_META = [
+    { key: "occupation", label: "Taux d'occupation", color: C.primary, icon: "M3 3v18h18" },
+    { key: "efficiency", label: "Taux d'efficiency", color: C.green, icon: "M9 11l3 3L22 4" },
+    { key: "conge", label: "Taux de congé", color: C.cyan, icon: "M8 2v4M16 2v4M3 10h18" },
+    { key: "pauseCafe", label: "Taux de pause (café)", color: C.amber, icon: "M18 8h1a4 4 0 010 8h-1M2 8h16v9a4 4 0 01-4 4H6a4 4 0 01-4-4V8z" },
+    { key: "retraitAutre", label: "Taux de retrait autre", color: C.violet, icon: "M12 8v4l3 3" },
+    { key: "retraitGlobal", label: "Taux de retrait global", color: "#6366F1", icon: "M4 4v16M4 12h16" },
+    { key: "absenteisme", label: "Taux d'absentéisme", color: C.red, icon: "M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" }
+  ];
+  const CONTEXT_META = [
+    { key: "adherence", label: "Adhérence planning", fmt: "pct" },
+    { key: "ready", label: "Taux Ready / Disponibilité", fmt: "pct" },
+    { key: "dmt", label: "DMT moyenne", fmt: "dur" },
+    { key: "acw", label: "% ACW", fmt: "pct" }
+  ];
+
+  const S = { inited: false, loading: false, period: "today", date: null, days: 1, search: "", sortKey: "efficiency", sortDir: -1, selAgent: null, data: null, charts: {}, apexOk: null };
+
+  /* ── Helpers ── */
+  const $ = (sel) => document.querySelector(sel);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const pctTxt = (v) => (v == null || !isFinite(v)) ? "N/A" : (v * 100).toFixed(1).replace(".", ",") + " %";
+  const ptsTxt = (v) => { const s = (Math.abs(v) * 100).toFixed(1).replace(".", ","); return (v >= 0 ? "+" : "−") + s + " pts"; };
+  const fmtDur = (ms) => {
+    if (ms == null || !isFinite(ms) || ms < 0) return "—";
+    const s = Math.round(ms / 1000), p = (n) => String(n).padStart(2, "0");
+    return `${p(Math.floor(s / 3600))}:${p(Math.floor(s / 60) % 60)}:${p(s % 60)}`;
+  };
+  const todayISO = () => new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10);
+  const addDays = (iso, n) => new Date(Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10) + n)).toISOString().slice(0, 10);
+  const mondayOf = (iso) => { const d = new Date(iso + "T00:00:00Z"); const wd = (d.getUTCDay() + 6) % 7; return addDays(iso, -wd); };
+  const frDate = (iso) => { try { return new Date(iso + "T12:00:00Z").toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" }); } catch (e) { return iso; } };
+
+  /* Agrégat d'une période : sommes brutes + recalcul des 7 taux (même formule serveur) */
+  function aggregate(series) {
+    const ok = series.filter(d => d && d.global && !d.error);
+    const rows = ok.flatMap(d => d.rows || []);
+    const g = ok.map(d => d.global);
+    const sum = (k) => g.reduce((a, x) => a + (x[k] || 0), 0);
+    const pc = (num, den) => (den > 0 ? num / den : null);
+    const talkMs = sum("talkMs"), wrapMs = sum("wrapMs"), nConnected = sum("nConnected");
+    return {
+      dates: ok.map(d => d.date), rowsCount: rows.length,
+      agents: sum("agents"), absents: sum("absents"),
+      plannedMs: sum("plannedMs"), congeMs: sum("congeMs"), logNetMs: sum("logNetMs"), prodDispoMs: sum("prodDispoMs"), traitementMs: sum("traitementMs"),
+      cafeMs: sum("cafeMs"), reunionMs: sum("reunionMs"), briefMs: sum("briefMs"), coachingMs: sum("coachingMs"), panneMs: sum("panneMs"), autresMs: sum("autresMs"), formationMs: sum("formationMs"), lunchMs: sum("lunchMs"), logoutMs: sum("logoutMs"), readyMs: sum("readyMs"),
+      lunchOverMs: sum("lunchOverMs"), retardMs: sum("retardMs"), earlyMs: sum("earlyMs"), absMs: sum("absMs"),
+      adherencePct: (() => {
+        let a = 0, p = 0;
+        for (const d of ok) for (const r of (d.rows || [])) if (r.adherenceMs != null && r.plannedMs > 0) { a += r.adherenceMs; p += r.plannedMs; }
+        return p > 0 ? a / p : null;
+      })(),
+      dmtSec: nConnected > 0 ? Math.round((talkMs + wrapMs) / 1000 / nConnected) : null,
+      acwPct: (talkMs + wrapMs) > 0 ? wrapMs / (talkMs + wrapMs) : null,
+      taux: {
+        occupation: pc(sum("traitementMs"), sum("logNetMs")),
+        efficiency: pc(sum("traitementMs"), sum("prodDispoMs")),
+        conge: pc(sum("congeMs"), sum("plannedMs")),
+        pauseCafe: pc(sum("cafeMs"), sum("logNetMs")),
+        retraitAutre: pc(sum("reunionMs") + sum("coachingMs") + sum("briefMs"), sum("logNetMs")),
+        retraitGlobal: pc(sum("reunionMs") + sum("coachingMs") + sum("briefMs") + sum("cafeMs"), sum("logNetMs")),
+        absenteisme: pc(sum("absMs"), sum("plannedMs"))
+      }
+    };
+  }
+  const readyPctOf = (r) => (r.logNetMs > 0 ? r.readyMs / r.logNetMs : null);
+  const adherenceOf = (r) => (r.plannedMs > 0 && r.adherenceMs != null ? r.adherenceMs / r.plannedMs : null);
+
+  function diagnosticOf(r) {
+    if (r.absent) return { label: "Absent", color: C.red };
+    const t = r.taux || {};
+    if (t.absenteisme != null && t.absenteisme >= 0.08) return { label: "Absences à auditer", color: C.red };
+    if (t.retraitGlobal != null && t.retraitGlobal >= 0.20) return { label: "Retraits à auditer", color: C.amber };
+    if (t.efficiency == null || r.logNetMs <= 0) return { label: "Données insuffisantes", color: C.slate };
+    const dmt = r.nConnected > 0 ? Math.round((r.talkMs + r.wrapMs) / 1000 / r.nConnected) : null;
+    const acw = (r.talkMs + r.wrapMs) > 0 ? r.wrapMs / (r.talkMs + r.wrapMs) : null;
+    if ((dmt != null && dmt >= 900) || (acw != null && acw >= 0.35)) return { label: "DMT / ACW élevé", color: C.violet };
+    const rp = readyPctOf(r);
+    if (rp != null && rp >= 0.40 && t.efficiency < 0.70) return { label: "Sous-utilisé / Ready élevé", color: C.cyan };
+    if (t.efficiency >= TARGETS.efficiency) return { label: "Performant", color: C.green };
+    return { label: "Standard", color: C.slate };
+  }
+
+  /* ── Chargement ApexCharts (CDN, à la demande) ── */
+  function loadApex() {
+    if (S.apexOk === true) return Promise.resolve(true);
+    if (S.apexOk === false) return Promise.resolve(false);
+    return new Promise((res) => {
+      if (window.ApexCharts) { S.apexOk = true; return res(true); }
+      const s = document.createElement("script");
+      s.src = "https://cdn.jsdelivr.net/npm/apexcharts@3.54.1/dist/apexcharts.min.js";
+      s.onload = () => { S.apexOk = true; res(true); };
+      s.onerror = () => { S.apexOk = false; res(false); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* ── CSS du module (scopé effi-*) ── */
+  function injectCss() {
+    if (document.getElementById("eff-css")) return;
+    const st = document.createElement("style");
+    st.id = "eff-css";
+    st.textContent = `
+.eff-root { --eff-border:${C.border}; font-family:Inter,"Segoe UI",system-ui,sans-serif; background:${C.bg}; border-radius:16px; padding:14px; min-height:400px; position:relative; }
+.eff-root, .eff-root * { box-sizing:border-box; }
+.eff-num { font-variant-numeric: tabular-nums; }
+.eff-toolbar { display:flex; flex-wrap:wrap; gap:10px; align-items:center; background:#fff; border:1px solid var(--eff-border); border-radius:14px; padding:10px 14px; margin-bottom:12px; }
+.eff-toolbar label { font-size:12px; font-weight:600; color:#475569; margin-right:4px; }
+.eff-inp { border:1px solid var(--eff-border); border-radius:10px; padding:7px 10px; font-size:13px; background:#fff; color:${C.ink}; font-variant-numeric:tabular-nums; }
+.eff-inp:focus { outline:2px solid ${C.soft}; border-color:${C.primary}; }
+.eff-btn { border:1px solid var(--eff-border); background:#fff; color:#334155; border-radius:10px; padding:7px 14px; font-size:13px; font-weight:600; cursor:pointer; }
+.eff-btn:hover { background:${C.soft}; color:${C.primary}; }
+.eff-status { font-size:12px; font-weight:600; margin-left:auto; display:flex; align-items:center; gap:6px; }
+.eff-status.ok { color:${C.green}; } .eff-status.err { color:${C.red}; }
+.eff-dot { width:8px; height:8px; border-radius:50%; background:currentColor; display:inline-block; }
+.eff-banner { border-radius:12px; padding:14px 18px; font-size:13px; font-weight:600; margin-bottom:12px; }
+.eff-banner.err { background:#FEF2F2; border:1px solid #FECACA; color:#B91C1C; }
+.eff-banner.empty { background:#FFFBEB; border:1px solid #FDE68A; color:#92400E; }
+.eff-cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(168px,1fr)); gap:10px; margin-bottom:12px; }
+.eff-card { background:#fff; border:1px solid var(--eff-border); border-radius:14px; padding:12px 14px; box-shadow:0 1px 2px rgba(15,23,42,.04); }
+.eff-card .t { font-size:11px; font-weight:700; color:#64748B; text-transform:uppercase; letter-spacing:.03em; display:flex; align-items:center; gap:6px; }
+.eff-card .t svg { width:13px; height:13px; }
+.eff-card .v { font-size:22px; font-weight:800; color:${C.ink}; margin-top:4px; }
+.eff-card .sub { font-size:11px; color:#94A3B8; margin-top:2px; font-variant-numeric:tabular-nums; }
+.eff-badge { display:inline-block; font-size:10px; font-weight:700; border-radius:999px; padding:2px 8px; margin-top:6px; }
+.eff-ctx { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; margin-bottom:12px; }
+.eff-ctx .eff-card .v { font-size:17px; }
+.eff-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:12px; margin-bottom:12px; }
+.eff-panel { background:#fff; border:1px solid var(--eff-border); border-radius:14px; padding:12px 14px; box-shadow:0 1px 2px rgba(15,23,42,.04); }
+.eff-panel h3 { font-size:13px; font-weight:700; color:${C.ink}; margin:0 0 6px; }
+.eff-panel .hint { font-size:11px; color:#94A3B8; margin-bottom:4px; }
+.eff-chart { width:100%; }
+.eff-tablewrap { background:#fff; border:1px solid var(--eff-border); border-radius:14px; padding:12px 14px; overflow-x:auto; }
+.eff-table { width:100%; border-collapse:collapse; font-size:12px; color:${C.ink}; }
+.eff-table th { position:sticky; top:0; background:#F8FAFC; font-size:11px; color:#475569; text-align:right; padding:7px 8px; border-bottom:1px solid var(--eff-border); cursor:pointer; user-select:none; white-space:nowrap; }
+.eff-table th:first-child, .eff-table td:first-child { text-align:left; }
+.eff-table td { padding:6px 8px; border-bottom:1px solid #F1F5F9; text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.eff-table tbody tr { cursor:pointer; }
+.eff-table tbody tr:hover { background:${C.soft}; }
+.eff-table tbody tr.eff-sel { background:#EFF6FF; outline:2px solid ${C.primary}; outline-offset:-2px; }
+.eff-bar { display:inline-block; vertical-align:middle; width:56px; height:6px; border-radius:4px; background:#EEF2F7; margin-left:6px; overflow:hidden; }
+.eff-bar i { display:block; height:100%; border-radius:4px; }
+.eff-diag { display:inline-block; font-size:10px; font-weight:700; border-radius:999px; padding:2px 8px; color:#fff; }
+.eff-link { font-size:12px; color:${C.primary}; text-decoration:none; font-weight:600; }
+.eff-link:hover { text-decoration:underline; }
+.eff-overlay { position:absolute; inset:0; z-index:5; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; background:rgba(246,248,251,.6); backdrop-filter:blur(3px); border-radius:16px; }
+.eff-overlay.hidden { display:none; }
+.eff-spin { display:flex; gap:10px; }
+.eff-spin i { width:14px; height:14px; border-radius:50%; background:${C.primary}; animation:effb 1.1s infinite ease-in-out; }
+.eff-spin i:nth-child(2) { animation-delay:.15s; background:${C.green}; }
+.eff-spin i:nth-child(3) { animation-delay:.3s; background:${C.amber}; }
+@keyframes effb { 0%,80%,100% { transform:scale(.6); opacity:.4; } 40% { transform:scale(1.15); opacity:1; } }
+.eff-overlay .lbl { font-size:13px; font-weight:700; color:#334155; }
+@media (max-width:760px){ .eff-grid { grid-template-columns:1fr; } }
+`;
+    document.head.appendChild(st);
+  }
+
+  /* ── Rendu du squelette ── */
+  function skeleton() {
+    const periodOpts = [
+      ["today", "Aujourd'hui"], ["yesterday", "Hier"], ["d7", "7 derniers jours"],
+      ["week", "Cette semaine"], ["month", "Ce mois"], ["custom", "Date précise"]
+    ];
+    return `
+<div class="eff-toolbar">
+  <label for="eff-period">Période</label>
+  <select id="eff-period" class="eff-inp">${periodOpts.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>
+  <input id="eff-date" class="eff-inp" type="date" value="${esc(S.date || todayISO())}" />
+  <input id="eff-search" class="eff-inp" type="search" placeholder="Rechercher un agent…" style="min-width:180px" />
+  <button id="eff-reset" class="eff-btn" type="button">Reset</button>
+  <span id="eff-status" class="eff-status"></span>
+</div>
+<div id="eff-banner"></div>
+<div id="eff-kpis" class="eff-cards"></div>
+<div id="eff-ctx" class="eff-ctx"></div>
+<div id="eff-diagblock" class="eff-panel" style="margin-bottom:12px"></div>
+<div class="eff-grid">
+  <div class="eff-panel" id="eff-gauges"><h3>Jauges — global période</h3><div class="hint">Efficiency · Occupation · Absentéisme</div><div id="eff-g" class="eff-chart"></div></div>
+  <div class="eff-panel" id="eff-donutp"><h3>Répartition des temps hors traitement</h3><div class="hint">Café · Réunion · Coaching · Brief · Panne · Déjeuner · Autres</div><div id="eff-donut" class="eff-chart"></div></div>
+  <div class="eff-panel" id="eff-barp"><h3>Comparatif par agent</h3><div class="hint">Efficiency vs Occupation (tri décroissant)</div><div id="eff-bar" class="eff-chart"></div></div>
+  <div class="eff-panel" id="eff-areap"><h3>Évolution dans le temps</h3><div class="hint">Efficiency / Occupation par jour</div><div id="eff-area" class="eff-chart"></div></div>
+  <div class="eff-panel" id="eff-absp"><h3>Décomposition Absentéisme &amp; Retraits</h3><div class="hint">Retards · Dépassement déjeuner · Départ anticipé · Absence totale</div><div id="eff-abs" class="eff-chart"></div></div>
+</div>
+<div class="eff-tablewrap">
+  <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
+    <h3 style="font-size:13px;font-weight:700;margin:0">Détail par agent</h3>
+    <a class="eff-link" href="#audit">Manqués agent → onglet Audit (8. Audit manqués agent)</a>
+  </div>
+  <div id="eff-table"></div>
+</div>
+<div id="eff-overlay" class="eff-overlay hidden"><div class="eff-spin"><i></i><i></i><i></i></div><div class="lbl">Calcul serveur en cours…</div></div>`;
+  }
+
+  /* ── Fetch serveur ── */
+  async function fetchCompute() {
+    const p = new URLSearchParams({ date: S.date, days: String(S.days) });
+    const r = await fetch(`/api/effisciency/compute?${p}`, { headers: { Accept: "application/json" } });
+    let j = null;
+    try { j = await r.json(); } catch (e) { /* corps non JSON */ }
+    if (!r.ok || !j || j.error) {
+      const err = new Error((j && j.error) || `HTTP ${r.status}`);
+      err.code = (j && j.error) || "http_" + r.status;
+      throw err;
+    }
+    return j;
+  }
+
+  const ERR_LABELS = {
+    no_planning_parsed: "Base de planning indisponible (vcc_planning_parsed) — réessayez plus tard.",
+    bad_date: "Date invalide.",
+    http_503: "Serveur de calcul indisponible — réessayez plus tard.",
+    http_404: "Aucune donnée pour cette période.",
+    network: "Réseau indisponible — impossible de joindre le serveur de calcul."
+  };
+
+  async function load() {
+    if (S.loading) return;
+    S.loading = true;
+    const root = $("#eff-root"), ov = $("#eff-overlay"), bn = $("#eff-banner"), st = $("#eff-status");
+    if (ov) ov.classList.remove("hidden");
+    if (bn) bn.innerHTML = "";
+    if (bn) bn.innerHTML = "";
+    if (st) { st.className = "eff-status"; st.textContent = "Calcul serveur…"; }
+    try {
+      const j = await fetchCompute();
+      S.data = j;
+      render();
+      if (st) { st.className = "eff-status ok"; st.innerHTML = `<span class="eff-dot"></span> Synchronisé · calculs serveur`; }
+    } catch (e) {
+      S.data = null;
+      clearCharts();
+      if ($("#eff-kpis")) $("#eff-kpis").innerHTML = "";
+      if ($("#eff-ctx")) $("#eff-ctx").innerHTML = "";
+      if ($("#eff-diagblock")) $("#eff-diagblock").innerHTML = "";
+      if ($("#eff-table")) $("#eff-table").innerHTML = "";
+      const label = ERR_LABELS[e.code] || ERR_LABELS[e.message] || `Erreur serveur (${e.code || e.message}).`;
+      if (bn) bn.innerHTML = `<div class="eff-banner err">⚠ ${esc(label)}</div>`;
+      if (st) { st.className = "eff-status err"; st.innerHTML = `<span class="eff-dot"></span> Erreur serveur`; }
+    } finally {
+      S.loading = false;
+      if (ov) ov.classList.add("hidden");
+    }
+  }
+
+  /* ── Rendu complet ── */
+  async function render() {
+    const j = S.data;
+    const bn = $("#eff-banner");
+    if (!j || !Array.isArray(j.series)) return;
+    const usable = j.series.filter(d => d && d.global && !d.error);
+    if (!usable.length) {
+      clearCharts();
+      $("#eff-kpis").innerHTML = ""; $("#eff-ctx").innerHTML = ""; $("#eff-diagblock").innerHTML = ""; $("#eff-table").innerHTML = "";
+      const errs = j.series.filter(d => d && d.error).map(d => frDate(d.date));
+      if (bn) bn.innerHTML = `<div class="eff-banner empty">ℹ Aucune donnée Timelines pour ${errs.length ? esc(errs.join(", ")) : "cette période"} — les données ne sont pas (encore) dans la base.</div>`;
+      return;
+    }
+    if (bn) bn.innerHTML = "";
+    const g = aggregate(j.series);
+    renderKpis(g);
+    renderCtx(g);
+    renderDiagBlock(g);
+    renderTable(g);
+    await renderCharts(j, g);
+  }
+
+  function deltaBadge(key, val) {
+    const tgt = TARGETS[key];
+    if (tgt == null || val == null || !isFinite(val)) return "";
+    const d = val - tgt;
+    const good = key === "absenteisme" || key === "pauseCafe" || key === "retraitGlobal" || key === "retraitAutre" ? d <= 0 : d >= 0;
+    const bg = good ? "#ECFDF5" : "#FEF2F2", col = good ? "#047857" : "#B91C1C";
+    return `<span class="eff-badge" style="background:${bg};color:${col}">${ptsTxt(d)} vs cible</span>`;
+  }
+
+  function renderKpis(g) {
+    const t = g.taux || {};
+    $("#eff-kpis").innerHTML = KPI_META.map((m) => {
+      const v = t[m.key];
+      let sub = "—";
+      if (m.key === "occupation" || m.key === "efficiency") sub = `${fmtDur(g.traitementMs)} / ${fmtDur(m.key === "occupation" ? g.logNetMs : g.prodDispoMs)}`;
+      else if (m.key === "conge") sub = `${fmtDur(g.congeMs)} / ${fmtDur(g.plannedMs)}`;
+      else if (m.key === "pauseCafe") sub = `${fmtDur(g.cafeMs)} / ${fmtDur(g.logNetMs)}`;
+      else if (m.key === "retraitAutre") sub = `${fmtDur(g.reunionMs + g.coachingMs + g.briefMs)} / ${fmtDur(g.logNetMs)}`;
+      else if (m.key === "retraitGlobal") sub = `${fmtDur(g.reunionMs + g.coachingMs + g.briefMs + g.cafeMs)} / ${fmtDur(g.logNetMs)}`;
+      else if (m.key === "absenteisme") sub = `${fmtDur(g.absMs)} / ${fmtDur(g.plannedMs)}`;
+      const col = v == null ? C.slate : m.color;
+      return `<div class="eff-card">
+        <div class="t"><svg viewBox="0 0 24 24" fill="none" stroke="${col}" stroke-width="2" stroke-linecap="round"><path d="${m.icon}"/></svg>${m.label}</div>
+        <div class="v eff-num" style="color:${col}">${pctTxt(v)}</div>
+        <div class="sub">${sub}</div>
+        ${deltaBadge(m.key, v)}
+      </div>`;
+    }).join("");
+  }
+
+  function renderCtx(g) {
+    const cells = [
+      { v: g.adherencePct, k: "adherence" },
+      { v: g.logNetMs > 0 ? g.readyMs / g.logNetMs : null, k: "ready" },
+      { v: g.dmtSec != null ? g.dmtSec * 1000 : null, k: "dmt", dur: true },
+      { v: g.acwPct, k: "acw" }
+    ];
+    $("#eff-ctx").innerHTML = CONTEXT_META.map((m, i) => {
+      const c = cells[i];
+      let val, sub = "";
+      if (m.fmt === "pct") { val = pctTxt(c.v); sub = c.k === "adherence" ? "présence dans le shift planifié" : c.k === "acw" ? "wrap / (talk + wrap)" : "Ready / H_log_net"; }
+      else { val = c.v != null ? fmtDur(c.v) : "N/A"; sub = "Temps de traitement / nb contacts"; }
+      return `<div class="eff-card"><div class="t">${m.label}</div><div class="v eff-num">${val}</div><div class="sub">${sub}</div></div>`;
+    }).join("");
+  }
+
+  function renderDiagBlock(g) {
+    const rows = (g.rowsCount ? S.data.series.filter(d => d && d.rows).flatMap(d => d.rows) : []);
+    if (!rows.length) { $("#eff-diagblock").innerHTML = ""; return; }
+    const counts = {};
+    for (const r of rows) { const d = diagnosticOf(r); counts[d.label] = (counts[d.label] || 0) + 1; }
+    const order = ["Performant", "Standard", "Sous-utilisé / Ready élevé", "DMT / ACW élevé", "Retraits à auditer", "Absences à auditer", "Absent", "Données insuffisantes"];
+    $("#eff-diagblock").innerHTML = `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+      <h3 style="font-size:13px;font-weight:700;margin:0">Diagnostic rapide</h3>
+      ${order.filter(l => counts[l]).map(l => {
+      let col = C.slate;
+      for (const r of rows) { const dd = diagnosticOf(r); if (dd.label === l) { col = dd.color; break; } }
+      return `<span class="eff-diag" style="background:${col}">${l} · ${counts[l]}</span>`;
+    }).join("")}
+    </div>`;
+  }
+
+  /* ── Tableau détaillé ── */
+  const TAUX_COLS = [
+    { k: "occupation", l: "Occupation" }, { k: "efficiency", l: "Efficiency" }, { k: "conge", l: "Congé" },
+    { k: "pauseCafe", l: "Pause café" }, { k: "retraitAutre", l: "Retrait autre" }, { k: "retraitGlobal", l: "Retrait global" }, { k: "absenteisme", l: "Absentéisme" }
+  ];
+  function effRowsFlat() {
+    if (!S.data) return [];
+    return S.data.series.filter(d => d && d.rows).flatMap(d => d.rows.map(r => Object.assign({ _date: d.date }, r)));
+  }
+  function sortedRows() {
+    let rows = effRowsFlat();
+    if (S.search) {
+      const q = S.search.toLowerCase();
+      rows = rows.filter(r => String(r.name || "").toLowerCase().includes(q) || String(r.wd || "").toLowerCase().includes(q));
+    }
+    if (S.selAgent) rows = rows.filter(r => r.nice === S.selAgent);
+    const k = S.sortKey, dir = S.sortDir;
+    rows.sort((a, b) => {
+      let va, vb;
+      if (TAUX_COLS.some(c => c.k === k)) { va = a.taux ? a.taux[k] : null; vb = b.taux ? b.taux[k] : null; }
+      else { va = a[k]; vb = b[k]; }
+      if (va == null && vb == null) return 0;
+      if (va == null) return 1;
+      if (vb == null) return -1;
+      if (typeof va === "string") return va.localeCompare(vb) * dir;
+      return (va - vb) * dir;
+    });
+    return rows;
+  }
+  function tauxCell(v, color) {
+    if (v == null || !isFinite(v)) return `<span class="eff-num" style="color:#94A3B8">N/A</span>`;
+    const w = Math.max(0, Math.min(100, v * 100));
+    return `<span class="eff-num">${(v * 100).toFixed(1).replace(".", ",")}%</span><span class="eff-bar"><i style="width:${w}%;background:${color}"></i></span>`;
+  }
+  function renderTable() {
+    const rows = sortedRows();
+    const th = (k, l) => `<th data-k="${k}">${l}${S.sortKey === k ? (S.sortDir < 0 ? " ▼" : " ▲") : ""}</th>`;
+    let html = `<table class="eff-table"><thead><tr>
+      ${th("name", "Agent")}${th("_date", "Date")}${th("plannedMs", "Planifié")}${th("logNetMs", "H_log_net")}${th("prodDispoMs", "H_prod_dispo")}${th("traitementMs", "Traitement")}
+      ${TAUX_COLS.map(c => th(c.k, c.l)).join("")}${th("dmtSec", "DMT (s)")}${th("acwPct", "ACW %")}${th("_diag", "Diagnostic")}
+    </tr></thead><tbody>`;
+    for (const r of rows) {
+      const d = diagnosticOf(r);
+      const dmt = r.nConnected > 0 ? Math.round((r.talkMs + r.wrapMs) / 1000 / r.nConnected) : null;
+      const acw = (r.talkMs + r.wrapMs) > 0 ? r.wrapMs / (r.talkMs + r.wrapMs) : null;
+      const t = r.taux || {};
+      html += `<tr data-nice="${esc(r.nice)}" class="${S.selAgent === r.nice ? "eff-sel" : ""}">
+        <td><strong>${esc(r.name)}</strong>${r.absent ? ' <span class="eff-diag" style="background:' + C.red + '">Absent</span>' : ""}</td>
+        <td>${esc(frDate(r._date))}</td>
+        <td>${fmtDur(r.plannedMs)}</td><td>${fmtDur(r.logNetMs)}</td><td>${fmtDur(r.prodDispoMs)}</td><td>${fmtDur(r.traitementMs)}</td>
+        <td>${tauxCell(t.occupation, C.primary)}</td><td>${tauxCell(t.efficiency, C.green)}</td><td>${tauxCell(t.conge, C.cyan)}</td>
+        <td>${tauxCell(t.pauseCafe, C.amber)}</td><td>${tauxCell(t.retraitAutre, C.violet)}</td><td>${tauxCell(t.retraitGlobal, "#6366F1")}</td><td>${tauxCell(t.absenteisme, C.red)}</td>
+        <td>${dmt != null ? `<span class="eff-num">${dmt}</span>` : '<span style="color:#94A3B8">N/A</span>'}</td>
+        <td>${acw != null ? `<span class="eff-num">${(acw * 100).toFixed(1).replace(".", ",")}%</span>` : '<span style="color:#94A3B8">N/A</span>'}</td>
+        <td><span class="eff-diag" style="background:${d.color}">${d.label}</span></td>
+      </tr>`;
+    }
+    if (!rows.length) html += `<tr><td colspan="16" style="text-align:center;color:#94A3B8;padding:18px">Aucun agent — ${S.search ? "recherche sans résultat" : "aucune donnée pour la période"}</td></tr>`;
+    html += `</tbody></table>`;
+    $("#eff-table").innerHTML = html;
+    $("#eff-table").querySelectorAll("th[data-k]").forEach((el) => {
+      el.onclick = () => {
+        const k = el.dataset.k;
+        if (S.sortKey === k) S.sortDir = -S.sortDir;
+        else { S.sortKey = k; S.sortDir = (["name", "_date", "_diag"].includes(k) ? 1 : -1); }
+        renderTable();
+      };
+    });
+    $("#eff-table").querySelectorAll("tbody tr[data-nice]").forEach((el) => {
+      el.onclick = () => {
+        S.selAgent = S.selAgent === el.dataset.nice ? null : el.dataset.nice;
+        renderTable();
+      };
+    });
+  }
+
+  /* ── Graphiques ApexCharts ── */
+  function clearCharts() {
+    for (const k of Object.keys(S.charts)) { try { S.charts[k].destroy(); } catch (e) {} delete S.charts[k]; }
+  }
+  const baseChart = (opts) => Object.assign({ chart: { fontFamily: "Inter, Segoe UI, sans-serif", foreColor: "#334155", toolbar: { show: false }, animations: { duration: 350 } }, dataLabels: { enabled: false }, legend: { fontSize: "12px" }, tooltip: { style: { fontSize: "12px" } } }, opts);
+
+  async function renderCharts(j, g) {
+    const ok = await loadApex();
+    if (!ok) {
+      const p = $("#eff-gauges");
+      if (p) p.insertAdjacentHTML("beforeend", `<div class="hint" style="color:#B91C1C">Graphiques indisponibles (CDN ApexCharts inaccessible) — les KPIs et le tableau restent calculés serveur.</div>`);
+      return;
+    }
+    clearCharts();
+    const t = g.taux || {};
+    const val = (v) => (v == null || !isFinite(v)) ? 0 : Math.round(v * 1000) / 10;
+
+    /* Jauges radiales */
+    const gg = document.getElementById("eff-g");
+    gg.innerHTML = "";
+    S.charts.gauge = new ApexCharts(gg, baseChart({
+      chart: Object.assign({ type: "radialBar", height: 300, sparkline: { enabled: true } }),
+      series: [val(t.efficiency), val(t.occupation), val(t.absenteisme)],
+      labels: ["Efficiency", "Occupation", "Absentéisme"],
+      colors: [C.green, C.primary, C.red],
+      plotOptions: {
+        radialBar: {
+          offsetY: -8, hollow: { size: "38%" },
+          dataLabels: {
+            name: { fontSize: "12px", offsetY: 18 }, value: { fontSize: "16px", fontWeight: 700, offsetY: -14, formatter: (v) => v.toFixed(1).replace(".", ",") + " %" },
+            total: { show: false }
+          },
+          track: { background: "#EEF2F7" }
+        }
+      },
+      legend: { show: true, position: "bottom", fontSize: "12px" }
+    }));
+    S.charts.gauge.render();
+
+    /* Donut hors-traitement */
+    const gd = document.getElementById("eff-donut");
+    gd.innerHTML = "";
+    const donutSeries = [g.cafeMs, g.reunionMs, g.coachingMs, g.briefMs, g.panneMs, g.lunchMs, g.autresMs];
+    const donutLabels = ["Pause café", "Réunion", "Coaching", "Brief", "Panne", "Déjeuner", "Autres"];
+    S.charts.donut = new ApexCharts(gd, baseChart({
+      chart: Object.assign({ type: "donut", height: 300 }),
+      series: donutSeries,
+      labels: donutLabels,
+      colors: [C.amber, C.violet, "#6366F1", "#F97316", C.red, C.cyan, C.slate],
+      stroke: { width: 1, colors: ["#fff"] },
+      plotOptions: { pie: { donut: { size: "62%", labels: { show: true, name: { fontSize: "12px" }, value: { fontSize: "14px", fontWeight: 700, formatter: (v) => fmtDur(Number(v)) }, total: { show: true, label: "Total", fontSize: "12px", formatter: (w) => fmtDur(w.globals.series.reduce((a, b) => a + (b || 0), 0)) } } } } },
+      tooltip: { y: { formatter: (v) => fmtDur(v) } },
+      legend: { position: "bottom", fontSize: "11px" }
+    }));
+    S.charts.donut.render();
+
+    /* Barres horizontales : efficiency vs occupation par agent */
+    const rows = effRowsFlat().filter(r => r.logNetMs > 0);
+    const top = rows.map(r => ({ name: r.name, eff: r.taux ? r.taux.efficiency : null, occ: r.taux ? r.taux.occupation : null }))
+      .filter(r => r.eff != null || r.occ != null)
+      .sort((a, b) => ((b.eff || 0) - (a.eff || 0))).slice(0, 15);
+    const gb = document.getElementById("eff-bar");
+    gb.innerHTML = "";
+    if (top.length) {
+      S.charts.bar = new ApexCharts(gb, baseChart({
+        chart: Object.assign({ type: "bar", height: Math.max(240, top.length * 26), stacked: false }),
+        plotOptions: { bar: { horizontal: true, borderRadius: 4, barHeight: "62%" } },
+        series: [
+          { name: "Efficiency", data: top.map(r => val(r.eff)) },
+          { name: "Occupation", data: top.map(r => val(r.occ)) }
+        ],
+        xaxis: { categories: top.map(r => r.name), tickAmount: 5, labels: { formatter: (v) => v + " %" } },
+        colors: [C.green, C.primary],
+        fill: { opacity: 0.9 },
+        tooltip: { y: { formatter: (v) => (v == null ? "N/A" : String(v).replace(".", ",") + " %") } },
+        legend: { position: "top" }
+      }));
+      S.charts.bar.render();
+    } else gb.innerHTML = `<div class="hint">Aucun agent avec du temps logué sur la période.</div>`;
+
+    /* Évolution temporelle (≥ 2 jours) */
+    const ga = document.getElementById("eff-area");
+    ga.innerHTML = "";
+    const days = j.series.filter(d => d && d.global && !d.error);
+    if (days.length >= 2) {
+      const perDay = days.map(d => {
+        const tg = d.global.taux || {};
+        return { date: d.date, eff: val(tg.efficiency), occ: val(tg.occupation) };
+      });
+      S.charts.area = new ApexCharts(ga, baseChart({
+        chart: Object.assign({ type: "area", height: 280 }),
+        series: [
+          { name: "Efficiency", data: perDay.map(x => x.eff) },
+          { name: "Occupation", data: perDay.map(x => x.occ) }
+        ],
+        xaxis: { categories: perDay.map(x => frDate(x.date).slice(0, 5)) },
+        yaxis: { labels: { formatter: (v) => v + " %" }, min: 0 },
+        colors: [C.green, C.primary],
+        stroke: { curve: "smooth", width: 2.5 },
+        fill: { type: "gradient", gradient: { shadeIntensity: 0.4, opacityFrom: 0.35, opacityTo: 0.03 } },
+        tooltip: { y: { formatter: (v) => (v == null ? "N/A" : String(v).replace(".", ",") + " %") } },
+        legend: { position: "top" }
+      }));
+      S.charts.area.render();
+    } else {
+      ga.innerHTML = `<div class="hint">Sélectionnez une période de plusieurs jours (ex. « 7 derniers jours ») pour voir l'évolution.</div>`;
+    }
+
+    /* Décomposition absentéisme : par agent (agents concernés uniquement) */
+    const gab = document.getElementById("eff-abs");
+    gab.innerHTML = "";
+    const absRows = rows.filter(r => (r.lunchOverMs || 0) + (r.retardMs || 0) + (r.earlyMs || 0) + (r.absent ? r.plannedMs : 0) > 0)
+      .sort((a, b) => ((b.absent ? b.plannedMs : 0) + (b.lunchOverMs || 0) + (b.retardMs || 0) + (b.earlyMs || 0)) - ((a.absent ? a.plannedMs : 0) + (a.lunchOverMs || 0) + (a.retardMs || 0) + (a.earlyMs || 0)))
+      .slice(0, 12);
+    if (absRows.length) {
+      const ms2min = (ms) => Math.round((ms || 0) / 60000);
+      S.charts.abs = new ApexCharts(gab, baseChart({
+        chart: Object.assign({ type: "bar", height: Math.max(240, absRows.length * 26), stacked: true }),
+        plotOptions: { bar: { horizontal: true, borderRadius: 3, barHeight: "62%" } },
+        series: [
+          { name: "Retards", data: absRows.map(r => ms2min(r.retardMs)) },
+          { name: "Dépassement déjeuner", data: absRows.map(r => ms2min(r.lunchOverMs)) },
+          { name: "Départ anticipé", data: absRows.map(r => ms2min(r.earlyMs)) },
+          { name: "Absence totale", data: absRows.map(r => ms2min(r.absent ? r.plannedMs : 0)) }
+        ],
+        xaxis: { categories: absRows.map(r => r.name), labels: { formatter: (v) => v + " min" } },
+        colors: [C.amber, C.violet, "#F97316", C.red],
+        tooltip: { y: { formatter: (v) => v + " min" } },
+        legend: { position: "bottom", fontSize: "11px" }
+      }));
+      S.charts.abs.render();
+    } else gab.innerHTML = `<div class="hint">Aucun écart d'absentéisme détecté sur la période.</div>`;
+  }
+
+  /* ── Périodes ── */
+  function applyPeriod() {
+    const today = todayISO();
+    if (S.period === "today") { S.date = today; S.days = 1; }
+    else if (S.period === "yesterday") { S.date = addDays(today, -1); S.days = 1; }
+    else if (S.period === "d7") { S.date = today; S.days = 7; }
+    else if (S.period === "week") { S.date = addDays(mondayOf(today), 6); S.days = 7; }
+    else if (S.period === "month") { const d = new Date(today + "T00:00:00Z"); S.date = today; S.days = d.getUTCDate(); }
+    else { S.date = $("#eff-date").value || today; S.days = 1; }
+    const di = $("#eff-date");
+    if (di) di.value = S.date;
+  }
+
+  /* ── Init ── */
+  function init() {
+    if (S.inited) return;
+    const root = document.getElementById("eff-root");
+    if (!root) return;
+    S.inited = true;
+    injectCss();
+    root.classList.add("eff-root");
+    root.innerHTML = skeleton();
+    S.date = todayISO(); S.days = 1; S.period = "today";
+    $("#eff-period").value = "today";
+    $("#eff-period").addEventListener("change", () => { S.period = $("#eff-period").value; applyPeriod(); load(); });
+    $("#eff-date").addEventListener("change", () => {
+      S.period = "custom";
+      $("#eff-period").value = "custom";
+      S.date = $("#eff-date").value || todayISO();
+      load();
+    });
+    let searchTimer = null;
+    $("#eff-search").addEventListener("input", () => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => { S.search = $("#eff-search").value.trim(); if (S.data) renderTable(); }, 150);
+    });
+    $("#eff-reset").addEventListener("click", () => {
+      S.period = "today"; S.date = todayISO(); S.days = 1; S.search = ""; S.selAgent = null; S.sortKey = "efficiency"; S.sortDir = -1;
+      $("#eff-period").value = "today"; $("#eff-date").value = S.date; $("#eff-search").value = "";
+      load();
+    });
+    load();
+  }
+
+  /* Ouverture via l'onglet / le hash (aucune modification de showTab dans index.html) */
+  document.addEventListener("click", (e) => {
+    const b = e.target && e.target.closest && e.target.closest('[data-tab="effisciency"]');
+    if (b) init();
+  });
+  window.addEventListener("hashchange", () => { if (location.hash === "#effisciency") init(); });
+  if (location.hash === "#effisciency") { if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init(); }
+
+  window.EFFISCIENCY = { init, S };
+})();
