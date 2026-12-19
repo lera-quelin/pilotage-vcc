@@ -338,6 +338,10 @@
   .as-dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:4px}.as-dot.on{background:#10b981}.as-dot.off{background:var(--border-strong)}.as-live{font-size:10px;font-weight:600;color:var(--muted)}
   .as-detail td{background:var(--soft)}.as-detailbox{padding:4px 0 8px}.as-detail-cols{display:flex;gap:22px;flex-wrap:wrap;align-items:flex-start}.as-mini{font-size:10px;border-collapse:collapse}.as-mini th{font-size:8.5px;text-transform:uppercase;color:var(--faint);text-align:left;padding:2px 14px 2px 0}.as-mini td{padding:2px 14px 2px 0!important;border:none!important;background:transparent!important}
   .as-detail-live{margin-top:6px;font-size:10.5px;color:var(--info-tx);background:var(--info-bg);border:1px solid var(--info-bd);padding:5px 9px;border-radius:.5rem}
+  /* Expansion assiduité : voile flouté plein écran pendant la reconstruction du
+     tableau — pas de saut visible, fondu entrée/sortie. */
+  .as-freeze{position:fixed;inset:0;z-index:70;display:flex;align-items:center;justify-content:center;gap:.55rem;background:rgba(248,250,252,.38);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);opacity:0;transition:opacity .16s ease;font-size:12px;font-weight:700;color:#475569}
+  .as-freeze.on{opacity:1}
   .as-empty{padding:2.2rem 1rem;text-align:center;color:var(--muted2);font-size:12px}
   .as-grow{display:flex;align-items:center;border-bottom:1px solid var(--border-soft);height:24px}.as-ghead{position:sticky;top:0;z-index:3;background:var(--soft);height:26px;border-bottom:1px solid var(--border)}
   .as-staff{border-collapse:collapse;font-size:11px;min-width:100%}.as-staff th,.as-staff td{border:1px solid var(--border);padding:4px 12px;text-align:center;white-space:nowrap}.as-staff thead th{background:var(--soft);color:var(--muted);font-size:9.5px;text-transform:uppercase;font-weight:800}.as-staff tbody th{text-align:left;font-weight:700;color:var(--text-2)}.as-staff tfoot th,.as-staff tfoot td{background:var(--soft2);font-weight:800;color:var(--text);border-top:2px solid var(--faint)}.as-staff td[data-staff]{cursor:pointer}.as-staff td[data-staff]:hover{background:var(--accent-soft)}
