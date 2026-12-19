@@ -133,6 +133,14 @@ const agents = [
   const m2 = (j2.manques || [])[0] || {};
   check('Repli archives anciennes : label « Rejeté » → rejA (sans statut brut)', m2.rejA === 1 && m2.nrA === 0, JSON.stringify({ rejA: m2.rejA, nrA: m2.nrA }));
 
+  /* Fenêtre paramétrable (mode période côté dashboard) : days=20 et cap à 31 */
+  r = await worker.fetch(req('GET', '/api/audit/recurrences?date=' + iso + '&days=20'), env);
+  const j3 = await r.json();
+  check('recurrences days=20 → fenêtre de 20 jours', r.status === 200 && Array.isArray(j3.window) && j3.window.length === 20, JSON.stringify({ status: r.status, w: j3.window && j3.window.length }));
+  r = await worker.fetch(req('GET', '/api/audit/recurrences?date=' + iso + '&days=99'), env);
+  const j4 = await r.json();
+  check('recurrences days=99 → plafonné à 31 jours', r.status === 200 && Array.isArray(j4.window) && j4.window.length === 31 && j4.days === 31, JSON.stringify({ days: j4.days, w: j4.window && j4.window.length }));
+
   console.log(fails === 0 ? '\nTOUS LES TESTS RECURRENCES PASSENT' : `\n${fails} ÉCHEC(S)`);
   process.exit(fails === 0 ? 0 : 1);
 })().catch((e) => { console.error('ERREUR TEST', e); process.exit(1); });

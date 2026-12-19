@@ -180,12 +180,14 @@
   function skeleton() {
     const periodOpts = [
       ["today", "Aujourd'hui"], ["yesterday", "Hier"], ["d7", "7 derniers jours"],
-      ["week", "Cette semaine"], ["month", "Ce mois"], ["custom", "Date précise"]
+      ["week", "Cette semaine"], ["month", "Ce mois"], ["custom", "Date précise"],
+      ["range", "Personnalisé (du - au)"]
     ];
     return `
 <div class="eff-toolbar">
   <label for="eff-period">Période</label>
   <select id="eff-period" class="eff-inp">${periodOpts.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>
+  <input id="eff-from" class="eff-inp" type="date" style="display:none" title="Début de période" />
   <input id="eff-date" class="eff-inp" type="date" value="${esc(S.date || todayISO())}" />
   <input id="eff-search" class="eff-inp" type="search" placeholder="Rechercher un agent…" style="min-width:180px" />
   <button id="eff-reset" class="eff-btn" type="button">Reset</button>
@@ -560,11 +562,20 @@
   /* ── Périodes ── */
   function applyPeriod() {
     const today = todayISO();
+    const fi = $("#eff-from");
+    if (fi) fi.style.display = S.period === "range" ? "" : "none";
     if (S.period === "today") { S.date = today; S.days = 1; }
     else if (S.period === "yesterday") { S.date = addDays(today, -1); S.days = 1; }
     else if (S.period === "d7") { S.date = today; S.days = 7; }
     else if (S.period === "week") { S.date = addDays(mondayOf(today), 6); S.days = 7; }
     else if (S.period === "month") { const d = new Date(today + "T00:00:00Z"); S.date = today; S.days = d.getUTCDate(); }
+    else if (S.period === "range") {
+      let from = (fi && fi.value) || addDays(today, -6);
+      let to = ($("#eff-date").value || today);
+      if (from > to) { const t = from; from = to; to = t; }
+      const len = Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1;
+      S.date = to; S.days = Math.max(1, Math.min(31, len));
+    }
     else { S.date = $("#eff-date").value || today; S.days = 1; }
     const di = $("#eff-date");
     if (di) di.value = S.date;
@@ -583,11 +594,13 @@
     $("#eff-period").value = "today";
     $("#eff-period").addEventListener("change", () => { S.period = $("#eff-period").value; applyPeriod(); load(); });
     $("#eff-date").addEventListener("change", () => {
+      if (S.period === "range") { applyPeriod(); load(); return; }
       S.period = "custom";
       $("#eff-period").value = "custom";
       S.date = $("#eff-date").value || todayISO();
       load();
     });
+    $("#eff-from").addEventListener("change", () => { if (S.period === "range") { applyPeriod(); load(); } });
     let searchTimer = null;
     $("#eff-search").addEventListener("input", () => {
       clearTimeout(searchTimer);
@@ -596,6 +609,7 @@
     $("#eff-reset").addEventListener("click", () => {
       S.period = "today"; S.date = todayISO(); S.days = 1; S.search = ""; S.selAgent = null; S.sortKey = "efficiency"; S.sortDir = -1;
       $("#eff-period").value = "today"; $("#eff-date").value = S.date; $("#eff-search").value = "";
+      const fi = $("#eff-from"); if (fi) { fi.value = ""; fi.style.display = "none"; }
       load();
     });
     load();

@@ -943,7 +943,7 @@ export default {
       const d = url.searchParams.get("date") || auTodayISO();
       if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return json({ error: "bad_date" }, 400, CORS);
       let days = parseInt(url.searchParams.get("days") || "7", 10);
-      if (!Number.isFinite(days) || days < 1) days = 7; if (days > 14) days = 14;
+      if (!Number.isFinite(days) || days < 1) days = 7; if (days > 31) days = 31;
       let parsed = null;
       try { const r = await hubFetch(env, "/kv?key=vcc_planning_parsed"); if (r.ok) parsed = await r.json(); } catch (e) { /* repli KV */ }
       if (!parsed) { try { const raw = await env.STATE_KV.get("vcc_planning_parsed", "text"); if (raw) parsed = JSON.parse(raw); } catch (e) { parsed = null; } }
