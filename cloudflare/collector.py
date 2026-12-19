@@ -3470,6 +3470,8 @@ async def run_session(start_time: float, restore: bool = True):
                             "instance_id": INSTANCE_ID,
                             "competency_skills": COMPETENCIES,
                             "all_skills": sorted(set(list((API_CACHE.get("skills") or {}).keys()) + [s for v in COMPETENCIES.values() for s in v])),
+                            "presence_defs": STATE.get("presence_defs") or [],
+                            "presence_defs_debug": STATE.get("presence_defs_debug"),
                             "server_ts": time.time(),
                             "last_agent_scrape": STATE["last_agent_scrape"],
                             "last_queue_scrape": STATE["last_queue_scrape"],
