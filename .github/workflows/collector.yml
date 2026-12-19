@@ -2,21 +2,52 @@ name: VCC Collector — Temps réel (job long-lived)
 
 on:
   schedule:
-    - cron: '0 */5 * * *'
+    - cron: '0 * * * *'   # déclencheur horaire UTC ; la fenêtre 06:00-22:00 Paris est appliquée par les garde-fous (valable hiver comme été)
   workflow_dispatch: {}
+
+concurrency:
+  group: vcc-collector
+  cancel-in-progress: false
 
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 290
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
 
+      - name: Garde-fou — fenêtre 06:00-22:00 Paris + collector déjà vivant
+        id: guard
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "🖐 Démarrage manuel — garde-fous (fenêtre + verrou) ignorés."
+            exit 0
+          fi
+          H=$(TZ=Europe/Paris date +%H%M)
+          if [ "$H" -lt 0600 ] || [ "$H" -ge 2200 ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "⏰ Hors fenêtre 06:00-22:00 Paris (il est $(TZ=Europe/Paris date +%H:%M)) — rien à lancer."
+            exit 0
+          fi
+          BASE="${{ vars.CLOUDFLARE_API_URL || secrets.CLOUDFLARE_API_URL }}"
+          TS=$(curl -sf --max-time 10 "$BASE/state" | jq -r '.server_ts // 0' 2>/dev/null || echo 0)
+          NOW=$(date +%s)
+          if [ -n "$TS" ] && [ "$TS" != "null" ] && [ "$TS" != "0" ] && [ $((NOW - TS)) -lt 120 ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "🔒 Un collector est déjà vivant (dernier push il y a $((NOW - TS))s) — aucun lancement."
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "✅ Fenêtre 06:00-22:00 Paris OK et aucun collector vivant — lancement."
+          fi
+
       - uses: actions/setup-python@v5
+        if: steps.guard.outputs.run == 'true'
         with:
           python-version: '3.12'
 
       - name: Cache Playwright
+        if: steps.guard.outputs.run == 'true'
         uses: actions/cache@v4
         with:
           path: |
@@ -26,11 +57,13 @@ jobs:
           restore-keys: pw-${{ runner.os }}-
 
       - name: Install dependencies
+        if: steps.guard.outputs.run == 'true'
         run: |
           pip install --cache-dir ~/pip-cache playwright httpx websockets openpyxl
           python -m playwright install chromium --with-deps 2>/dev/null || python -m playwright install-deps && python -m playwright install chromium
 
-      - name: Run collector (4h50, 1s per tick)
+      - name: Run collector (4h55 max, arrêt auto à 22h00 Paris)
+        if: steps.guard.outputs.run == 'true'
         env:
           VONAGE_USER: ${{ vars.VONAGE_USER || secrets.VONAGE_USER }}
           VONAGE_PASS: ${{ vars.VONAGE_PASS || secrets.VONAGE_PASS }}
@@ -38,5 +71,7 @@ jobs:
           PUSH_API_KEY: ${{ vars.PUSH_API_KEY || secrets.PUSH_API_KEY }}
           PRIVATE_REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
           TICK_INTERVAL: '1'
-          MAX_RUNTIME_S: '17400'
+          MAX_RUNTIME_S: '17700'
+          COLLECT_WINDOW_PARIS: '06:00-22:00'
+          COLLECT_FORCE: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
         run: python cloudflare/collector.py

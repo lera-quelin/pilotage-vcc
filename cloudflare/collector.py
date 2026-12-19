@@ -30,6 +30,21 @@ WS_WAKE: asyncio.Event = asyncio.Event()   # réveil instantané des commandes v
 PUSH_KEY = os.environ.get("PUSH_API_KEY") or ""
 TICK_INTERVAL = float(os.environ.get("TICK_INTERVAL", "1"))
 MAX_RUNTIME_S = int(os.environ.get("MAX_RUNTIME_S", "17400"))
+COLLECT_WINDOW_PARIS = os.environ.get("COLLECT_WINDOW_PARIS", "06:00-22:00")   # ⏰ fenêtre de collecte, heure de Paris (le collector démarre ≥ début et s'arrête à la fin)
+
+def _collect_window_paris() -> tuple:
+    """Bornes (début, fin) de la fenêtre de collecte en heure de Paris.
+    Format HH:MM-HH:MM ; hors fenêtre le collector refuse de démarrer et
+    s'arrête automatiquement à la borne de fin (coupure MAX_RUNTIME_S)."""
+    try:
+        a, b = COLLECT_WINDOW_PARIS.split("-")
+        h1, m1 = (int(x) for x in a.split(":"))
+        h2, m2 = (int(x) for x in b.split(":"))
+    except Exception:
+        h1, m1, h2, m2 = 6, 0, 22, 0
+    n = datetime.now(PARIS_TZ)
+    return (n.replace(hour=h1, minute=m1, second=0, microsecond=0),
+            n.replace(hour=h2, minute=m2, second=0, microsecond=0))
 # 🔥 Temps réel : push quasi à chaque tick (limite KV ignorée volontairement)
 PUSH_INTERVAL = float(os.environ.get("PUSH_INTERVAL", "2"))
 # Identité unique de ce processus collector : le DO détecte ainsi deux instances
@@ -2162,6 +2177,68 @@ async def _repair_dmt_yesterday(items) -> None:
     finally:
         _DMT_REPAIR["running"] = False
 
+# ─── Backfill one-shot : cumuls mails Case-SF de journées passées dont l'archive
+# est restée vide (mail_hist absent du snapshot), fournis manuellement par le
+# superviseur. Jamais d'écrasement : si des mails existent déjà dans l'archive,
+# la date est marquée « déjà remplie » et ignorée ; drapeau persistant par date.
+_MAIL_BACKFILL_DATA: dict[str, dict[int, tuple[int, int, int]]] = {
+    "2026-12-17": {
+        8: (0, 110, 110), 9: (2, 124, 124), 10: (0, 141, 141), 11: (0, 167, 167),
+        12: (12, 192, 192), 13: (14, 203, 203), 14: (14, 234, 234), 15: (17, 247, 246),
+        16: (26, 270, 269), 17: (29, 278, 278), 18: (31, 289, 287), 19: (103, 292, 289),
+        20: (118, 304, 301),
+    },
+    "2026-12-18": {
+        8: (37, 158, 101), 9: (55, 160, 103), 10: (73, 168, 110), 11: (78, 198, 140),
+        12: (82, 219, 161), 13: (86, 244, 185), 14: (82, 251, 230), 15: (65, 320, 260),
+        16: (53, 370, 310), 17: (74, 382, 321), 18: (92, 406, 345), 19: (82, 444, 383),
+        20: (46, 501, 440),
+    },
+}
+_MAIL_BACKFILL_FLAG = HERE / "flash_mail_backfill_done.json"
+
+def _backfill_flags() -> dict:
+    try:
+        return json.loads(_MAIL_BACKFILL_FLAG.read_text(encoding="utf-8")) if _MAIL_BACKFILL_FLAG.exists() else {}
+    except Exception:
+        return {}
+
+async def _backfill_mail_hist_once() -> bool:
+    try:
+        flags = _backfill_flags()
+        pending = [d for d in _MAIL_BACKFILL_DATA if not flags.get(d)]
+        if not pending: return True
+        async with httpx.AsyncClient(timeout=15) as c:
+            for date in pending:
+                r = await c.get(f"{WORKER_URL}/day_arch", params={"kind": "flash", "dates": date})
+                day = ((r.json() or {}).get("days") or {}).get(date) if r.status_code == 200 else None
+                if not isinstance(day, dict) or not isinstance(day.get("creneaux"), list):
+                    continue   # pas d'archive flash ce jour : retenté au prochain passage
+                mh = day.get("mail_hist") if isinstance(day.get("mail_hist"), dict) else {}
+                if (mh.get("buckets") or {}):
+                    flags[date] = {"skipped": "deja_rempli"}
+                    _MAIL_BACKFILL_FLAG.write_text(json.dumps(flags, ensure_ascii=False))
+                    log.info("[MAIL-BACKFILL] %s : mails déjà présents dans l'archive, insertion ignorée", date)
+                    continue
+                day["mail_hist"] = {"day": date,
+                                    "buckets": {str(h): {"backlog": b, "recu": rc, "trait": tr} for h, (b, rc, tr) in _MAIL_BACKFILL_DATA[date].items()}}
+                ok = await push_day_arch("flash", date, day)
+                if ok:
+                    flags[date] = {"inserted": True}
+                    _MAIL_BACKFILL_FLAG.write_text(json.dumps(flags, ensure_ascii=False))
+                    log.info("[MAIL-BACKFILL] %s : %d créneaux mails insérés dans l'archive", date, len(_MAIL_BACKFILL_DATA[date]))
+                else:
+                    log.warning("[MAIL-BACKFILL] %s : push KO (retenté)", date)
+        return not [d for d in _MAIL_BACKFILL_DATA if not _backfill_flags().get(d)]
+    except Exception as e:
+        log.warning("[MAIL-BACKFILL] KO: %s", str(e)[:120])
+        return False
+
+async def _backfill_mail_hist_retry() -> None:
+    for _ in range(10):
+        if await _backfill_mail_hist_once(): return
+        await asyncio.sleep(60)
+
 async def fetch_timelines(page, force=False):
     """Identique pilot.py /agent_timelines : chronologies de TOUS les agents du dashboard.
     Filtre LoggedOut sauf entre périodes de travail · pauses (Away ≠ Connexion) en jaune.
@@ -3236,8 +3313,24 @@ async def cmd_ws_loop():
 
 async def main():
     """Boucle externe : si la frame est irrécupérable, on ferme tout et on repart du login."""
+    global MAX_RUNTIME_S
+    force = "--force" in sys.argv or os.environ.get("COLLECT_FORCE") == "1"
+    ws, we = _collect_window_paris()
+    n = datetime.now(PARIS_TZ)
+    if ws <= n < we:
+        MAX_RUNTIME_S = max(60, min(MAX_RUNTIME_S, int((we - n).total_seconds())))
+        log.info("⏰ Fenêtre de collecte %s → %s Paris — arrêt automatique dans %d min",
+                 ws.strftime("%H:%M"), we.strftime("%H:%M"), MAX_RUNTIME_S // 60)
+    elif force:
+        log.info("⏰ Hors fenêtre %s (il est %s) — démarrage manuel forcé, arrêt après %d min",
+                 COLLECT_WINDOW_PARIS, n.strftime("%H:%M"), MAX_RUNTIME_S // 60)
+    else:
+        log.info("⏰ Hors fenêtre de collecte %s Paris (il est %s) — collector arrêté (démarrez avec --force pour ignorer)",
+                 COLLECT_WINDOW_PARIS, n.strftime("%H:%M"))
+        return
     start_time = time.time(); restarts = 0
     ws_task = asyncio.create_task(cmd_ws_loop())
+    asyncio.create_task(_backfill_mail_hist_retry())
     while time.time() - start_time < MAX_RUNTIME_S:
         try:
             await run_session(start_time, restore=(restarts == 0))
