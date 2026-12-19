@@ -617,7 +617,13 @@ function auEffRows(parsed, iso, agents, now, liveStateOf) {
     const absent = !!(r.planned && conn && conn.k === "MISSING");
     const retardMs = (conn && conn.k === "LATE" && conn.delta > 0) ? conn.delta * 1000 : 0;
     const earlyMs = (conn && conn.k === "EARLYOUT" && conn.last != null && refEnd != null) ? Math.max(0, refEnd - conn.last) : 0;
-    const absMs = absent ? plannedMs : Math.min(plannedMs, retardMs + b.lunchOver + earlyMs);
+    /* Absence = heures planifiées non travaillées. Aujourd'hui, l'absence est
+       plafonnée à l'heure courante (« heure d'arrêt ») : un agent absent depuis
+       2 h sur un shift de 8 h compte 2 h d'absence, pas 8 h. Jours passés :
+       absence totale (journée terminée). */
+    const absMs = absent
+      ? ((iso === auTodayISO() && startAbs != null && plannedMs > 0) ? Math.min(plannedMs, Math.max(0, now - startAbs)) : plannedMs)
+      : Math.min(plannedMs, retardMs + b.lunchOver + earlyMs);
     const taux = {
       occupation: pc(traitementMs, logNetMs),
       efficiency: pc(traitementMs, prodDispoMs),
@@ -664,9 +670,16 @@ function auEffGlobal(rows) {
     for (const n of Object.values(r.traitesMail || {})) nTraites += n || 0;
   }
   const pc = (num, den) => (den > 0 ? num / den : null);
+  /* Absentéisme global = Heures d'absences / Heures planifiées (retards +
+     dépassements déjeuner + départs anticipés + absence totale). Compteur
+     binaire également exposé (dueShifts/missingShifts) pour la carte
+     « non connectés » de l'onglet Assiduité. */
+  const dueShifts = rows.filter(r => ["ONTIME", "LATE", "MISSING", "EARLYOUT"].includes(r.connK)).length;
+  const missingShifts = rows.filter(r => r.connK === "MISSING").length;
   return {
     agents: rows.length,
     absents: rows.filter(r => r.absent).length,
+    dueShifts, missingShifts,
     plannedMs, congeMs, logNetMs, prodDispoMs, traitementMs,
     cafeMs, reunionMs, briefMs, coachingMs, panneMs, autresMs, formationMs, lunchMs, logoutMs, readyMs,
     lunchOverMs, retardMs, earlyMs, absMs, adherencePct,
@@ -1054,7 +1067,10 @@ export default {
         try { const r = await hubFetch(env, "/state"); if (r.ok) { const st = await r.json(); const ags = Array.isArray(st.agents) ? st.agents : []; const LA = auBuildLAIndex(parsed.liste_active); liveStateOf = (rec) => { const laNice = rec.laNice || rec.nice; let a = ags.find(x => String(x.agentNumber) === String(laNice)); if (!a) { for (const ag of ags) { const res = auResolveNiceId(ag.name, LA); if (res && String(res) === String(laNice)) { a = ag; break; } } } if (!a) { const s = String(rec.name || ""); const pf = s.includes(",") ? s.split(",")[1].trim() : s.split(/\s+/)[0]; const fn = auNormName(pf); if (fn) a = ags.find(x => auNormName(auStateFirstname(x.name || "")) === fn); } return a ? { state: a.agentState || "", off: auIsOffline(a.agentState) } : null; }; } } catch (e) { /* état live indisponible */ }
       }
       const rows = auAssiduiteRows(parsed, d, agents, Date.now(), liveStateOf, src, tlErr);
-      return json({ date: d, tz: AUDIT_TZ, src, computed_at: Date.now(), rows }, 200, CORS);
+      /* Taux d'absentéisme en temps (Heures absences / Heures planifiées),
+         même moteur que /api/effisciency/compute - affiché iso sur les deux onglets. */
+      const kpi = auEffGlobal(auEffRows(parsed, d, agents, Date.now(), d === today ? liveStateOf : null));
+      return json({ date: d, tz: AUDIT_TZ, src, computed_at: Date.now(), rows, kpi: { absMs: kpi.absMs, plannedMs: kpi.plannedMs, absencePct: kpi.taux.absenteisme, dueShifts: kpi.dueShifts, missingShifts: kpi.missingShifts } }, 200, CORS);
     }
 
     // ─── Onglet Analyse effisciency : 7 taux WFM calculés serveur (affichage iso) ───

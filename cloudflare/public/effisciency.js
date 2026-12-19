@@ -88,6 +88,9 @@
         }
         return due > 0 ? present / due : null;
       })(),
+      /* Compteurs binaires pour la carte « non connectés » de l'onglet Assiduité. */
+      dueShifts: (() => { let n = 0; for (const d of ok) for (const r of (d.rows || [])) if (["ONTIME", "LATE", "MISSING", "EARLYOUT"].includes(r.connK)) n++; return n; })(),
+      missingShifts: (() => { let n = 0; for (const d of ok) for (const r of (d.rows || [])) if (r.connK === "MISSING") n++; return n; })(),
       dmtSec: nTraites > 0 ? Math.round((inTalkMs + inWrapMs) / 1000 / nTraites) : null,
       acwSec: nTraites > 0 ? Math.round(inWrapMs / 1000 / nTraites) : null,
       acwPct: (inTalkMs + inWrapMs) > 0 ? inWrapMs / (inTalkMs + inWrapMs) : null,

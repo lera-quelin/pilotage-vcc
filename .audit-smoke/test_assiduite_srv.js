@@ -133,6 +133,7 @@ const agents = [
   r = await worker.fetch(req('GET', '/api/assiduite/compute?date=' + iso), env);
   j = await r.json();
   check('compute → 200 + tz Antananarivo', r.status === 200 && j.tz === 'Indian/Antananarivo', JSON.stringify(j).slice(0, 120));
+  check('kpi absentéisme en temps exposé (absMs, plannedMs, absencePct, compteurs)', j.kpi && j.kpi.absMs > 0 && j.kpi.plannedMs > 0 && j.kpi.absencePct > 0 && j.kpi.dueShifts === 4 && j.kpi.missingShifts === 1, JSON.stringify(j.kpi));
   check('5 lignes (4 planning + 1 NOPLAN profil sans ligne)', j.rows.length === 5, 'rows=' + j.rows.length);
   const byNice = {};
   j.rows.forEach(row => { byNice[row.nice] = row; });
