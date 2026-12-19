@@ -338,6 +338,10 @@
   .as-dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:4px}.as-dot.on{background:#10b981}.as-dot.off{background:var(--border-strong)}.as-live{font-size:10px;font-weight:600;color:var(--muted)}
   .as-detail td{background:var(--soft)}.as-detailbox{padding:4px 0 8px}.as-detail-cols{display:flex;gap:22px;flex-wrap:wrap;align-items:flex-start}.as-mini{font-size:10px;border-collapse:collapse}.as-mini th{font-size:8.5px;text-transform:uppercase;color:var(--faint);text-align:left;padding:2px 14px 2px 0}.as-mini td{padding:2px 14px 2px 0!important;border:none!important;background:transparent!important}
   .as-detail-live{margin-top:6px;font-size:10.5px;color:var(--info-tx);background:var(--info-bg);border:1px solid var(--info-bd);padding:5px 9px;border-radius:.5rem}
+  /* Expansion assiduité : voile flouté plein écran pendant la reconstruction du
+     tableau — pas de saut visible, fondu entrée/sortie. */
+  .as-freeze{position:fixed;inset:0;z-index:70;display:flex;align-items:center;justify-content:center;gap:.55rem;background:rgba(248,250,252,.38);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);opacity:0;transition:opacity .16s ease;font-size:12px;font-weight:700;color:#475569}
+  .as-freeze.on{opacity:1}
   .as-empty{padding:2.2rem 1rem;text-align:center;color:var(--muted2);font-size:12px}
   .as-grow{display:flex;align-items:center;border-bottom:1px solid var(--border-soft);height:24px}.as-ghead{position:sticky;top:0;z-index:3;background:var(--soft);height:26px;border-bottom:1px solid var(--border)}
   .as-staff{border-collapse:collapse;font-size:11px;min-width:100%}.as-staff th,.as-staff td{border:1px solid var(--border);padding:4px 12px;text-align:center;white-space:nowrap}.as-staff thead th{background:var(--soft);color:var(--muted);font-size:9.5px;text-transform:uppercase;font-weight:800}.as-staff tbody th{text-align:left;font-weight:700;color:var(--text-2)}.as-staff tfoot th,.as-staff tfoot td{background:var(--soft2);font-weight:800;color:var(--text);border-top:2px solid var(--faint)}.as-staff td[data-staff]{cursor:pointer}.as-staff td[data-staff]:hover{background:var(--accent-soft)}
@@ -549,10 +553,8 @@
         <span id="flash-weight-type" class="text-[10px] font-bold px-3 py-1 rounded-xl bg-violet-50 text-violet-700 border border-violet-200"></span>
         <button id="flash-reload" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200" title="Recharger les prévisions depuis flash_qs_prev.json">↻ Prévisions</button>
         <button id="flash-export" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200">⬇ Export</button>
-        <input id="flash-hist-date" type="date" class="text-[10px] font-bold px-2 py-1 rounded-lg bg-white text-slate-700 border border-slate-200" title="Consulter l'historique Flash QS d'une journée passée">
-        <button id="flash-hist-load" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-violet-50 text-violet-700 hover:bg-violet-100 border border-violet-200" title="Afficher l'historique Flash QS de la date choisie (base de données, lecture seule)">🕘 Historique</button>
+        <input id="flash-hist-date" type="date" class="text-[10px] font-bold px-2 py-1 rounded-lg bg-white text-slate-700 border border-slate-200" title="Choisir la date : le Flash QS de ce jour se charge automatiquement (base de données, lecture seule)">
         <button id="flash-hist-live" class="hidden text-[10px] font-bold px-3 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-300">↩ Retour au live</button>
-        <span id="flash-hist-banner" class="hidden text-[10px] font-bold px-3 py-1 rounded-xl bg-violet-50 text-violet-700 border border-violet-200"></span>
         <button id="flash-clear-manual" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-300" title="Effacer toutes les saisies manuelles">🗑 Effacer saisies manuelles</button>
         <button id="flash-reset-all" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-red-600 text-white hover:bg-red-700 border border-red-700" title="RESET COMPLET : efface snapshots + cumuls + cache Worker KV (repart à zéro)">♻️ Reset cumuls</button>
         <button id="flash-undo-clear" class="hidden text-[10px] font-bold px-3 py-1 rounded-lg bg-amber-500 text-white hover:bg-amber-600 border border-amber-600" title="Restaurer les saisies manuelles effacées">↩ Annuler (Undo)</button>
@@ -671,10 +673,8 @@
         <div class="flex-1"></div>
         <button id="perf-refresh" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200">↻ Actualiser</button>
         <button id="perf-export" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200">⬇ Export</button>
-        <input id="perf-hist-date" type="date" class="text-[10px] font-bold px-2 py-1 rounded-lg bg-white text-slate-700 border border-slate-200" title="Consulter la performance d'une journée passée (historisée)">
-        <button id="perf-hist-load" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-violet-50 text-violet-700 hover:bg-violet-100 border border-violet-200" title="Afficher la performance de la date choisie (base de données, lecture seule)">🕘 Historique</button>
+        <input id="perf-hist-date" type="date" class="text-[10px] font-bold px-2 py-1 rounded-lg bg-white text-slate-700 border border-slate-200" title="Choisir la date : la performance de ce jour se charge automatiquement (historisée, lecture seule)">
         <button id="perf-hist-live" class="hidden text-[10px] font-bold px-3 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-300">↩ Retour au live</button>
-        <span id="perf-hist-banner" class="hidden text-[10px] font-bold px-3 py-1 rounded-xl bg-violet-50 text-violet-700 border border-violet-200"></span>
         <span id="perf-updated" class="text-[10px] font-bold px-2 py-1 rounded bg-slate-100 text-slate-500 border border-slate-200"></span>
       </div>
       <!-- Sous-onglets -->
@@ -1776,6 +1776,11 @@ function tlParisKeys(iso) {
 function tlMissingArch(iso) {
   return tlParisKeys(iso).filter(k => !TL_ARCH.has(k) && !TL_ARCH_EMPTY.has(k) && !TL_ARCH_PENDING.has(k));
 }
+/* Archive en cours de récupération pour la journée affichée (manquante OU fetch en vol) */
+function tlArchBusy(iso) {
+  const keys = tlParisKeys(iso);
+  return tlMissingArch(iso).length > 0 || keys.some(k => TL_ARCH_PENDING.has(k));
+}
 async function loadTlArch(iso) {
   const need = tlMissingArch(iso);
   if (!need.length) { if (TL_DATA) renderTimelines(TL_DATA); return; }
@@ -1830,8 +1835,7 @@ async function loadAgentPerf() {
 }
 
 function perfHistPaint() {
-  const b = document.getElementById('perf-hist-banner'), live = document.getElementById('perf-hist-live');
-  if (b) { b.classList.toggle('hidden', !PERF_HIST); if (PERF_HIST) b.textContent = '🕘 Historique ' + PERF_HIST + ' — lecture seule'; }
+  const live = document.getElementById('perf-hist-live');
   if (live) live.classList.toggle('hidden', !PERF_HIST);
   const ref = document.getElementById('perf-refresh'); if (ref) ref.disabled = !!PERF_HIST;
 }
@@ -1847,11 +1851,15 @@ async function perfHistLoad() {
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const j = await res.json();
     const day = (j.days || {})[date];
-    if (!day) { toast('Aucune performance archivée pour le ' + date, 'warn', 4000); if (el) el.innerHTML = ''; return; }
+    if (!day) {
+      toast('Aucune performance archivée pour le ' + date, 'warn', 4000);
+      if (el) el.innerHTML = `<div class="text-[11px] text-slate-400 py-4 text-center">Aucune performance archivée pour le ${esc(date)}</div>`;
+      return;
+    }
     PERF_HIST = date;
     renderAgentPerf(day);
     const upd = document.getElementById('perf-updated');
-    if (upd) upd.textContent = '🕘 historique ' + date;
+    if (upd) upd.textContent = '🕘 Historique — lecture seule';
     perfHistPaint();
     toast('Performance du ' + date + ' (historique, lecture seule)', 'ok', 3000);
   } catch (e) { console.warn(e); toast('Historique perf indisponible : ' + e.message, 'warn', 4000); if (el) el.innerHTML = ''; }
@@ -2042,7 +2050,9 @@ function renderTimelines(data, banner) {
   const skipped = agentsAll.length - agents.length;
   if (!agents.length) {
     const todayStr = new Date().toLocaleDateString('sv-SE');
-    if (TL_DATE < todayStr && tlMissingArch(TL_DATE).length) {
+    if (TL_DATE < todayStr && tlArchBusy(TL_DATE)) {
+      /* Fetch d'archive en cours (ou pas encore lancé) : on garde le spinner
+         jusqu'à ce que les données arrivent — jamais de « Aucun événement » figé. */
       el.innerHTML = TL_SPINNER + 'Recherche dans l\u2019historique…</div>';
       loadTlArch(TL_DATE);
       return;
@@ -2127,8 +2137,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!PERF_DATA) toast('Performance pas encore reçue du collector — nouveau tentatif automatique toutes les 15 s', 'warn', 5000);
     refBtn.disabled = false; refBtn.textContent = t;
   };
-  const phLoad = document.getElementById('perf-hist-load'), phLive = document.getElementById('perf-hist-live');
-  if (phLoad) phLoad.onclick = perfHistLoad;
+  const phLive = document.getElementById('perf-hist-live');
   if (phLive) phLive.onclick = perfHistBack;
   const phDate = document.getElementById('perf-hist-date');
   if (phDate) { phDate.value = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' }); phDate.addEventListener('change', perfHistLoad); }
@@ -2635,6 +2644,7 @@ function renderCompetencies() {
    ════════════════════════════════════════════════════════════════════ */
 let FLASH = null;
 let FLASH_HIST = null;   // date consultée en historique (string) — null = live
+let FLASH_HIST_LOADING = false;   // fetch d'archive en cours : les ticks ne doivent pas écraser les skeletons
 let PREV_DATA = null;          // données prévisions + capacitaire (onglet Prévision)
 let PREV_EDIT = { mode: false, previsions: {}, capacitaire: {} };
 
@@ -2642,7 +2652,7 @@ const FLASH_COLORS = { HYPER:"#10b981", AFR:"#f97316", DRIVE:"#ef4444", SAV:"#8b
 
 async function flashQsLoad() {
   try {
-    if (FLASH_HIST) return;   // consultation historique : le live ne doit pas écraser l'affichage
+    if (FLASH_HIST || FLASH_HIST_LOADING) return;   // consultation historique : le live ne doit pas écraser l'affichage
     if (!STATE.flash_qs) return;
     FLASH = STATE.flash_qs;   // poussé par collector.py via le Worker (/state)
     renderFlashQS();
@@ -2654,6 +2664,8 @@ async function flashHistLoad() {
   const inp = document.getElementById('flash-hist-date');
   const date = inp && inp.value;
   if (!date) { toast('Choisissez une date à consulter', 'warn', 3000); return; }
+  if (date === (FLASH_HIST || null) && FLASH && !FLASH_HIST_LOADING) return;   // déjà affiché
+  FLASH_HIST_LOADING = true;
   const skel = document.getElementById('flash-kpis');
   if (skel) { skel.innerHTML = '<div class="skel skel-kpi"></div>'.repeat(4); }
   const tables = ['flash-volumes', 'flash-deltas', 'flash-saisie', 'flash-kpis-creneaux', 'flash-total-creneaux', 'flash-dmt', 'flash-dmt-creneaux', 'flash-mail-creneaux'];
@@ -2663,13 +2675,20 @@ async function flashHistLoad() {
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const j = await res.json();
     const day = (j.days || {})[date];
-    if (!day || !Array.isArray(day.creneaux)) { toast('Aucun historique Flash QS archivé pour le ' + date, 'warn', 4000); return; }
+    if (!day || !Array.isArray(day.creneaux)) {
+      toast('Aucun historique Flash QS archivé pour le ' + date, 'warn', 4000);
+      const noMsg = `<div class="text-[11px] text-slate-400 py-4 text-center">Aucun historique archivé pour le ${esc(date)}</div>`;
+      if (skel) skel.innerHTML = noMsg;
+      tables.forEach(id => { const t = document.getElementById(id); if (t) t.innerHTML = noMsg; });
+      return;
+    }
     FLASH_HIST = date;
     FLASH = day;
     renderFlashQS();
     flashHistPaint();
     toast('Flash QS du ' + date + ' (historique, lecture seule)', 'ok', 3000);
-  } catch (e) { console.warn(e); toast('Historique Flash QS indisponible : ' + e.message, 'warn', 4000); }
+  } catch (e) { console.warn(e); toast('Historique Flash QS indisponible : ' + e.message, 'warn', 4000); flashHistBack(); }
+  finally { FLASH_HIST_LOADING = false; }
 }
 function flashHistBack() {
   FLASH_HIST = null;
@@ -2678,8 +2697,7 @@ function flashHistBack() {
   flashHistPaint();
 }
 function flashHistPaint() {
-  const b = document.getElementById('flash-hist-banner'), live = document.getElementById('flash-hist-live');
-  if (b) { b.classList.toggle('hidden', !FLASH_HIST); if (FLASH_HIST) b.textContent = '🕘 Historique ' + FLASH_HIST + ' — lecture seule'; }
+  const live = document.getElementById('flash-hist-live');
   if (live) live.classList.toggle('hidden', !FLASH_HIST);
   ['flash-clear-manual', 'flash-reset-all', 'flash-undo-clear', 'flash-reload'].forEach(id => { const x = document.getElementById(id); if (x) x.disabled = !!FLASH_HIST; });
 }
@@ -2895,6 +2913,9 @@ function mailMergedBuckets(day) {
 }
 function renderMailCreneaux() {
   const el = document.getElementById('flash-mail-creneaux'); if (!el) return;
+  /* Fetch d'archive en cours : les skeletons restent affichés, les ticks
+     (toutes les 2 s) ne doivent pas les écraser par les données live. */
+  if (FLASH_HIST_LOADING) return;
   /* Synchronisé avec la date affichée : en consultation historique, les cumuls
      viennent du snapshot archivé du jour (FLASH.mail_hist poussé par le
      collector) ; en live, du flux temps réel STATE.mail_hist. */
@@ -3527,8 +3548,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const btn=document.getElementById('flash-reload');
   if(btn) btn.onclick=async()=>{btn.disabled=true;btn.textContent='…';try{await fetch(API_BASE + '/flash_qs/reload',{method:'POST'});}catch(e){console.warn(e);}await flashQsLoad();await prevLoad();btn.disabled=false;btn.textContent='↻ Prévisions';};
   bindPrevButtons(); bindClearManualButton(); bindResetAllButton();
-  const fhLoad=document.getElementById('flash-hist-load'), fhLive=document.getElementById('flash-hist-live');
-  if (fhLoad) fhLoad.onclick = flashHistLoad;
+  const fhLive=document.getElementById('flash-hist-live');
   if (fhLive) fhLive.onclick = flashHistBack;
   const fhDate=document.getElementById('flash-hist-date');
   if (fhDate) { fhDate.value = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' }); fhDate.addEventListener('change', flashHistLoad); }

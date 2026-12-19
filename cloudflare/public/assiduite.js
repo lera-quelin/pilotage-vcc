@@ -1685,13 +1685,7 @@ function bind() {
     if (b.dataset.sort) { const k = b.dataset.sort; S.sort = { k, d: S.sort.k === k ? -S.sort.d : 1 }; return render(); }
     if (b.dataset.exp) {
       const k = b.dataset.exp, wasOpen = S.expanded.has(k);
-      S.expanded.has(k) ? S.expanded.delete(k) : S.expanded.add(k);
-      render();
-      /* render() reconstruit le tableau (saut vers le haut) : repositionner la
-         ligne cliquée — au top à l'ouverture pour que l'expansion soit visible
-         dessous, position conservée à la fermeture. */
-      const row = document.querySelector('[data-exp="' + (window.CSS && CSS.escape ? CSS.escape(k) : k) + '"]');
-      if (row) { try { row.scrollIntoView({ block: wasOpen ? 'nearest' : 'start' }); } catch (e) { row.scrollIntoView(); } }
+      expandWithFreeze(k, wasOpen);
       return;
     }
     if (b.dataset.chip) { applyQuick(b.dataset.chip); return; }
@@ -1705,6 +1699,44 @@ function bind() {
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeAsModal(); });
 }
 function toggleSet(set, v) { set.has(v) ? set.delete(v) : set.add(v); }
+
+/* ── Expansion avec voile flouté (pas de saut de scroll perceptible) ──
+   render() reconstruit tout le tableau (saut vers le haut) puis la ligne
+   cliquée est repositionnée. Pendant cette reconstruction : un voile flouté
+   plein écran gèle l'affichage (fondu ~160 ms), puis se dissipe une fois la
+   position regagnée — l'œil ne voit jamais le saut. */
+let AS_EXP_BUSY = false;
+function expFreezeEl() {
+  let el = document.getElementById('as-freeze');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'as-freeze';
+    el.className = 'as-freeze';
+    el.innerHTML = '<span class="wait-spin"></span><span></span>';
+    document.body.appendChild(el);
+  }
+  return el;
+}
+function expandWithFreeze(k, wasOpen) {
+  if (AS_EXP_BUSY) return;
+  AS_EXP_BUSY = true;
+  const fz = expFreezeEl();
+  const lbl = fz.querySelectorAll('span')[1];
+  if (lbl) lbl.textContent = wasOpen ? 'Fermeture…' : 'Ouverture…';
+  requestAnimationFrame(() => fz.classList.add('on'));
+  setTimeout(() => {
+    try {
+      S.expanded.has(k) ? S.expanded.delete(k) : S.expanded.add(k);
+      render();
+      /* repositionner la ligne cliquée — au top à l'ouverture pour que
+         l'expansion soit visible dessous, position conservée à la fermeture. */
+      const row = document.querySelector('[data-exp="' + (window.CSS && CSS.escape ? CSS.escape(k) : k) + '"]');
+      if (row) { try { row.scrollIntoView({ block: wasOpen ? 'nearest' : 'start' }); } catch (e) { row.scrollIntoView(); } }
+    } finally {
+      setTimeout(() => { fz.classList.remove('on'); AS_EXP_BUSY = false; }, 80);
+    }
+  }, 170);
+}
 function toast(m, t, d) { if (typeof window.toast === 'function') window.toast(m, t || 'info', d || 4000); else console.log(m); }
 
 function setDate(iso) { S.date = iso; S.expanded.clear(); const el = $('as-date'); if (el) el.value = iso; loadMonth(monthKeyOf(iso)); render(); paintSrv(); fetchAssiduiteCompute(iso, true); }
@@ -2244,6 +2276,18 @@ function exportCSV() {
 }
 
 /* ── Rendu principal ── */
+/* ── Stabilisation du scroll : render() reconstruit main.innerHTML (tick 5 s,
+   calculs serveur…) ce qui recrée le conteneur .as-scroll et remonte en haut.
+   On capture la position (conteneurs internes + page) avant, on la restaure
+   après — l'utilisateur peut scroller pendant les rafraîchissements. */
+function captureScroll(root) {
+  return { list: [...root.querySelectorAll('.as-scroll')].map(e => e.scrollTop), pageY: window.scrollY || 0 };
+}
+function restoreScroll(root, snap) {
+  if (!snap) return;
+  [...root.querySelectorAll('.as-scroll')].forEach((e, i) => { if (snap.list[i] != null) e.scrollTop = snap.list[i]; });
+  if ((window.scrollY || 0) !== snap.pageY && document.body.scrollHeight >= snap.pageY) window.scrollTo(0, snap.pageY);
+}
 function render(light) {
   if (!S.built) return;
   syncTimelines();
@@ -2276,8 +2320,10 @@ function render(light) {
   const list = recs.filter(r => matches(r));
   paintCover(list, iso); paintQuick(recs);
   $('as-count').textContent = `${list.length} / ${recs.length} agents`;
+  const snap = captureScroll(main);
   main.innerHTML = S.view === 'gantt' ? paintGantt(list, iso) : S.view === 'groups' ? paintGroups(list) : S.view === 'lunch' ? paintLunch(list, iso) : paintTable(list, iso);
   if (!recs.some(r => r.segs.length)) main.innerHTML = `<div class="as-empty"><b>Aucune ligne de planning pour le ${longDate(iso)}</b><div class="as-muted">Le fichier chargé couvre : ${[...plan.byDate.keys()].sort().slice(0, 1)} → ${[...plan.byDate.keys()].sort().slice(-1)}</div></div>` + main.innerHTML;
+  restoreScroll(main, snap);
 }
 
 /* ───────────────────────── 12. INITIALISATION ───────────────────────── */
