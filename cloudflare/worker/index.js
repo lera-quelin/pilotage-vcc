@@ -570,14 +570,24 @@ function auEffRows(parsed, iso, agents, now, liveStateOf) {
         if (e.w) { b.ready += d; continue; }
         const c = e.c || "";
         if (c === "blue") {
-          b.talk += d; b.nConnected++;
+          b.talk += d;
+          /* Appels sortants exclus des traités, des compétences et du nb de
+             contacts (DMT/ACW) - même règle que les stats par compétence du
+             collector : un appel sortant n'est pas un contact entrant traité.
+             Le temps reste compté dans talk (production réelle). */
+          if (String(e.dir || "").toLowerCase() === "outbound") continue;
+          b.nConnected++;
           const isMail = (e.m || "") === "Case-SF";
           const q = e.q || (isMail ? "MAIL" : "AUTRE");
           if (isMail) b.qMail[q] = (b.qMail[q] || 0) + 1; else b.qPhone[q] = (b.qPhone[q] || 0) + 1;
           b.qTalk[q] = (b.qTalk[q] || 0) + d;
           continue;
         }
-        if (c === "violet") { b.wrap += d; if (e.q) b.qWrap[e.q] = (b.qWrap[e.q] || 0) + d; continue; }
+        if (c === "violet") {
+          b.wrap += d;
+          if (String(e.dir || "").toLowerCase() !== "outbound" && e.q) b.qWrap[e.q] = (b.qWrap[e.q] || 0) + d;
+          continue;
+        }
         if (c === "cyan") { b.ringing += d; continue; }
         if (c === "rose") { b.unexpected += d; b.nUnexpected++; continue; }
         b.autres += d;
@@ -643,6 +653,16 @@ function auEffGlobal(rows) {
   const dueRows = rows.filter(r => ["ONTIME", "LATE", "MISSING", "EARLYOUT"].includes(r.connK));
   const presentRows = dueRows.filter(r => r.connK !== "MISSING");
   const adherencePct = dueRows.length ? presentRows.length / dueRows.length : null;
+  /* DMT / ACW : calculées sur les temps entrants par compétence (qTalk/qWrap)
+     et le nb de contacts entrants (traités phone + mails) - les appels sortants
+     n'entrent ni dans les traités ni dans la DMT. */
+  let inTalkMs = 0, inWrapMs = 0, nTraites = 0;
+  for (const r of rows) {
+    for (const ms of Object.values(r.qTalkMs || {})) inTalkMs += ms || 0;
+    for (const ms of Object.values(r.qWrapMs || {})) inWrapMs += ms || 0;
+    for (const n of Object.values(r.traitesPhone || {})) nTraites += n || 0;
+    for (const n of Object.values(r.traitesMail || {})) nTraites += n || 0;
+  }
   const pc = (num, den) => (den > 0 ? num / den : null);
   return {
     agents: rows.length,
@@ -650,8 +670,8 @@ function auEffGlobal(rows) {
     plannedMs, congeMs, logNetMs, prodDispoMs, traitementMs,
     cafeMs, reunionMs, briefMs, coachingMs, panneMs, autresMs, formationMs, lunchMs, logoutMs, readyMs,
     lunchOverMs, retardMs, earlyMs, absMs, adherencePct,
-    dmtSec: nConnected > 0 ? Math.round((talkMs + wrapMs) / 1000 / nConnected) : null,
-    acwPct: (talkMs + wrapMs) > 0 ? wrapMs / (talkMs + wrapMs) : null,
+    dmtSec: nTraites > 0 ? Math.round((inTalkMs + inWrapMs) / 1000 / nTraites) : null,
+    acwPct: (inTalkMs + inWrapMs) > 0 ? inWrapMs / (inTalkMs + inWrapMs) : null,
     taux: {
       occupation: pc(traitementMs, logNetMs),
       efficiency: pc(traitementMs, prodDispoMs),
@@ -1310,6 +1330,9 @@ export class StateHub {
     // résultats de commandes. Persistées dans le stockage SQLite du DO.
     this.cmds = []; this.ops = []; this.autoCfg = null;
     this.results = new Map();
+    // Historique mails Case-SF : copie durable du DO (fusionnée à chaque push,
+    // survit aux redémarrages collector ET du DO).
+    this.mailHist = null; this.mailHistRestored = false;
     this.queuesRestored = false;
     // Table SQLite du DO : remplace TOUTES les écritures KV (état, planning,
     // archives Timelines). Limites gratuites : 100k lignes écrites/jour, 5 Go.
@@ -1434,6 +1457,52 @@ export class StateHub {
     // /notify (commande/op écrite) - pas à chaque push, sinon /pull tourne à 2 s.
     for (const ws of this.state.getWebSockets("dash")) { try { ws.send(raw); } catch (e) {} }
   }
+  /* ── Historique mails Case-SF : stocké durablement dans le DO ──
+     Le collector garde son historique en mémoire : un redémarrage repart avec un
+     historique tronqué (seul le créneau courant). Le DO fusionne alors chaque
+     push avec sa copie durable (max des cumuls par créneau, backlog = dernier
+     vu, overrides manuels = valeur entrante) et réinjecte l'historique complet
+     dans l'état diffusé : les créneaux déjà comptés ne sont jamais perdus. */
+  async _restoreMailHist() {
+    if (this.mailHistRestored) return this.mailHist;
+    this.mailHistRestored = true;
+    try {
+      const saved = await this.state.storage.get("mail_hist");
+      if (saved && typeof saved === "object" && saved.buckets) this.mailHist = saved;
+    } catch (e) { /* stockage indisponible : mémoire seule */ }
+    return this.mailHist;
+  }
+  async _mergeMailHist(mh) {
+    const day = String((mh && mh.day) || "");
+    const buckets = (mh && mh.buckets && typeof mh.buckets === "object") ? mh.buckets : {};
+    const cur = await this._restoreMailHist();
+    if (!cur || !cur.day || cur.day !== day) {
+      this.mailHist = { day, buckets: {} };
+      for (const [h, b] of Object.entries(buckets)) this.mailHist.buckets[h] = Object.assign({}, b);
+    } else {
+      const merged = { day, buckets: {} };
+      for (const [h, b] of Object.entries(cur.buckets)) merged.buckets[h] = Object.assign({}, b);
+      for (const [h, b] of Object.entries(buckets)) {
+        if (!b || typeof b !== "object") continue;
+        const prev = merged.buckets[h] || {};
+        const out = Object.assign({}, prev);
+        out.backlog = b.backlog != null ? b.backlog : (prev.backlog || 0);
+        if (b.manual) { out.recu = b.recu || 0; out.trait = b.trait || 0; out.manual = b.manual; }
+        else {
+          out.recu = Math.max(prev.recu || 0, b.recu || 0);
+          out.trait = Math.max(prev.trait || 0, b.trait || 0);
+          if (prev.manual) out.manual = prev.manual;
+        }
+        merged.buckets[h] = out;
+      }
+      this.mailHist = merged;
+    }
+    mh.day = this.mailHist.day;
+    mh.buckets = Object.fromEntries(Object.entries(this.mailHist.buckets).map(([h, b]) => [h, Object.assign({}, b)]));
+    /* Copie durable à CHAQUE push : objet minuscule (< 2 Ko), et aucun créneau
+       ne peut être perdu même si le collector ET le DO redémarrent ensemble. */
+    try { await this.state.storage.put("mail_hist", this.mailHist); } catch (e) { /* retenté au prochain push */ }
+  }
   _broadcastAudit(raw) {
     // Canal dédié module Audit : uniquement les WS ouverts avec ?channel=audit
     // (tag "audit", sans le tag "dash" → jamais d'état complet poussé dessus).
@@ -1443,12 +1512,13 @@ export class StateHub {
     const url = new URL(request.url);
     await this._restore();
     if (url.pathname === "/push" && request.method === "POST") {
-      const raw = await request.text();
+      let raw = await request.text();
       let conflict = false;
       if (raw && raw.length > 2) {
-        try {
-          const peek = JSON.parse(raw);
-          if (peek && peek.instance_id && typeof peek.instance_id === "string") {
+        let peek = null;
+        try { peek = JSON.parse(raw); } catch (e) { /* payload non JSON : ignoré */ }
+        if (peek) {
+          if (peek.instance_id && typeof peek.instance_id === "string") {
             const now = Date.now();
             while (this.collectorSwitches.length && now - this.collectorSwitches[0] > 120000) this.collectorSwitches.shift();
             if (peek.instance_id === this.collectorId) {
@@ -1462,7 +1532,13 @@ export class StateHub {
                collectors qui alternent (clignotement des données côté dashboards). */
             conflict = this.collectorSwitches.length >= 2;
           }
-        } catch (e) { /* payload non JSON : ignoré */ }
+          /* Historique mails : fusionné avec la copie durable du DO AVANT
+             diffusion/persistance - un collector qui redémarre ne peut plus
+             écraser les créneaux déjà comptés de la journée. */
+          if (peek.mail_hist && typeof peek.mail_hist === "object") {
+            try { await this._mergeMailHist(peek.mail_hist); raw = JSON.stringify(peek); } catch (e) { /* état entrant conservé tel quel */ }
+          }
+        }
         this.raw = raw;
         // Push partiel (état agents rapide, X-Partial: 1) : diffusé mais PAS persisté -
         // la sauvegarde SQLite doit rester un push complet (flash_qs_internal inclus).

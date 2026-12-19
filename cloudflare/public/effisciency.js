@@ -60,6 +60,16 @@
     const sumQ = (k) => { const m = {}; for (const d of ok) for (const r of (d.rows || [])) for (const [q, n] of Object.entries(r[k] || {})) m[q] = (m[q] || 0) + n; return m; };
     const pc = (num, den) => (den > 0 ? num / den : null);
     const talkMs = sum("talkMs"), wrapMs = sum("wrapMs"), nConnected = sum("nConnected");
+    /* DMT / ACW : temps entrants par compétence (qTalk/qWrap) et contacts
+       entrants (traités phone + mails) - les appels sortants sont exclus des
+       traités et de la DMT (même définition que le serveur). */
+    const qSums = {};
+    const sumQMs = (k) => { const m = {}; for (const d of ok) for (const r of (d.rows || [])) for (const [q, ms] of Object.entries(r[k] || {})) m[q] = (m[q] || 0) + (ms || 0); return m; };
+    qSums.talk = sumQMs("qTalkMs"); qSums.wrap = sumQMs("qWrapMs");
+    const inTalkMs = Object.values(qSums.talk).reduce((a, x) => a + x, 0);
+    const inWrapMs = Object.values(qSums.wrap).reduce((a, x) => a + x, 0);
+    const traites = sumQ("traitesPhone"), traitesM = sumQ("traitesMail");
+    const nTraites = Object.values(traites).reduce((a, x) => a + x, 0) + Object.values(traitesM).reduce((a, x) => a + x, 0);
     return {
       dates: ok.map(d => d.date), rowsCount: rows.length,
       agents: sum("agents"), absents: sum("absents"),
@@ -78,8 +88,8 @@
         }
         return due > 0 ? present / due : null;
       })(),
-      dmtSec: nConnected > 0 ? Math.round((talkMs + wrapMs) / 1000 / nConnected) : null,
-      acwPct: (talkMs + wrapMs) > 0 ? wrapMs / (talkMs + wrapMs) : null,
+      dmtSec: nTraites > 0 ? Math.round((inTalkMs + inWrapMs) / 1000 / nTraites) : null,
+      acwPct: (inTalkMs + inWrapMs) > 0 ? inWrapMs / (inTalkMs + inWrapMs) : null,
       taux: {
         occupation: pc(sum("traitementMs"), sum("logNetMs")),
         efficiency: pc(sum("traitementMs"), sum("prodDispoMs")),
@@ -97,6 +107,10 @@
   }
   const readyPctOf = (r) => (r.logNetMs > 0 ? r.readyMs / r.logNetMs : null);
   const adherenceOf = (r) => (r.plannedMs > 0 && r.adherenceMs != null ? r.adherenceMs / r.plannedMs : null);
+  /* Temps entrants d'un agent : conversation + wrap par compétence (qTalk/qWrap).
+     Les appels sortants n'entrent ni dans les traités ni dans la DMT/ACW. */
+  const inTalkOf = (r) => Object.values(r.qTalkMs || {}).reduce((a, x) => a + (x || 0), 0);
+  const inWrapOf = (r) => Object.values(r.qWrapMs || {}).reduce((a, x) => a + (x || 0), 0);
 
   function diagnosticOf(r) {
     if (r.absent) return { label: "Absent", color: C.red };
@@ -104,8 +118,9 @@
     if (t.absenteisme != null && t.absenteisme >= 0.08) return { label: "Absences à auditer", color: C.red };
     if (t.retraitGlobal != null && t.retraitGlobal >= 0.20) return { label: "Retraits à auditer", color: C.amber };
     if (t.efficiency == null || r.logNetMs <= 0) return { label: "Données insuffisantes", color: C.slate };
-    const dmt = r.nConnected > 0 ? Math.round((r.talkMs + r.wrapMs) / 1000 / r.nConnected) : null;
-    const acw = (r.talkMs + r.wrapMs) > 0 ? r.wrapMs / (r.talkMs + r.wrapMs) : null;
+    const inTalk = inTalkOf(r), inWrap = inWrapOf(r);
+    const dmt = r.nConnected > 0 ? Math.round((inTalk + inWrap) / 1000 / r.nConnected) : null;
+    const acw = (inTalk + inWrap) > 0 ? inWrap / (inTalk + inWrap) : null;
     if ((dmt != null && dmt >= 900) || (acw != null && acw >= 0.35)) return { label: "DMT / ACW élevé", color: C.violet };
     const rp = readyPctOf(r);
     if (rp != null && rp >= 0.40 && t.efficiency < 0.70) return { label: "Sous-utilisé / Ready élevé", color: C.cyan };
@@ -153,6 +168,7 @@
 .eff-banner { border-radius:12px; padding:14px 18px; font-size:13px; font-weight:600; margin-bottom:12px; }
 .eff-banner.err { background:#FEF2F2; border:1px solid #FECACA; color:#B91C1C; }
 .eff-banner.empty { background:#FFFBEB; border:1px solid #FDE68A; color:#92400E; }
+.eff-groupttl { font-size:12px; font-weight:800; color:#334155; letter-spacing:.02em; margin:2px 0 6px; }
 .eff-cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(168px,1fr)); gap:10px; margin-bottom:12px; }
 .eff-card { background:#fff; border:1px solid var(--eff-border); border-radius:14px; padding:12px 14px; box-shadow:0 1px 2px rgba(15,23,42,.04); }
 .eff-card .t { font-size:11px; font-weight:700; color:#64748B; text-transform:uppercase; letter-spacing:.03em; display:flex; align-items:center; gap:6px; }
@@ -317,7 +333,6 @@
   }
 
   /* ── Sous-onglet "Perf par compétences" ── */
-  const canalOf = (q) => (q === "MAIL" ? "Mail" : "Phone");
   function compRowsFiltered() {
     let rows = effRowsFlat();
     if (S.search) {
@@ -349,12 +364,17 @@
       for (const [q, n] of Object.entries(r.traitesMail || {})) bump(q, n, qt[q] || 0, qw[q] || 0);
     }
     const compList = [...comps.entries()].filter(([, a]) => a.n > 0 || a.talk > 0).sort((x, y) => y[1].n - x[1].n);
-    const compLabel = (q) => (q === "AUTRE" ? "Autre" : q);
-    const cards = compList.map(([q, a]) => {
+    const isMailQ = (q) => q === "MAIL" || q.startsWith("MAIL ");
+    const compLabel = (q) => (q === "AUTRE" ? "Autre" : q === "MAIL" ? "Mail" : q === "MAIL FR" ? "Mail BCN FR" : q === "MAIL EN" ? "Mail BCN EN" : q);
+    const phoneList = compList.filter(([q]) => !isMailQ(q));
+    const mailList = compList.filter(([q]) => isMailQ(q));
+    const cardOf = ([q, a]) => {
       const dmt = a.n > 0 ? Math.round((a.talk + a.wrap) / 1000 / a.n) : null;
       const acw = (a.talk + a.wrap) > 0 ? a.wrap / (a.talk + a.wrap) : null;
-      return `<div class="eff-card"><div class="t">${esc(compLabel(q))} <span class="sub" style="margin:0">(${canalOf(q)})</span></div><div class="v eff-num">${a.n}</div><div class="sub">DMT ${dmt != null ? dmt + " s" : "-"} · ACW ${acw != null ? (acw * 100).toFixed(1).replace(".", ",") + " %" : "-"}</div></div>`;
-    }).join("");
+      return `<div class="eff-card"><div class="t">${esc(compLabel(q))}</div><div class="v eff-num">${a.n}</div><div class="sub">DMT ${dmt != null ? dmt + " s" : "-"} · ACW ${acw != null ? (acw * 100).toFixed(1).replace(".", ",") + " %" : "-"}</div></div>`;
+    };
+    const group = (title, list) => list.length ? `<div style="margin-bottom:12px"><div class="eff-groupttl">${title}</div><div class="eff-cards">${list.map(cardOf).join("")}</div></div>` : "";
+    const cards = group("Phone - appels entrants", phoneList) + group("Mails - Case-SF", mailList);
 
     const byAgent = new Map();
     for (const r of rows) {
@@ -373,7 +393,7 @@
     agents.forEach(a => { a.tot = Object.values(a.byComp).reduce((x, c) => x + c.n, 0); });
     agents.sort((x, y) => y.tot - x.tot);
 
-    host.innerHTML = (cards ? `<div class="eff-cards" style="margin-bottom:12px">${cards}</div>` : `<div class="eff-banner empty" style="margin-bottom:12px">\u2139 Aucune comp\u00e9tence d\u00e9tect\u00e9e pour cette p\u00e9riode - les donn\u00e9es collect\u00e9es avant l'ajout du champ file n'ont pas la comp\u00e9tence par interaction.</div>`)
+    host.innerHTML = (cards || `<div class="eff-banner empty" style="margin-bottom:12px">\u2139 Aucune comp\u00e9tence d\u00e9tect\u00e9e pour cette p\u00e9riode - les donn\u00e9es collect\u00e9es avant l'ajout du champ file n'ont pas la comp\u00e9tence par interaction.</div>`)
       + `<div class="eff-grid">
           <div class="eff-panel" style="grid-column:1/-1"><h3>Trait\u00e9s par agent et par comp\u00e9tence</h3><div class="hint">Barres empil\u00e9es - chaque segment = une comp\u00e9tence (AFR, DRIVE, HYPER, SAV, MAIL, Autre) · cliquez la l\u00e9gende pour isoler une comp\u00e9tence</div><div id="eff-c-agent" class="eff-chart"></div></div>
           <div class="eff-panel"><h3>DMT par comp\u00e9tence vs cible</h3><div class="hint">DMT (s) - barres bleues : r\u00e9el · barres grises : cible Flash QS (HYPER 300 · AFR 350 · DRIVE 343 · SAV 382 · MAIL 514)</div><div id="eff-c-dmt" class="eff-chart"></div></div>
@@ -393,7 +413,7 @@
     const top = agents.filter(a => a.tot > 0).slice(0, 15);
     S.charts.cAgent = new ApexCharts(document.getElementById("eff-c-agent"), baseChart({
       chart: { type: "bar", height: Math.max(280, top.length * 26), stacked: true },
-      series: cmp.map(q => ({ name: compLabel(q) + " (" + canalOf(q) + ")", data: top.map(a => a.byComp[q] ? a.byComp[q].n : 0) })),
+      series: cmp.map(q => ({ name: compLabel(q), data: top.map(a => a.byComp[q] ? a.byComp[q].n : 0) })),
       xaxis: { categories: top.map(a => a.name), labels: { style: { fontSize: "11px" } } },
       colors: [C.primary, C.green, C.amber, C.violet, C.cyan, "#F97316", "#14B8A6", "#8B5CF6", "#94A3B8"],
       plotOptions: { bar: { horizontal: true, borderRadius: 3, barHeight: "70%" } },
@@ -404,7 +424,7 @@
     S.charts.cAgent.render();
 
     /* 2. DMT par comp\u00e9tence vs cible */
-    const DMT_CIBLES = { HYPER: 300, AFR: 350, DRIVE: 343, SAV: 382, MAIL: 514 };
+    const DMT_CIBLES = { HYPER: 300, AFR: 350, DRIVE: 343, SAV: 382, MAIL: 514, "MAIL FR": 514, "MAIL EN": 514 };
     S.charts.cDmt = new ApexCharts(document.getElementById("eff-c-dmt"), baseChart({
       chart: { type: "bar", height: 280 },
       series: [
@@ -437,8 +457,8 @@
     S.charts.cTime.render();
 
     /* 4. Donut Phone / Mail */
-    const totPhone = cmp.filter(q => q !== "MAIL").reduce((x, q) => x + comps.get(q).n, 0);
-    const totMail = comps.has("MAIL") ? comps.get("MAIL").n : 0;
+    const totPhone = phoneList.reduce((x, [, a]) => x + a.n, 0);
+    const totMail = mailList.reduce((x, [, a]) => x + a.n, 0);
     S.charts.cDonut = new ApexCharts(document.getElementById("eff-c-donut"), baseChart({
       chart: { type: "donut", height: 280 },
       series: [totPhone, totMail],
@@ -490,8 +510,8 @@
     $("#eff-ctx").innerHTML = CONTEXT_META.map((m, i) => {
       const c = cells[i];
       let val, sub = "";
-      if (m.fmt === "pct") { val = pctTxt(c.v); sub = c.k === "adherence" ? "agents présents / agents dont le shift a démarré (définition Check assiduité)" : c.k === "acw" ? "wrap / (talk + wrap)" : "Ready / H_log_net"; }
-      else { val = c.v != null ? fmtDur(c.v) : ""; sub = "Temps de traitement / nb contacts"; }
+      if (m.fmt === "pct") { val = pctTxt(c.v); sub = c.k === "adherence" ? "agents présents / agents dont le shift a démarré (définition Check assiduité)" : c.k === "acw" ? "wrap / (talk + wrap) - contacts entrants" : "Ready / H_log_net"; if (c.v == null) val = c.k === "adherence" ? "0 shift démarré" : c.k === "acw" ? "0 contact traité" : "0 h loguées"; }
+      else { val = c.v != null ? fmtDur(c.v) : "0 contact traité"; sub = "Temps de traitement / nb contacts entrants"; }
       return `<div class="eff-card"><div class="t">${m.label}</div><div class="v eff-num">${val}</div><div class="sub">${sub}</div></div>`;
     }).join("");
   }
@@ -559,8 +579,9 @@
     </tr></thead><tbody>`;
     for (const r of rows) {
       const d = diagnosticOf(r);
-      const dmt = r.nConnected > 0 ? Math.round((r.talkMs + r.wrapMs) / 1000 / r.nConnected) : null;
-      const acw = (r.talkMs + r.wrapMs) > 0 ? r.wrapMs / (r.talkMs + r.wrapMs) : null;
+      const inTalk = inTalkOf(r), inWrap = inWrapOf(r);
+      const dmt = r.nConnected > 0 ? Math.round((inTalk + inWrap) / 1000 / r.nConnected) : null;
+      const acw = (inTalk + inWrap) > 0 ? inWrap / (inTalk + inWrap) : null;
       const t = r.taux || {};
       html += `<tr data-nice="${esc(r.nice)}" class="${S.selAgent === r.nice ? "eff-sel" : ""}">
         <td><strong>${esc(r.name)}</strong>${r.absent ? ' <span class="eff-diag" style="background:' + C.red + '">Absent</span>' : ""}</td>

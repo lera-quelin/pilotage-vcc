@@ -566,6 +566,30 @@ FLASH_QS = FlashQS(HERE / "flash_qs_prev.json", HERE / "flash_qs_manual.json", H
 
 STATE: dict[str, Any] = {"agents": [], "queues": [], "globals": {}, "last_agent_scrape": 0.0, "last_queue_scrape": 0.0, "connected": False, "mode": "starting", "errors": []}
 _MAIL_HIST: dict[str, Any] = {"day": "", "buckets": {}}   # Case-SF par heure Paris : cumuls Offered/Answered (max vus) + dernier Backlog — poussé au DO chaque tick
+_MAIL_HIST_PATH = HERE / "flash_mail_hist.json"
+_MAIL_HIST_SAVE_TS = [0.0]
+
+def _mail_hist_save():
+    """Persistance locale de l'historique mails : un redémarrage du collector
+    recharge les créneaux déjà comptés au lieu de repousser un historique tronqué
+    (le DO fusionne de toute façon avec sa copie durable - double sécurité)."""
+    try:
+        _MAIL_HIST_PATH.write_text(json.dumps(_MAIL_HIST, ensure_ascii=False), encoding="utf-8")
+    except Exception as e:
+        log.warning("[MAIL-HIST] sauvegarde KO: %s", str(e)[:80])
+
+def _mail_hist_load():
+    try:
+        if _MAIL_HIST_PATH.exists():
+            d = json.loads(_MAIL_HIST_PATH.read_text(encoding="utf-8"))
+            if isinstance(d, dict) and d.get("day"):
+                if d["day"] != datetime.now(PARIS_TZ).strftime("%Y-%m-%d"):
+                    return   # journée précédente : repart à zéro (les archives sont dans le DO)
+                _MAIL_HIST["day"] = d["day"]
+                _MAIL_HIST["buckets"] = d.get("buckets") if isinstance(d.get("buckets"), dict) else {}
+                log.info("[MAIL-HIST] reprise : %s, %d créneaux rechargeés", _MAIL_HIST["day"], len(_MAIL_HIST["buckets"]))
+    except Exception as e:
+        log.warning("[MAIL-HIST] chargement KO: %s", str(e)[:80])
 
 def _mail_hist_sample(sf: dict | None):
     """Historise la file mails Case-SF par créneau horaire Paris (fenêtre 08h-21h).
@@ -588,6 +612,10 @@ def _mail_hist_sample(sf: dict | None):
     if of > b["recu"]: b["recu"] = of
     if an > b["trait"]: b["trait"] = an
     b["backlog"] = int(sf.get("currentlyWaiting") or 0)
+    now_ts = time.time()
+    if now_ts - _MAIL_HIST_SAVE_TS[0] > 60:
+        _MAIL_HIST_SAVE_TS[0] = now_ts
+        _mail_hist_save()
 
 def _mail_hist_payload() -> dict:
     return {"day": _MAIL_HIST["day"], "buckets": {k: dict(v) for k, v in _MAIL_HIST["buckets"].items()}}
@@ -657,6 +685,7 @@ def _mail_hist_payload() -> dict:
     return {"day": _MAIL_HIST["day"] or datetime.now(PARIS_TZ).strftime("%Y-%m-%d"), "buckets": buckets}
 
 _mail_manual_load()
+_mail_hist_load()
 TEAM_PAGE: Page | None = None
 RTA_PAGE_REF: list[Page] = []
 CONTAINER_CACHE: dict[str, tuple[Any, float]] = {}
@@ -1978,6 +2007,9 @@ def _tl_events_for(items, today_prefix=None):
             # utilisé dans les onglets Agents / Alertes) pour les appels ; les
             # mails Case-SF sans file restent qualifiés MAIL côté Worker.
             q = _queue_comp_of(inter)
+            if q == "MAIL":
+                mv = _mail_variant(inter)
+                if mv: q = mv
             if not q:
                 med = (inter.get("medium") or "").lower()
                 mm = (inter.get("mediumManager") or "").lower()
@@ -2128,6 +2160,19 @@ def _queue_comp_of(inter) -> str | None:
     return None
 
 _QUEUE_LOG = {"day": "", "names": None}
+
+def _mail_variant(inter) -> str | None:
+    """Variante de file mails Case-SF : « BCN FR » → MAIL FR, « BCN EN » → MAIL EN.
+    Les mails n'ont pas de compétence AFR/DRIVE/HYPER/SAV dans la source (files
+    BCN FR / BCN EN) : le détail « traités mails par compétence » = détail par
+    file. None → MAIL générique (comportement historique)."""
+    i = inter or {}
+    ip = i.get("inboundProperties") or {}
+    raw = str(i.get("queueName") or i.get("queue") or ip.get("queueName") or ip.get("queue") or "").lower()
+    if not raw: return None
+    if re.search(r"\ben\b|english|anglais", raw): return "MAIL EN"
+    if re.search(r"\bfr\b|french|français|francais", raw): return "MAIL FR"
+    return None
 
 def _log_queue_names_once(items) -> None:
     """Diagnostic une fois par jour Paris : noms de files réellement présents dans

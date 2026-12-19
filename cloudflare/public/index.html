@@ -2225,7 +2225,8 @@ document.addEventListener('DOMContentLoaded', () => {
       if (!a) { a = { name: r.name, phones: {}, mails: {}, nP: 0, nM: 0, talk: 0, wrap: 0 }; byAgent.set(r.nice, a); }
       for (const [q, n] of Object.entries(r.traitesPhone || {})) { a.phones[q] = (a.phones[q] || 0) + n; a.nP += n; }
       for (const [q, n] of Object.entries(r.traitesMail || {})) { a.mails[q] = (a.mails[q] || 0) + n; a.nM += n; }
-      a.talk += r.talkMs || 0; a.wrap += r.wrapMs || 0;
+      for (const ms of Object.values(r.qTalkMs || {})) a.talk += ms || 0;
+      for (const ms of Object.values(r.qWrapMs || {})) a.wrap += ms || 0;
     }
     const agents = [...byAgent.values()].sort((x, y) => (y.nP + y.nM) - (x.nP + x.nM));
     const COMP_ORDER = ['HYPER', 'AFR', 'DRIVE', 'SAV', 'MAIL', 'AUTRE'];
@@ -3899,6 +3900,6 @@ setInterval(alertsTick, 3000);
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="assiduite.js?v=37"></script>
 <script src="audit.js?v=8"></script>
-<script src="effisciency.js?v=9"></script>
+<script src="effisciency.js?v=10"></script>
 </body>
 </html>
