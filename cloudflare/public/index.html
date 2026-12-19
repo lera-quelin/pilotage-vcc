@@ -2738,6 +2738,22 @@ function flashHistPaint() {
   ['flash-clear-manual', 'flash-reset-all', 'flash-undo-clear', 'flash-reload'].forEach(id => { const x = document.getElementById(id); if (x) x.disabled = out; });
 }
 
+/* ─── Statuts créneaux en historique : une journée passée ne peut plus être « En cours » ───
+   Les snapshots archivés figent les flags au moment du dernier push collector : si le
+   collector s'est arrêté avant la fin de journée, le dernier créneau archivé reste
+   marqué is_current à jamais. Pour une date passée, on normalise les statuts. */
+function flashTodayParis() { return new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' }); }
+function flashHistNorm(f, histDate) {
+  const d = histDate || FLASH_HIST;
+  if (!d || !f || !Array.isArray(f.creneaux) || d >= flashTodayParis()) return f;
+  const creneaux = f.creneaux.map(c => {
+    if (!c || !(c.is_current || c.is_realisees || c.is_past)) return c;
+    const done = !!(c.is_realisees || c.is_current || c.is_past);
+    return Object.assign({}, c, { is_current: false, is_past: done, is_future: !done && !!c.is_future, is_realisees: done });
+  });
+  return Object.assign({}, f, { creneaux });
+}
+
 async function prevLoad() {
   try {
     if (!STATE.flash_prev_capa) return;
@@ -3097,7 +3113,7 @@ function buildFlashExportRows(dates, arch) {
   const today = exportSvToday();
   const rows = [['Date', 'Créneau', 'Compétence', 'Prévu', 'Reçus', 'Traités', 'Traités <60s', 'DMT créneau (s)', 'Cumul Reçus', 'Cumul Traités', 'Statut']];
   for (const d of dates) {
-    const f = (d === today) ? (FLASH || STATE.flash_qs) : arch[d];
+    const f = flashHistNorm((d === today) ? (FLASH || STATE.flash_qs) : arch[d], d);
     if (!f || !Array.isArray(f.creneaux)) { rows.push([d, '-', '-', '-', '-', '-', '-', '-', '-', '-', 'Non archivé']); continue; }
     const comps = f.competencies || [];
     for (const c of f.creneaux) {
@@ -3459,14 +3475,17 @@ function bindClearManualButton() {
 // ─── Rendu principal onglet Flash QS ───
 function renderFlashQS() {
   if (!FLASH) return;
-  const f = FLASH;
+  const f = flashHistNorm(FLASH);
   /* Un seul contrôle de date : le sélecteur (flash-hist-date) — il affiche
      toujours la date des données affichées (aujourd'hui en live par défaut). */
   const fhDate = document.getElementById('flash-hist-date');
   if (fhDate && f.date_paris) fhDate.value = f.date_paris;
   const nowEl = document.getElementById('flash-now'); if (nowEl) nowEl.textContent = `🕐 Paris ${f.now_paris}`;
   const curEl = document.getElementById('flash-cur-cre');
-  if (curEl) { const idx = f.current_creneau_idx; if (idx >= 0 && f.creneaux[idx]) { const c = f.creneaux[idx]; curEl.textContent = `Créneau: ${c.label||c.start+'-'+c.end}`; } else curEl.textContent = 'Hors plage'; }
+  if (curEl) {
+    if (FLASH_HIST && FLASH_HIST < flashTodayParis()) curEl.textContent = 'Journée archivée';
+    else { const idx = f.current_creneau_idx; if (idx >= 0 && f.creneaux[idx]) { const c = f.creneaux[idx]; curEl.textContent = `Créneau: ${c.label||c.start+'-'+c.end}`; } else curEl.textContent = 'Hors plage'; }
+  }
   const wtEl = document.getElementById('flash-weight-type');
   if (wtEl) { const dp = f.daily_previsions_today || {}; const dpStr = f.competencies.map(c => `${c}:${dp[c]||0}`).join(' '); wtEl.textContent = `📊 ${f.weight_type||'weekday'} | ${dpStr}`; wtEl.title = `Prévisions journalières du ${f.date_paris} (poids ${f.weight_type})`; }
   renderFlashKPIs(f);
