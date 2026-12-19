@@ -442,7 +442,7 @@
   <button data-tab="prev" role="tab" class="tab-btn"><span class="tab-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/><rect x="3" y="3" width="18" height="18" rx="2"/></svg></span>Prévision</button>
   <button data-tab="assiduite" role="tab" class="tab-btn"><span class="tab-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><path d="M9 16l2 2 4-4"/></svg></span>Check assiduit&eacute;</button>
   <button data-tab="audit" role="tab" class="tab-btn"><span class="tab-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span>Audit</button>
-  <button data-tab="effisciency" role="tab" class="tab-btn"><span class="tab-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg></span>Analyse effisciency</button>
+  <button data-tab="effisciency" role="tab" class="tab-btn"><span class="tab-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg></span>Analyse efficiency</button>
 </nav>
 </div>
 
@@ -517,6 +517,8 @@
     <div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 overflow-hidden">
       <div class="px-4 py-2 text-[11px] text-slate-500 bg-slate-50/80 border-b border-slate-100 flex items-center gap-2 font-medium">
         <span class="text-red-500">💡</span> <b>Cliquez sur une ligne</b> d'agent pour modifier ses compétences en temps réel
+        <div class="flex-1"></div>
+        <span id="tl-age-agents" class="text-[10px] font-bold px-2 py-0.5 rounded border bg-slate-50 text-slate-400 border-slate-200"></span>
       </div>
       <div class="overflow-x-auto">
         <table id="agents-table" class="w-full text-left">
@@ -2036,7 +2038,12 @@ async function loadTimelines(force = false) {
     // données, avec un bandeau d'âge honnête au lieu d'un spinner éternel.
     const ageS = data.server_ts ? Math.max(0, Math.round((Date.now() + (LIVE.offset || 0) - data.server_ts * 1000) / 1000)) : 0;
     TL_DATA = data;
-    renderTimelines(data, ageS > 90 ? `<div class="text-[11px] text-amber-600 py-1">⚠ Ancienneté de fetch (${String(Math.floor(ageS/3600)).padStart(2,'0')}:${String(Math.floor((ageS%3600)/60)).padStart(2,'0')}:${String(ageS%60).padStart(2,'0')})</div>` : '');
+    // Âge de MAJ TOUJOURS affiché (vert < 90 s, ambre > 90 s, rouge > 4 min)
+    // : l'âge de fraîcheur des Timelines ne doit jamais être deviné.
+    const ageH = `${String(Math.floor(ageS/3600)).padStart(2,'0')}:${String(Math.floor((ageS%3600)/60)).padStart(2,'0')}:${String(ageS%60).padStart(2,'0')}`;
+    const ageCls = ageS > 240 ? 'text-rose-600' : ageS > 90 ? 'text-amber-600' : 'text-emerald-600';
+    const ageTxt = ageS > 240 ? ` - le collector ne rafraîchit plus (hors ligne ?)` : ageS > 90 ? ` - rafraîchissement en retard` : '';
+    renderTimelines(data, `<div class="text-[11px] ${ageCls} py-1">⏱ MAJ Timelines : il y a ${ageH}${ageTxt}</div>`);
     const upd = document.getElementById('tl-updated');
     if (upd) upd.textContent = new Date().toLocaleTimeString('fr-FR');
   } catch(e) {
@@ -2333,7 +2340,29 @@ function tlDependentTabVisible() {
   const as = document.getElementById('tab-assiduite');
   return (tl && !tl.classList.contains('hidden')) || (as && !as.classList.contains('hidden'));
 }
-setInterval(() => { if (tlDependentTabVisible()) fetchTimelinesLive(); }, 1000);
+// Badge « âge de MAJ Timelines » dans l'onglet Agents : visible SANS ouvrir
+// l'onglet Timelines, uniquement quand la date affichée est aujourd'hui
+// (vert < 90 s, ambre > 90 s, rouge > 4 min sans push collector).
+function paintTlAge() {
+  const el = document.getElementById('tl-age-agents');
+  if (!el) return;
+  const tabAgents = document.getElementById('tab-agents');
+  if (!tabAgents || tabAgents.classList.contains('hidden')) return;
+  const today = new Date().toLocaleDateString('sv-SE');
+  if (TL_DATE && TL_DATE !== today) { el.textContent = ''; return; }
+  const data = STATE.agent_timelines;
+  if (!data || !data.server_ts) {
+    el.className = 'text-[10px] font-bold px-2 py-0.5 rounded border bg-amber-50 text-amber-700 border-amber-200';
+    el.textContent = '⏱ MAJ Timelines : en attente…';
+    return;
+  }
+  const ageS = Math.max(0, Math.round((Date.now() + (LIVE.offset || 0) - data.server_ts * 1000) / 1000));
+  const hh = `${String(Math.floor(ageS/3600)).padStart(2,'0')}:${String(Math.floor((ageS%3600)/60)).padStart(2,'0')}:${String(ageS%60).padStart(2,'0')}`;
+  const cls = ageS > 240 ? 'bg-rose-50 text-rose-700 border-rose-200' : ageS > 90 ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200';
+  el.className = 'text-[10px] font-bold px-2 py-0.5 rounded border ' + cls;
+  el.textContent = `⏱ MAJ Timelines : il y a ${hh}${ageS > 240 ? ' ⚠' : ''}`;
+}
+setInterval(() => { if (tlDependentTabVisible()) fetchTimelinesLive(); paintTlAge(); }, 1000);
 
 // ─── WebSocket temps réel : le StateHub (Durable Object) pousse l'état à chaque tick collector ───
 let WS_OK = false, WS_RETRIES = 0;
@@ -3739,8 +3768,8 @@ setInterval(alertsTick, 3000);
 
 </script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="assiduite.js?v=36"></script>
+<script src="assiduite.js?v=37"></script>
 <script src="audit.js?v=7"></script>
-<script src="effisciency.js?v=4"></script>
+<script src="effisciency.js?v=5"></script>
 </body>
 </html>

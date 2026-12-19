@@ -429,7 +429,14 @@
   function clearCharts() {
     for (const k of Object.keys(S.charts)) { try { S.charts[k].destroy(); } catch (e) {} delete S.charts[k]; }
   }
-  const baseChart = (opts) => Object.assign({ chart: { fontFamily: "Inter, Segoe UI, sans-serif", foreColor: "#334155", toolbar: { show: false }, animations: { duration: 350 } }, dataLabels: { enabled: false }, legend: { fontSize: "12px" }, tooltip: { style: { fontSize: "12px" } } }, opts);
+  /* Merge PROFOND de chart : sans lui, un graphe qui surcharge chart (type,
+     height) perdait toolbar.show=false - la toolbar ApexCharts réapparaissait
+     et chevauchait la légende (panneau « Évolution dans le temps »). */
+  const baseChart = (opts) => {
+    const o = Object.assign({ dataLabels: { enabled: false }, legend: { fontSize: "12px" }, tooltip: { style: { fontSize: "12px" } } }, opts);
+    o.chart = Object.assign({ fontFamily: "Inter, Segoe UI, sans-serif", foreColor: "#334155", toolbar: { show: false }, animations: { duration: 350 } }, (opts && opts.chart) || {});
+    return o;
+  };
 
   async function renderCharts(j, g) {
     const ok = await loadApex();
