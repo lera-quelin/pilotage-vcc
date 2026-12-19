@@ -657,6 +657,27 @@ PRESENCE_READY_ID = "734966bb-e646-46c3-a122-617765e92f89"
 AUTO_CFG = {"enabled": True, "wrap_enabled": True, "wrap_max_s": 90, "wrap_only_ready": True, "na_enabled": True, "na_delay_s": 10, "rejected_enabled": True, "rejected_delay_s": 5, "competencies": [], "max_per_min": 20}
 AUTO_RT: dict[str, Any] = {"first_seen": {}, "cooldown": {}, "fails": {}, "acts": deque(maxlen=300), "paused": "", "consec_err": 0}
 AUTO_LOG: deque = deque(maxlen=100)
+AUTO_CFG_PATH = HERE / "automation_cfg.json"
+
+def _auto_cfg_load() -> None:
+    """⚙️ Réglages d'automatisation persistés localement : le collector retrouve
+    ses réglages même si le Worker/DO est momentanément injoignable au démarrage."""
+    try:
+        if AUTO_CFG_PATH.exists():
+            saved = json.loads(AUTO_CFG_PATH.read_text(encoding="utf-8"))
+            if isinstance(saved, dict):
+                AUTO_CFG.update({k: v for k, v in saved.items() if k in AUTO_CFG})
+    except Exception as e:
+        log.warning("[AUTO-CFG] chargement KO: %s", str(e)[:80])
+
+def _auto_cfg_save() -> None:
+    """Sauvegarde locale des réglages (à chaque changement appliqué depuis le dash)."""
+    try:
+        AUTO_CFG_PATH.write_text(json.dumps(AUTO_CFG, ensure_ascii=False))
+    except Exception as e:
+        log.warning("[AUTO-CFG] sauvegarde KO: %s", str(e)[:80])
+
+_auto_cfg_load()
 INTERACTIONS: dict[str, list] = {}
 
 def _auto_status() -> dict:
@@ -1726,7 +1747,11 @@ def _apply_pulled(data: dict) -> bool:
     try:
         cfg = data.get("automation_cfg")
         if isinstance(cfg, dict) and cfg:
+            before = dict(AUTO_CFG)
             AUTO_CFG.update({k: v for k, v in cfg.items() if k in AUTO_CFG})
+            if AUTO_CFG != before:
+                _auto_cfg_save()
+                log.info("[AUTO-CFG] réglages mis à jour depuis le dashboard et persistés localement")
         for op in (data.get("flash_ops") or []):
             kind = op.get("op")
             if kind == "set":
