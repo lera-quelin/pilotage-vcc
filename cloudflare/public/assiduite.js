@@ -1502,7 +1502,13 @@ function srvApiBase() { return (typeof API_BASE !== 'undefined' && API_BASE) ? A
 function paintSrv() {
   const el = $('as-srv'); if (!el) return;
   const c = ASRV.cache.get(S.date);
-  if (c && c.rows) { el.style.color = '#059669'; el.title = ''; el.innerHTML = '<span style="background:#10b981"></span>Statuts serveur - iso'; }
+  if (c && c.rows && c.stale && c.at && Date.now() - c.at > 60000) {
+    /* Données conservées mais plus rafraîchies depuis > 1 min : on le dit, sans vider l'écran. */
+    el.style.color = '#b45309'; el.style.cursor = ''; el.onclick = null;
+    el.title = 'Le dernier calcul serveur a échoué (' + asrvErrLabel(c.staleErr) + ') - dernières valeurs valides conservées, nouvelle tentative automatique.';
+    el.innerHTML = '<span style="background:#f59e0b"></span>Statuts serveur - MAJ il y a ' + Math.round((Date.now() - c.at) / 60000) + ' min';
+  }
+  else if (c && c.rows) { el.style.color = '#059669'; el.style.cursor = ''; el.onclick = null; el.title = ''; el.innerHTML = '<span style="background:#10b981"></span>Statuts serveur - iso'; }
   else if (c && c.failed && (c.attempts || 0) >= ASRV_MAX_ATTEMPTS) {
     /* Échec persistant (~1 min) : état d'erreur explicite + relance, jamais une attente infinie. */
     el.style.color = '#be123c'; el.style.cursor = 'pointer';
@@ -1522,6 +1528,14 @@ function paintSrv() {
     el.title = 'Calcul serveur en cours - les chiffres s\'afficheront dès l\'arrivée des données';
     el.innerHTML = '<span style="background:#f59e0b;animation:au-pulse 1.2s infinite"></span><span class="wait-spin" style="width:10px;height:10px;border-width:2px;vertical-align:middle;display:inline-block"></span> Calcul serveur…';
   }
+}
+/* Échec d'un rafraîchissement : si des données serveur valides existent déjà, on les GARDE
+   (marquées stale) au lieu de les remplacer par une entrée vide - sinon la carte KPI repasse
+   en « calcul serveur en cours » + taux binaire incorrect à chaque requête ratée (clignotement).
+   L'état d'erreur explicite ne concerne que les dates qui n'ont encore jamais reçu de données. */
+function asrvFail(iso, prev, err) {
+  if (prev && prev.rows) ASRV.cache.set(iso, Object.assign({}, prev, { stale: true, staleErr: err }));
+  else ASRV.cache.set(iso, { rows: null, byKey: null, failed: true, attempts: ((prev && prev.attempts) || 0) + 1, err });
 }
 function fetchAssiduiteCompute(iso, force) {
   if (!iso || !srvApiBase()) return Promise.resolve(null);
@@ -1548,14 +1562,15 @@ function fetchAssiduiteCompute(iso, force) {
       if (j && j.date === iso && Array.isArray(j.rows) && (j.src || j.date === todayISO(tzName()))) {
         const byKey = new Map();
         j.rows.forEach(row => { if (row && row.conn) { byKey.set(String(row.laNice || row.nice), row); byKey.set(String(row.nice), row); } });
-        ASRV.cache.set(iso, { rows: j.rows, byKey, kpi: j.kpi || null, failed: false, attempts: 0 });
-      } else ASRV.cache.set(iso, { rows: null, byKey: null, failed: true, attempts: ((prev && prev.attempts) || 0) + 1, err: (j && j.error) || 'no_data' });
+        /* MAJ silencieuse : un kpi absent de la réponse ne doit pas effacer le dernier kpi valide. */
+        ASRV.cache.set(iso, { rows: j.rows, byKey, kpi: j.kpi || (prev && prev.kpi) || null, failed: false, attempts: 0, at: Date.now() });
+      } else asrvFail(iso, prev, (j && j.error) || 'no_data');
       paintSrv();
       if (iso === S.date) render();
       return j || null;
     })
     .catch(e => {
-      ASRV.cache.set(iso, { rows: null, byKey: null, failed: true, attempts: ((prev && prev.attempts) || 0) + 1, err: e.code || e.message || 'error' });
+      asrvFail(iso, prev, e.code || e.message || 'error');
       paintSrv();
       if (iso === S.date) render();
       return null;
@@ -1870,10 +1885,11 @@ function paintKpis(recs, iso) {
     const kpiAbs = (ASRV.cache.get(iso) || {}).kpi;
     const hms = (ms) => { if (ms == null || !isFinite(ms) || ms < 0) return '-'; const t = Math.round(ms / 1000); return Math.floor(t / 3600) + ':' + pad(Math.floor((t % 3600) / 60)) + ':' + pad(t % 60); };
     const absPct = kpiAbs && kpiAbs.absencePct != null ? (kpiAbs.absencePct * 100).toFixed(1).replace('.', ',') + ' %' : null;
-    const absMain = absPct != null ? absPct : (rate == null ? '-' : Math.round(c('MISSING') / due * 100) + '%');
+    /* Jamais de repli binaire (non connectés / agents) : il ne correspond pas au taux en temps - attente animée. */
+    const absMain = absPct != null ? absPct : '<span class="wait-spin" style="width:10px;height:10px;border-width:2px;vertical-align:middle;display:inline-block"></span>';
     const absSub = absPct != null
       ? `${hms(kpiAbs.absMs)} absences / ${hms(kpiAbs.plannedMs)} planifiées · ${c('MISSING')}/${due} non connectés (shift démarré)`
-      : `${c('MISSING')}/${due} non connectés (shift démarré)`;
+      : `calcul serveur en cours · ${c('MISSING')}/${due} non connectés`;
     const delays = planned.filter(r => r.conn.k === 'LATE').map(r => r.conn.delta);
     const avgLate = delays.length ? Math.round(delays.reduce((a, b) => a + b, 0) / delays.length) : 0;
     const cardC = (k, label, v, sub) => `<button class="as-kpi ${S.filters.conn.has(k) ? 'active' : ''}" data-facet="conn" data-val="${k}" style="--c:${CONN[k].color}"><span class="as-kpi-l">${label}</span><span class="as-kpi-v">${v}</span><span class="as-kpi-s">${sub || ''}</span></button>`;
@@ -2349,9 +2365,12 @@ function init() {
     const mk = monthKeyOf(S.date);
     if (!S.plans.has(mk) && !S.loading.has(mk)) loadMonth(mk, true);             // réessai auto tant que le planning n'est pas arrivé
     /* Jours passés : retry auto tant que le calcul serveur n'a pas abouti
-       (la journée est récupérée par le collector à la demande, 1-2 cycles). */
+       (la journée est récupérée par le collector à la demande, 1-2 cycles).
+       Entrée stale (dernières données valides conservées) : on continue de
+       retenter pour rafraîchir, sinon « nouvelle tentative automatique »
+       affiché par paintSrv serait faux. */
     const c = ASRV.cache.get(S.date);
-    if (S.date === todayISO(tzName()) || !c || c.failed) { render(); fetchAssiduiteCompute(S.date); }
+    if (S.date === todayISO(tzName()) || !c || c.failed || c.stale) { render(); fetchAssiduiteCompute(S.date); }
   }, 5000);
 }
 window.ASSIDUITE = { init, S, parseHoraireRows, parseProfilRows, buildPlan, classify, connStatus, toAbs, detectKind, FAMILIES, _render: render,
