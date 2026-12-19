@@ -34,12 +34,12 @@
     { key: "acw", label: "% ACW", fmt: "pct" }
   ];
 
-  const S = { inited: false, loading: false, period: "today", date: null, days: 1, search: "", sortKey: "efficiency", sortDir: -1, selAgent: null, data: null, charts: {}, apexOk: null };
+  const S = { inited: false, loading: false, period: "today", date: null, days: 1, search: "", sortKey: "efficiency", sortDir: -1, selAgent: null, data: null, charts: {}, apexOk: null, sub: "global", cSort: { key: "totP", dir: -1 } };
 
   /* ── Helpers ── */
   const $ = (sel) => document.querySelector(sel);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const pctTxt = (v) => (v == null || !isFinite(v)) ? "N/A" : (v * 100).toFixed(1).replace(".", ",") + " %";
+  const pctTxt = (v) => (v == null || !isFinite(v)) ? "" : (v * 100).toFixed(1).replace(".", ",") + " %";
   const ptsTxt = (v) => { const s = (Math.abs(v) * 100).toFixed(1).replace(".", ","); return (v >= 0 ? "+" : "−") + s + " pts"; };
   const fmtDur = (ms) => {
     if (ms == null || !isFinite(ms) || ms < 0) return "-";
@@ -57,6 +57,7 @@
     const rows = ok.flatMap(d => d.rows || []);
     const g = ok.map(d => d.global);
     const sum = (k) => g.reduce((a, x) => a + (x[k] || 0), 0);
+    const sumQ = (k) => { const m = {}; for (const d of ok) for (const r of (d.rows || [])) for (const [q, n] of Object.entries(r[k] || {})) m[q] = (m[q] || 0) + n; return m; };
     const pc = (num, den) => (den > 0 ? num / den : null);
     const talkMs = sum("talkMs"), wrapMs = sum("wrapMs"), nConnected = sum("nConnected");
     return {
@@ -80,7 +81,11 @@
         retraitAutre: pc(sum("reunionMs") + sum("coachingMs") + sum("briefMs"), sum("logNetMs")),
         retraitGlobal: pc(sum("reunionMs") + sum("coachingMs") + sum("briefMs") + sum("cafeMs"), sum("logNetMs")),
         absenteisme: pc(sum("absMs"), sum("plannedMs"))
-      }
+      },
+      traitesPhone: sumQ("traitesPhone"),
+      traitesMail: sumQ("traitesMail"),
+      qTalkMs: sumQ("qTalkMs"),
+      qWrapMs: sumQ("qWrapMs")
     };
   }
   const readyPctOf = (r) => (r.logNetMs > 0 ? r.readyMs / r.logNetMs : null);
@@ -124,6 +129,11 @@
 .eff-root { --eff-border:${C.border}; font-family:Inter,"Segoe UI",system-ui,sans-serif; background:${C.bg}; border-radius:16px; padding:14px; min-height:400px; position:relative; }
 .eff-root, .eff-root * { box-sizing:border-box; }
 .eff-num { font-variant-numeric: tabular-nums; }
+.eff-q { font-variant-numeric: tabular-nums; color:#334155; font-size:11px; }
+.eff-subtabs { display:flex; gap:4px; margin:10px 0 14px; border-bottom:1px solid var(--eff-border); flex-wrap:wrap; }
+.eff-subtab { appearance:none; border:none; background:transparent; font:inherit; font-size:12.5px; font-weight:600; color:#64748B; padding:8px 14px; cursor:pointer; border-bottom:2px solid transparent; }
+.eff-subtab:hover { color:${C.ink}; }
+.eff-subtab.on { color:${C.primary}; border-bottom-color:${C.primary}; }
 .eff-toolbar { display:flex; flex-wrap:wrap; gap:10px; align-items:center; background:#fff; border:1px solid var(--eff-border); border-radius:14px; padding:10px 14px; margin-bottom:12px; }
 .eff-toolbar label { font-size:12px; font-weight:600; color:#475569; margin-right:4px; }
 .eff-inp { border:1px solid var(--eff-border); border-radius:10px; padding:7px 10px; font-size:13px; background:#fff; color:${C.ink}; font-variant-numeric:tabular-nums; }
@@ -194,6 +204,11 @@
   <span id="eff-status" class="eff-status"></span>
 </div>
 <div id="eff-banner"></div>
+<div class="eff-subtabs" role="tablist">
+  <button id="eff-sub-global" class="eff-subtab" type="button" role="tab">Vue globale</button>
+  <button id="eff-sub-comp" class="eff-subtab" type="button" role="tab">Perf par compétences</button>
+</div>
+<div id="eff-global">
 <div id="eff-kpis" class="eff-cards"></div>
 <div id="eff-ctx" class="eff-ctx"></div>
 <div id="eff-diagblock" class="eff-panel" style="margin-bottom:12px"></div>
@@ -211,6 +226,8 @@
   </div>
   <div id="eff-table"></div>
 </div>
+</div>
+<div id="eff-comp" class="hidden"></div>
 <div id="eff-overlay" class="eff-overlay hidden"><div class="eff-spin"><i></i><i></i><i></i></div><div class="lbl">Calcul serveur en cours…</div></div>`;
   }
 
@@ -256,6 +273,7 @@
       if ($("#eff-ctx")) $("#eff-ctx").innerHTML = "";
       if ($("#eff-diagblock")) $("#eff-diagblock").innerHTML = "";
       if ($("#eff-table")) $("#eff-table").innerHTML = "";
+      if ($("#eff-comp")) $("#eff-comp").innerHTML = "";
       const label = ERR_LABELS[e.code] || ERR_LABELS[e.message] || `Erreur serveur (${e.code || e.message}).`;
       if (bn) bn.innerHTML = `<div class="eff-banner err">⚠ ${esc(label)}</div>`;
       if (st) { st.className = "eff-status err"; st.innerHTML = `<span class="eff-dot"></span> Erreur serveur`; }
@@ -276,6 +294,7 @@
       $("#eff-kpis").innerHTML = ""; $("#eff-ctx").innerHTML = ""; $("#eff-diagblock").innerHTML = ""; $("#eff-table").innerHTML = "";
       const errs = j.series.filter(d => d && d.error).map(d => frDate(d.date));
       if (bn) bn.innerHTML = `<div class="eff-banner empty">ℹ Aucune donnée Timelines pour ${errs.length ? esc(errs.join(", ")) : "cette période"} - les données ne sont pas (encore) dans la base.</div>`;
+      if (S.sub === "comp") renderCompView();
       return;
     }
     if (bn) bn.innerHTML = "";
@@ -284,7 +303,109 @@
     renderCtx(g);
     renderDiagBlock(g);
     renderTable(g);
-    await renderCharts(j, g);
+    if (S.sub === "comp") { clearCharts(); renderCompView(); }
+    else await renderCharts(j, g);
+  }
+
+  /* ── Sous-onglet "Perf par compétences" ── */
+  const canalOf = (q) => (q === "MAIL" ? "Mail" : "Phone");
+  function compRowsFiltered() {
+    let rows = effRowsFlat();
+    if (S.search) {
+      const q = S.search.toLowerCase();
+      rows = rows.filter(r => String(r.name || "").toLowerCase().includes(q) || String(r.wd || "").toLowerCase().includes(q));
+    }
+    if (S.selAgent) rows = rows.filter(r => r.nice === S.selAgent);
+    return rows;
+  }
+  function setSub(sub) {
+    S.sub = sub;
+    const gg = $("#eff-global"), cc = $("#eff-comp"), bg = $("#eff-sub-global"), bc = $("#eff-sub-comp");
+    if (!gg || !cc) return;
+    if (sub === "comp") { gg.classList.add("hidden"); cc.classList.remove("hidden"); if (bg) bg.classList.remove("on"); if (bc) bc.classList.add("on"); clearCharts(); renderCompView(); }
+    else { gg.classList.remove("hidden"); cc.classList.add("hidden"); if (bg) bg.classList.add("on"); if (bc) bc.classList.remove("on"); if (S.data) render(); }
+  }
+  function renderCompView() {
+    const host = $("#eff-comp");
+    if (!host) return;
+    const j = S.data;
+    const usable = j && Array.isArray(j.series) ? j.series.filter(d => d && d.global && !d.error) : [];
+    if (!usable.length) { host.innerHTML = `<div class="eff-banner empty">ℹ Aucune donnée pour cette période.</div>`; return; }
+    const rows = compRowsFiltered();
+    const comps = new Map();
+    const bump = (q, n, talk, wrap) => { let a = comps.get(q); if (!a) { a = { n: 0, talk: 0, wrap: 0 }; comps.set(q, a); } a.n += n || 0; a.talk += talk || 0; a.wrap += wrap || 0; };
+    for (const r of rows) {
+      const qt = r.qTalkMs || {}, qw = r.qWrapMs || {};
+      for (const [q, n] of Object.entries(r.traitesPhone || {})) bump(q, n, qt[q] || 0, qw[q] || 0);
+      for (const [q, n] of Object.entries(r.traitesMail || {})) bump(q, n, qt[q] || 0, qw[q] || 0);
+    }
+    const compList = [...comps.entries()].filter(([, a]) => a.n > 0 || a.talk > 0).sort((x, y) => y[1].n - x[1].n);
+    const cards = compList.map(([q, a]) => {
+      const dmt = a.n > 0 ? Math.round((a.talk + a.wrap) / 1000 / a.n) : null;
+      const acw = (a.talk + a.wrap) > 0 ? a.wrap / (a.talk + a.wrap) : null;
+      return `<div class="eff-card"><div class="t">${esc(q === "AUTRE" ? "Autre" : q)} <span class="sub" style="margin:0">(${canalOf(q)})</span></div><div class="v eff-num">${a.n}</div><div class="sub">DMT ${dmt != null ? dmt + " s" : "-"} · ACW ${acw != null ? (acw * 100).toFixed(1).replace(".", ",") + " %" : "-"}</div></div>`;
+    }).join("");
+
+    const byAgent = new Map();
+    for (const r of rows) {
+      let a = byAgent.get(r.nice);
+      if (!a) { a = { name: r.name, wd: r.wd || "", phones: {}, mails: {}, nP: 0, nM: 0, talk: 0, wrap: 0 }; byAgent.set(r.nice, a); }
+      const qt = r.qTalkMs || {}, qw = r.qWrapMs || {};
+      for (const [q, n] of Object.entries(r.traitesPhone || {})) { a.phones[q] = (a.phones[q] || 0) + n; a.nP += n; }
+      for (const [q, n] of Object.entries(r.traitesMail || {})) { a.mails[q] = (a.mails[q] || 0) + n; a.nM += n; }
+      for (const [q, ms] of Object.entries(qt)) { if (!a._talk) a._talk = {}; a._talk[q] = (a._talk[q] || 0) + ms; }
+      for (const [q, ms] of Object.entries(qw)) { if (!a._wrap) a._wrap = {}; a._wrap[q] = (a._wrap[q] || 0) + ms; }
+      a.talk += r.talkMs || 0; a.wrap += r.wrapMs || 0;
+    }
+    const csort = S.cSort || { key: "totP", dir: -1 };
+    const sval = (a, k) => (k === "name" ? String(a.name || "") : k === "totP" ? a.nP : k === "totM" ? a.nM : k === "dmt" ? (a.nP + a.nM > 0 ? (a.talk + a.wrap) / 1000 / (a.nP + a.nM) : null) : k === "acw" ? ((a.talk + a.wrap) > 0 ? a.wrap / (a.talk + a.wrap) : null) : qSum(k === "nP" ? a.phones : a.mails));
+    const agents = [...byAgent.values()].sort((x, y) => {
+      const vx = sval(x, csort.key), vy = sval(y, csort.key);
+      if (typeof vx === "string") return vx.localeCompare(String(vy)) * csort.dir;
+      if (vx == null && vy == null) return 0;
+      if (vx == null) return 1;
+      if (vy == null) return -1;
+      return (vx - vy) * csort.dir;
+    });
+    const cth = (k, l) => `<th data-c="${k}">${l}${csort.key === k ? (csort.dir < 0 ? " ▼" : " ▲") : ""}</th>`;
+    let tbl = `<table class="eff-table"><thead><tr>${cth("name", "Agent")}${cth("nP", "Traités Phone")}${cth("nM", "Traités Mails")}${cth("totP", "Total Phone")}${cth("totM", "Total Mails")}${cth("dmt", "DMT (s)")}${cth("acw", "ACW %")}</tr></thead><tbody>`;
+    for (const a of agents) {
+      const dmt = (a.nP + a.nM) > 0 ? Math.round((a.talk + a.wrap) / 1000 / (a.nP + a.nM)) : null;
+      const acw = (a.talk + a.wrap) > 0 ? a.wrap / (a.talk + a.wrap) : null;
+      tbl += `<tr><td><strong>${esc(a.name)}</strong></td><td class="eff-q">${esc(qTxt(a.phones))}</td><td class="eff-q">${esc(qTxt(a.mails))}</td><td class="eff-num">${a.nP || ""}</td><td class="eff-num">${a.nM || ""}</td><td class="eff-num">${dmt != null ? dmt : ""}</td><td class="eff-num">${acw != null ? (acw * 100).toFixed(1).replace(".", ",") + "%" : ""}</td></tr>`;
+    }
+    if (!agents.length) tbl += `<tr><td colspan="7" style="text-align:center;color:#94A3B8;padding:18px">Aucune interaction traitée pour cette période${S.search ? " (recherche sans résultat)" : ""}.</td></tr>`;
+    tbl += `</tbody></table>`;
+
+    const det = [];
+    for (const r of rows) {
+      const qt = r.qTalkMs || {}, qw = r.qWrapMs || {};
+      const seen = new Set([...Object.keys(r.traitesPhone || {}), ...Object.keys(r.traitesMail || {}), ...Object.keys(qt), ...Object.keys(qw)]);
+      for (const q of seen) {
+        const n = (r.traitesPhone || {})[q] || (r.traitesMail || {})[q] || 0;
+        det.push({ name: r.name, nice: r.nice, canal: canalOf(q), comp: q, n, talk: qt[q] || 0, wrap: qw[q] || 0 });
+      }
+    }
+    det.sort((x, y) => (y.n - x.n) || String(x.name).localeCompare(String(y.name)) || String(x.comp).localeCompare(String(y.comp)));
+    let dtbl = `<table class="eff-table"><thead><tr><th>Agent</th><th>Canal</th><th>Compétence</th><th>Traités</th><th>Temps de conversation</th><th>Temps wrap</th><th>DMT (s)</th><th>ACW %</th></tr></thead><tbody>`;
+    for (const d of det) {
+      const dmt = d.n > 0 ? Math.round((d.talk + d.wrap) / 1000 / d.n) : null;
+      const acw = (d.talk + d.wrap) > 0 ? d.wrap / (d.talk + d.wrap) : null;
+      dtbl += `<tr><td><strong>${esc(d.name)}</strong></td><td>${esc(d.canal)}</td><td>${esc(d.comp === "AUTRE" ? "Autre" : d.comp)}</td><td class="eff-num">${d.n || ""}</td><td class="eff-num">${d.talk > 0 ? fmtDur(d.talk) : ""}</td><td class="eff-num">${d.wrap > 0 ? fmtDur(d.wrap) : ""}</td><td class="eff-num">${dmt != null ? dmt : ""}</td><td class="eff-num">${acw != null ? (acw * 100).toFixed(1).replace(".", ",") + "%" : ""}</td></tr>`;
+    }
+    if (!det.length) dtbl += `<tr><td colspan="8" style="text-align:center;color:#94A3B8;padding:18px">Aucune interaction traitée pour cette période.</td></tr>`;
+    dtbl += `</tbody></table>`;
+
+    host.innerHTML = (cards ? `<div class="eff-cards" style="margin-bottom:12px">${cards}</div>` : `<div class="eff-banner empty" style="margin-bottom:12px">ℹ Aucune compétence détectée pour cette période - les données collectées avant l'ajout du champ file n'ont pas la compétence par interaction.</div>`)
+      + `<div class="eff-tablewrap" style="margin-bottom:12px"><h3 style="font-size:13px;font-weight:700;margin:0 0 6px">Traités par agent et par compétence</h3>${tbl}</div>`
+      + `<div class="eff-tablewrap"><h3 style="font-size:13px;font-weight:700;margin:0 0 6px">Détail perf par compétence et par agent</h3>${dtbl}</div>`;
+    host.querySelectorAll("th[data-c]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const k = el.getAttribute("data-c");
+        if (S.cSort.key === k) S.cSort.dir = -S.cSort.dir; else S.cSort = { key: k, dir: k === "name" ? 1 : -1 };
+        renderCompView();
+      });
+    });
   }
 
   function deltaBadge(key, val) {
@@ -328,7 +449,7 @@
       const c = cells[i];
       let val, sub = "";
       if (m.fmt === "pct") { val = pctTxt(c.v); sub = c.k === "adherence" ? "présence dans le shift planifié" : c.k === "acw" ? "wrap / (talk + wrap)" : "Ready / H_log_net"; }
-      else { val = c.v != null ? fmtDur(c.v) : "N/A"; sub = "Temps de traitement / nb contacts"; }
+      else { val = c.v != null ? fmtDur(c.v) : ""; sub = "Temps de traitement / nb contacts"; }
       return `<div class="eff-card"><div class="t">${m.label}</div><div class="v eff-num">${val}</div><div class="sub">${sub}</div></div>`;
     }).join("");
   }
@@ -368,7 +489,9 @@
     const k = S.sortKey, dir = S.sortDir;
     rows.sort((a, b) => {
       let va, vb;
-      if (TAUX_COLS.some(c => c.k === k)) { va = a.taux ? a.taux[k] : null; vb = b.taux ? b.taux[k] : null; }
+      if (k === "_traitesPhone") { va = qSum(a.traitesPhone); vb = qSum(b.traitesPhone); }
+      else if (k === "_traitesMail") { va = qSum(a.traitesMail); vb = qSum(b.traitesMail); }
+      else if (TAUX_COLS.some(c => c.k === k)) { va = a.taux ? a.taux[k] : null; vb = b.taux ? b.taux[k] : null; }
       else { va = a[k]; vb = b[k]; }
       if (va == null && vb == null) return 0;
       if (va == null) return 1;
@@ -379,16 +502,18 @@
     return rows;
   }
   function tauxCell(v, color) {
-    if (v == null || !isFinite(v)) return `<span class="eff-num" style="color:#94A3B8">N/A</span>`;
+    if (v == null || !isFinite(v)) return "";
     const w = Math.max(0, Math.min(100, v * 100));
     return `<span class="eff-num">${(v * 100).toFixed(1).replace(".", ",")}%</span><span class="eff-bar"><i style="width:${w}%;background:${color}"></i></span>`;
   }
+  const qSum = (q) => Object.entries(q || {}).reduce((a, [, n]) => a + n, 0);
+  const qTxt = (q) => Object.entries(q || {}).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k === "AUTRE" ? "Autre" : k} ${n}`).join(" · ");
   function renderTable() {
     const rows = sortedRows();
     const th = (k, l) => `<th data-k="${k}">${l}${S.sortKey === k ? (S.sortDir < 0 ? " ▼" : " ▲") : ""}</th>`;
     let html = `<table class="eff-table"><thead><tr>
       ${th("name", "Agent")}${th("_date", "Date")}${th("plannedMs", "Planifié")}${th("logNetMs", "H_log_net")}${th("prodDispoMs", "H_prod_dispo")}${th("traitementMs", "Traitement")}
-      ${TAUX_COLS.map(c => th(c.k, c.l)).join("")}${th("dmtSec", "DMT (s)")}${th("acwPct", "ACW %")}${th("_diag", "Diagnostic")}
+      ${TAUX_COLS.map(c => th(c.k, c.l)).join("")}${th("dmtSec", "DMT (s)")}${th("acwPct", "ACW %")}${th("_traitesPhone", "Traités Phone")}${th("_traitesMail", "Traités Mails")}${th("_diag", "Diagnostic")}
     </tr></thead><tbody>`;
     for (const r of rows) {
       const d = diagnosticOf(r);
@@ -401,12 +526,14 @@
         <td>${fmtDur(r.plannedMs)}</td><td>${fmtDur(r.logNetMs)}</td><td>${fmtDur(r.prodDispoMs)}</td><td>${fmtDur(r.traitementMs)}</td>
         <td>${tauxCell(t.occupation, C.primary)}</td><td>${tauxCell(t.efficiency, C.green)}</td><td>${tauxCell(t.conge, C.cyan)}</td>
         <td>${tauxCell(t.pauseCafe, C.amber)}</td><td>${tauxCell(t.retraitAutre, C.violet)}</td><td>${tauxCell(t.retraitGlobal, "#6366F1")}</td><td>${tauxCell(t.absenteisme, C.red)}</td>
-        <td>${dmt != null ? `<span class="eff-num">${dmt}</span>` : '<span style="color:#94A3B8">N/A</span>'}</td>
-        <td>${acw != null ? `<span class="eff-num">${(acw * 100).toFixed(1).replace(".", ",")}%</span>` : '<span style="color:#94A3B8">N/A</span>'}</td>
+        <td>${dmt != null ? `<span class="eff-num">${dmt}</span>` : ''}</td>
+        <td>${acw != null ? `<span class="eff-num">${(acw * 100).toFixed(1).replace(".", ",")}%</span>` : ''}</td>
+        <td class="eff-q">${esc(qTxt(r.traitesPhone))}</td>
+        <td class="eff-q">${esc(qTxt(r.traitesMail))}</td>
         <td><span class="eff-diag" style="background:${d.color}">${d.label}</span></td>
       </tr>`;
     }
-    if (!rows.length) html += `<tr><td colspan="16" style="text-align:center;color:#94A3B8;padding:18px">Aucun agent - ${S.search ? "recherche sans résultat" : "aucune donnée pour la période"}</td></tr>`;
+    if (!rows.length) html += `<tr><td colspan="18" style="text-align:center;color:#94A3B8;padding:18px">Aucun agent - ${S.search ? "recherche sans résultat" : "aucune donnée pour la période"}</td></tr>`;
     html += `</tbody></table>`;
     $("#eff-table").innerHTML = html;
     $("#eff-table").querySelectorAll("th[data-k]").forEach((el) => {
@@ -506,7 +633,7 @@
         xaxis: { categories: top.map(r => r.name), tickAmount: 5, labels: { formatter: (v) => v + " %" } },
         colors: [C.green, C.primary],
         fill: { opacity: 0.9 },
-        tooltip: { y: { formatter: (v) => (v == null ? "N/A" : String(v).replace(".", ",") + " %") } },
+        tooltip: { y: { formatter: (v) => (v == null ? "" : String(v).replace(".", ",") + " %") } },
         legend: { position: "top" }
       }));
       S.charts.bar.render();
@@ -546,7 +673,7 @@
         colors: [C.green, C.primary],
         stroke: { curve: "smooth", width: 2.5 },
         fill: { type: "gradient", gradient: { shadeIntensity: 0.4, opacityFrom: 0.35, opacityTo: 0.03 } },
-        tooltip: { y: { formatter: (v) => (v == null ? "N/A" : String(v).replace(".", ",") + " %") } },
+        tooltip: { y: { formatter: (v) => (v == null ? "" : String(v).replace(".", ",") + " %") } },
         legend: { position: "top" }
       }));
       S.charts.area.render();
@@ -613,6 +740,9 @@
     root.innerHTML = skeleton();
     S.date = todayISO(); S.days = 1; S.period = "today";
     $("#eff-period").value = "today";
+    $("#eff-sub-global").addEventListener("click", () => setSub("global"));
+    $("#eff-sub-comp").addEventListener("click", () => setSub("comp"));
+    setSub(S.sub || "global");
     $("#eff-period").addEventListener("change", () => { S.period = $("#eff-period").value; applyPeriod(); load(); });
     $("#eff-date").addEventListener("change", () => {
       if (S.period === "range") { applyPeriod(); load(); return; }
@@ -625,10 +755,10 @@
     let searchTimer = null;
     $("#eff-search").addEventListener("input", () => {
       clearTimeout(searchTimer);
-      searchTimer = setTimeout(() => { S.search = $("#eff-search").value.trim(); if (S.data) renderTable(); }, 150);
+      searchTimer = setTimeout(() => { S.search = $("#eff-search").value.trim(); if (!S.data) return; if (S.sub === "comp") renderCompView(); else renderTable(); }, 150);
     });
     $("#eff-reset").addEventListener("click", () => {
-      S.period = "today"; S.date = todayISO(); S.days = 1; S.search = ""; S.selAgent = null; S.sortKey = "efficiency"; S.sortDir = -1;
+      S.period = "today"; S.date = todayISO(); S.days = 1; S.search = ""; S.selAgent = null; S.sortKey = "efficiency"; S.sortDir = -1; S.cSort = { key: "totP", dir: -1 };
       $("#eff-period").value = "today"; $("#eff-date").value = S.date; $("#eff-search").value = "";
       const fi = $("#eff-from"); if (fi) { fi.value = ""; fi.style.display = "none"; }
       load();

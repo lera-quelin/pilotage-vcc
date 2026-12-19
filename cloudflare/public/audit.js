@@ -681,7 +681,7 @@ function renderEcart(main) {
   html += card('A. Retards à l\'arrivée', lates.length, table(
     H(['Agent', 'Début Shift', 'Fin Shift', 'Heure début retard', 'Heure fin retard', 'Durée totale', 'Statut / Requalification', 'Commentaire', 'Action']),
     lates.map(r => checkRow(r, C(r, [esc(r.agent), fmtMin(r.shiftS), fmtMin(r.shiftE), esc(r.start), esc(r.end), fmtDeltaSec(r.durSec)]))).join(''), em)
-    + `<div class="au-empty">« Vrai retard » validé : &lt; 1 minute → « Retards &amp; dépassements tolérés », sinon → « Audit saisie écart sur Nice » (section Retards) · « Panne / Outage » → « Pannes impactantes recensées ».</div>`);
+    + `<div class="au-empty">Les retards de moins d'une minute basculent automatiquement dans « Retards &amp; dépassements tolérés » sans coche · « Vrai retard » validé : &lt; 1 minute → « Retards &amp; dépassements tolérés », sinon → « Audit saisie écart sur Nice » (section Retards) · « Panne / Outage » → « Pannes impactantes recensées ».</div>`);
   html += card('B. Gaps - déconnexions en cours de shift', gaps.length, table(
     H(['Agent', 'Heure de délogage', 'Heure de relogage', 'Durée du gap', 'Requalification', 'Commentaire', 'Action']),
     gaps.map(r => checkRow(r, C(r, [esc(r.agent), esc(r.start), esc(r.end), fmtDurMs(r.durMs)]))).join(''), em)
@@ -754,21 +754,23 @@ function renderTolere(main) {
   const auto = [];
   for (const d of rangeDays()) {
     const comp = computeFor(d);
-    for (const it of ((comp && comp.lunchTolere) || [])) if (!routedUids.has(it.uid)) auto.push(Object.assign({ _d: d }, it));
+    for (const it of ((comp && comp.lunchTolere) || [])) if (!routedUids.has(it.uid)) auto.push(Object.assign({ _d: d, _autoType: 'Dépassement pause déjeuner' }, it));
+    for (const it of ((comp && comp.latesTolere) || [])) if (!routedUids.has(it.uid)) auto.push(Object.assign({ _d: d, _autoType: 'Retard arrivée' }, it));
   }
+  auto.sort((x, y) => String(x.date || x._d || '').localeCompare(String(y.date || y._d || '')));
   const rows = routed.map(([uid, v]) => `<tr>
         <td>${esc(v.agent)}</td><td>${esc(v.date || '')}</td><td>${esc(v.type || '')}</td>
         <td>${esc(v.start || '')}</td><td>${esc(v.end || '')}</td><td>${esc(v.dur || '')}</td>
         <td><input class="au-inp" data-comment="${esc(uid)}" value="${esc((ST.decisions[uid] || {}).comment || '')}" placeholder="Commentaire…" /></td>
       </tr>`).join('')
     + auto.map(it => `<tr>
-        <td>${esc(it.agent)}</td><td>${esc(it.date || it._d || S.date)}</td><td>Dépassement pause déjeuner <span class="au-muted">(toléré - auto)</span></td>
-        <td>${esc(it.start || '-')}</td><td>${esc(it.end || '-')}</td><td>${fmtDurMs(it.durMs)}</td>
+        <td>${esc(it.agent)}</td><td>${esc(it.date || it._d || S.date)}</td><td>${esc(it._autoType)} <span class="au-muted">(toléré - auto)</span></td>
+        <td>${esc(it.start || '-')}</td><td>${esc(it.end || '-')}</td><td>${it.durMs != null ? fmtDurMs(it.durMs) : (it.durSec != null ? fmtDurMs(it.durSec * 1000) : '-')}</td>
         <td><input class="au-inp" data-comment="${esc(it.uid)}" value="${esc((ST.decisions[it.uid] || {}).comment || '')}" placeholder="Commentaire…" /></td>
       </tr>`).join('');
   main.innerHTML = card('Retards & dépassements tolérés (&lt; 1 minute)', routed.length + auto.length,
     table(['Agent', 'Date', 'Type', 'Heure début', 'Heure fin', 'Durée', 'Commentaire'], rows, tableEmptyFor(S.date) || 'Aucun élément détecté.'))
-    + `<div class="au-card"><div class="au-empty">Alimenté automatiquement : dépassements de pause déjeuner &lt; 1 minute détectés sur la date affichée (tolérés, sans saisie Nice) + « Vrai retard » et dépassements confirmés de moins d'une minute.</div></div>`;
+    + `<div class="au-card"><div class="au-empty">Alimenté automatiquement : retards à l'arrivée et dépassements de pause déjeuner &lt; 1 minute détectés sur la date affichée (tolérés, sans saisie Nice) + « Vrai retard » et dépassements confirmés de moins d'une minute.</div></div>`;
 }
 
 /* ── Sous-onglets 7 et 8 : récurrences sur fenêtre glissante (calculs serveur) ── */
