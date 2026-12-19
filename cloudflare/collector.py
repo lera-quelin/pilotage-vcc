@@ -86,7 +86,7 @@ log = logging.getLogger("collector")
 
 FLASH_QUEUE_COMP = {"Hyper": "HYPER", "AFR": "AFR", "Drive": "DRIVE", "SAV": "SAV", "C2E": "HYPER", "SAM": "SAV"}
 DMT_TARGETS = {"HYPER": 300, "AFR": 350, "DRIVE": 343, "SAV": 382, "MAIL": 514}
-ALERT_QUEUE_COMP = {"Hyper": "HYPER", "AFR": "AFR", "Drive": "DRIVE", "SAV": "SAV", "C2E": "HYPER", "SAM": "SAV", "BCN FR": "MAIL", "BCN EN": "MAIL"}
+ALERT_QUEUE_COMP = {"Hyper": "HYPER", "AFR": "AFR", "Drive": "DRIVE", "SAV": "SAV", "C2E": "HYPER", "SAM": "SAV", "BCN FR": "BCN", "BCN EN": "BCN"}
 
 STATS_HEADERS = {"accept": "application/vnd.newvoicemedia.v3+json", "content-type": "application/json", "x-external-id": "CC-Dashboards", "x-requested-with": "XMLHttpRequest"}
 INTERACTIONS_HEADERS = {"accept": "application/vnd.newvoicemedia.v5+json", "x-nvm-application": "TeamDashboardsUI"}
@@ -566,6 +566,30 @@ FLASH_QS = FlashQS(HERE / "flash_qs_prev.json", HERE / "flash_qs_manual.json", H
 
 STATE: dict[str, Any] = {"agents": [], "queues": [], "globals": {}, "last_agent_scrape": 0.0, "last_queue_scrape": 0.0, "connected": False, "mode": "starting", "errors": []}
 _MAIL_HIST: dict[str, Any] = {"day": "", "buckets": {}}   # Case-SF par heure Paris : cumuls Offered/Answered (max vus) + dernier Backlog — poussé au DO chaque tick
+_MAIL_HIST_PATH = HERE / "flash_mail_hist.json"
+_MAIL_HIST_SAVE_TS = [0.0]
+
+def _mail_hist_save():
+    """Persistance locale de l'historique mails : un redémarrage du collector
+    recharge les créneaux déjà comptés au lieu de repousser un historique tronqué
+    (le DO fusionne de toute façon avec sa copie durable - double sécurité)."""
+    try:
+        _MAIL_HIST_PATH.write_text(json.dumps(_MAIL_HIST, ensure_ascii=False), encoding="utf-8")
+    except Exception as e:
+        log.warning("[MAIL-HIST] sauvegarde KO: %s", str(e)[:80])
+
+def _mail_hist_load():
+    try:
+        if _MAIL_HIST_PATH.exists():
+            d = json.loads(_MAIL_HIST_PATH.read_text(encoding="utf-8"))
+            if isinstance(d, dict) and d.get("day"):
+                if d["day"] != datetime.now(PARIS_TZ).strftime("%Y-%m-%d"):
+                    return   # journée précédente : repart à zéro (les archives sont dans le DO)
+                _MAIL_HIST["day"] = d["day"]
+                _MAIL_HIST["buckets"] = d.get("buckets") if isinstance(d.get("buckets"), dict) else {}
+                log.info("[MAIL-HIST] reprise : %s, %d créneaux rechargeés", _MAIL_HIST["day"], len(_MAIL_HIST["buckets"]))
+    except Exception as e:
+        log.warning("[MAIL-HIST] chargement KO: %s", str(e)[:80])
 
 def _mail_hist_sample(sf: dict | None):
     """Historise la file mails Case-SF par créneau horaire Paris (fenêtre 08h-21h).
@@ -588,6 +612,10 @@ def _mail_hist_sample(sf: dict | None):
     if of > b["recu"]: b["recu"] = of
     if an > b["trait"]: b["trait"] = an
     b["backlog"] = int(sf.get("currentlyWaiting") or 0)
+    now_ts = time.time()
+    if now_ts - _MAIL_HIST_SAVE_TS[0] > 60:
+        _MAIL_HIST_SAVE_TS[0] = now_ts
+        _mail_hist_save()
 
 def _mail_hist_payload() -> dict:
     return {"day": _MAIL_HIST["day"], "buckets": {k: dict(v) for k, v in _MAIL_HIST["buckets"].items()}}
@@ -657,6 +685,7 @@ def _mail_hist_payload() -> dict:
     return {"day": _MAIL_HIST["day"] or datetime.now(PARIS_TZ).strftime("%Y-%m-%d"), "buckets": buckets}
 
 _mail_manual_load()
+_mail_hist_load()
 TEAM_PAGE: Page | None = None
 RTA_PAGE_REF: list[Page] = []
 CONTAINER_CACHE: dict[str, tuple[Any, float]] = {}
@@ -1973,10 +2002,12 @@ def _tl_events_for(items, today_prefix=None):
         ev = {"s":it.get("start") or "","l":label,"d":int(dur),"p":is_pause,"w":is_work,"lo":is_lo,"c":color,"m":(it.get("interaction") or {}).get("medium"),"dir":(it.get("interaction") or {}).get("direction")}
         if typ == "Interaction":
             inter = it.get("interaction") or {}
-            # Compétence = file d'arrivée (mapping Flash/Alertes, files BCN → MAIL)
-            # sinon repli sur la compétence skills de l'agent (mapping existant
-            # utilisé dans les onglets Agents / Alertes) pour les appels ; les
-            # mails Case-SF sans file restent qualifiés MAIL côté Worker.
+            # Compétence = file d'arrivée (mapping Flash/Alertes). Les mails
+            # (medium Case-SF/Salesforce) ont leurs propres files, qui les
+            # qualifient AFR/DRIVE/… via le même mapping ; sans file mappable
+            # ils restent MAIL générique côté Worker. BCN FR/EN = appels (BCN).
+            # Sinon repli sur la compétence skills de l'agent (mapping existant
+            # utilisé dans les onglets Agents / Alertes) pour les appels.
             q = _queue_comp_of(inter)
             if not q:
                 med = (inter.get("medium") or "").lower()
@@ -2092,13 +2123,13 @@ _QUEUE_COMP_NS = {_ns(k): v for k, v in {**FLASH_QUEUE_COMP, **ALERT_QUEUE_COMP}
 _TL_COMP_CACHE: dict = {"ts": 0.0, "map": {}}
 
 def _tl_comp_map_cached() -> dict:
-    """Compétence skills par agent (mapping existant Agents / Alertes), BCN
-    ramené à MAIL pour coller au barème DMT et aux files « BCN FR/EN ».
+    """Compétence skills par agent (mapping existant Agents / Alertes). BCN reste
+    BCN : ce sont des appels (files BCN FR/EN), jamais des mails.
     Cache 60 s : _agent_comp_map relit l'état courant à chaque appel."""
     now = time.time()
     if now - _TL_COMP_CACHE["ts"] > 60:
         try:
-            _TL_COMP_CACHE["map"] = {k: ("MAIL" if v == "BCN" else v) for k, v in _agent_comp_map().items()}
+            _TL_COMP_CACHE["map"] = dict(_agent_comp_map())
         except Exception:
             pass
         _TL_COMP_CACHE["ts"] = now
@@ -2123,7 +2154,7 @@ def _queue_comp_of(inter) -> str | None:
     if comp: return comp
     for word, c in (("drive", "DRIVE"), ("sav", "SAV"), ("c2e", "HYPER"),
                     ("afr", "AFR"), ("hyper", "HYPER"), ("sam", "SAV"),
-                    ("bcn", "MAIL"), ("mail", "MAIL"), ("barcelone", "MAIL")):
+                    ("bcn", "BCN"), ("barcelone", "BCN"), ("mail", "MAIL")):
         if re.search(rf"\b{word}\b", nq): return c
     return None
 
@@ -2146,6 +2177,15 @@ def _log_queue_names_once(items) -> None:
         log.info("[DMT-QUEUE] files vues dans agent-activities (%d) : %s", len(names), ", ".join(sorted(names))[:600])
     else:
         log.warning("[DMT-QUEUE] aucun queueName exposé dans agent-activities — attribution DMT par file inopérante, repli skills")
+    for it in items or []:
+        inter = it.get("interaction") or {}
+        med = str(inter.get("medium") or "").lower()
+        if "case" in med or "salesforce" in med:
+            try:
+                log.info("[DMT-QUEUE] exemple interaction mail (champs exposés par l'API) : %s", json.dumps(inter, default=str)[:900])
+            except Exception:
+                log.info("[DMT-QUEUE] interaction mail keys : %s", sorted(inter.keys()))
+            break
 
 def _dmt_acc_for_window(items, win_start_paris, cre_min: int, n_cre: int) -> dict:
     """Agrège (durée_ms, nb appels Connected) par (comp, idx créneau) pour une
