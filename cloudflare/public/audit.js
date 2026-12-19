@@ -654,7 +654,7 @@ function renderRecurrences(main) {
   main.innerHTML = card('Récurrences des dépassements de pauses', null, `<div class="au-empty">Fenêtre glissante : 7 jours se terminant le ${esc(iso)} (date affichée incluse). Chaque ligne agrège les occurrences de toute la fenêtre : « Dates concernées » liste les jours où des dépassements ont eu lieu (pas uniquement la date affichée) et la « Durée cumulée des dépassements » est la somme des dépassements sur ces jours. Tri par récurrences décroissantes.</div>`);
   if (recOverlay(main, iso)) return;
   const rec = recFor(iso);
-  const nd = (rec && rec.dates_no_data && rec.dates_no_data.length) ? `<div class="au-card"><div class="au-empty">⚠ Sans données Timelines sur la fenêtre : ${rec.dates_no_data.map(esc).join(', ')}</div></div>` : '';
+  const nd = (rec && rec.dates_no_data && rec.dates_no_data.length) ? `<div class="au-card"><div class="au-empty">ℹ Aucune Timeline source dans la base pour : ${rec.dates_no_data.map(esc).join(', ')} - les récurrences de ces jours ne peuvent pas être comptées (le collector récupère chaque journée à la demande).</div></div>` : '';
   const datesOf = (a) => (a.dates || []).join(', ');
   const lunch = (rec && rec.lunch) || [], coffee = (rec && rec.coffee) || [];
   let html = nd;

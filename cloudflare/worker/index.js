@@ -424,8 +424,14 @@ async function auRecurrences(env, parsed, iso, days) {
   const window = []; for (let i = days - 1; i >= 0; i--) window.push(auAddDays(iso, -i));
   let liveAgents = null;
   try { const r = await hubFetch(env, "/tl_live"); if (r.ok) { const j = await r.json(); if (Array.isArray(j.agents) && j.agents.length) liveAgents = j.agents; } } catch (e) { /* indisponible */ }
+  /* Archives par lots de 10 dates : au-delà, on ne dépend pas d'une limite
+     éventuelle du DO et chaque lot est indépendant (une erreur ne prive pas
+     toute la fenêtre). */
   let archDays = {};
-  try { const r = await hubFetch(env, "/arch?dates=" + encodeURIComponent(window.join(","))); if (r.ok) { const j = await r.json(); archDays = (j && j.days) || {}; } } catch (e) { /* indisponible */ }
+  for (let i = 0; i < window.length; i += 10) {
+    const lot = window.slice(i, i + 10);
+    try { const r = await hubFetch(env, "/arch?dates=" + encodeURIComponent(lot.join(","))); if (r.ok) { const j = await r.json(); Object.assign(archDays, (j && j.days) || {}); } } catch (e) { /* indisponible */ }
+  }
   const lunchAgg = new Map(), coffeeAgg = new Map(), manqAgg = new Map();
   const bump = (map, it, d, durMs) => {
     const k = String(it.nice || it.agent || "");
@@ -704,7 +710,7 @@ export default {
     // ─── GET /tl_arch?dates=2026-12-11,2026-12-12 (Dashboard : archives Timelines) ───
     if (path === "/tl_arch" && request.method === "GET") {
       const dates = (url.searchParams.get("dates") || "")
-        .split(",").map(s => s.trim()).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).slice(0, 5);
+        .split(",").map(s => s.trim()).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).slice(0, 31);
       const days = {};
       try {
         const r = await hubFetch(env, "/arch?dates=" + encodeURIComponent(dates.join(",")));
@@ -1020,10 +1026,11 @@ export default {
       }
       const archDates = dates.filter(x => !isLiveDate(x));
       let archDays = {};
-      if (archDates.length) {
+      for (let i = 0; i < archDates.length; i += 10) {
+        const lot = archDates.slice(i, i + 10);
         try {
-          const r = await hubFetch(env, "/arch?dates=" + encodeURIComponent(archDates.join(",")));
-          if (r.ok) { const j = await r.json(); archDays = j.days || {}; }
+          const r = await hubFetch(env, "/arch?dates=" + encodeURIComponent(lot.join(",")));
+          if (r.ok) { const j = await r.json(); Object.assign(archDays, (j && j.days) || {}); }
         } catch (e) { /* repli KV ci-dessous */ }
       }
       for (const x of archDates) {
@@ -1581,7 +1588,7 @@ export class StateHub {
     // GET /arch?dates=a,b : archives Timelines réassemblées {days: {date: {date, agents}}}
     if (url.pathname === "/arch" && request.method === "GET") {
       const dates = (url.searchParams.get("dates") || "")
-        .split(",").map(s => s.trim()).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).slice(0, 5);
+        .split(",").map(s => s.trim()).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).slice(0, 31);
       if (!this._ensureTable()) return json({ error: "sql_unavailable" }, 500, CORS);
       const days = {};
       for (const d of dates) {
