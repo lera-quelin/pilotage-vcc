@@ -572,6 +572,7 @@
         <span id="flash-cur-cre" class="text-[10px] font-bold px-3 py-1 rounded-xl bg-amber-50 text-amber-700 border border-amber-200"></span>
         <span id="flash-weight-type" class="text-[10px] font-bold px-3 py-1 rounded-xl bg-violet-50 text-violet-700 border border-violet-200"></span>
         <button id="flash-reload" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200" title="Recharger les prévisions depuis flash_qs_prev.json">↻ Prévisions</button>
+        <button id="flash-only-done" type="button" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-white text-slate-600 hover:bg-slate-100 border border-slate-300" aria-pressed="false" title="Masque les créneaux en cours et à venir dans tous les tableaux : ne restent que les créneaux réalisés et les lignes Global / Total (idéal pour les captures d'écran)">📸 Réalisés seulement</button>
         <button id="flash-export" class="text-[10px] font-bold px-3 py-1 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200">⬇ Export</button>
         <input id="flash-hist-date" type="date" class="text-[10px] font-bold px-2 py-1 rounded-lg bg-white text-slate-700 border border-slate-200" title="Choisir la date : le Flash QS de ce jour se charge automatiquement (base de données, lecture seule)">
         <button id="flash-hist-live" class="hidden text-[10px] font-bold px-3 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-300">↩ Retour au live</button>
@@ -2857,6 +2858,19 @@ function renderCompetencies() {
 let FLASH = null;
 let FLASH_HIST = null;   // date consultée en historique (string) - null = live
 let FLASH_HIST_LOADING = false;   // fetch d'archive en cours : les ticks ne doivent pas écraser les skeletons
+/* Mode « capture » : ne garde que les créneaux réalisés (+ lignes Global / Total) dans tous les tableaux
+   par créneau - plus de zéros ni de lignes vides (en cours / à venir) sur les captures d'écran. */
+let FLASH_ONLY_DONE = false;
+function flashRowsList(f) {
+  const all = (f && f.creneaux) || [];
+  return FLASH_ONLY_DONE ? all.filter(c => c && c.is_realisees && !c.is_current) : all;
+}
+function flashOnlyDonePaint() {
+  const b = document.getElementById('flash-only-done'); if (!b) return;
+  b.setAttribute('aria-pressed', FLASH_ONLY_DONE ? 'true' : 'false');
+  b.className = 'text-[10px] font-bold px-3 py-1 rounded-lg border ' + (FLASH_ONLY_DONE ? 'bg-indigo-600 text-white hover:bg-indigo-700 border-indigo-700' : 'bg-white text-slate-600 hover:bg-slate-100 border-slate-300');
+  b.textContent = FLASH_ONLY_DONE ? '📸 Réalisés seulement : ON' : '📸 Réalisés seulement';
+}
 let FLASH_HIST_EMPTY = null;   // date demandée sans archive : état stable « aucun historique » (les ticks ne réaffichent pas le live)
 let PREV_DATA = null;          // données prévisions + capacitaire (onglet Prévision)
 let PREV_EDIT = { mode: false, previsions: {}, capacitaire: {} };
@@ -3041,7 +3055,7 @@ function renderFlashDeltas(f) {
   const colsPerSec = comps.length + 1; // comps + Global
   function secHdr(label, color) { return `<th colspan="${colsPerSec}" class="px-1 py-1.5 text-center text-[9px] font-extrabold uppercase text-white" style="background:${color}">${label}</th>`; }
   function subHdr() { return comps.map(c => `<th class="px-0.5 py-1 text-center text-[8px] font-bold" style="color:${FLASH_COLORS[c]||'#64748b'}">${c}</th>`).join('') + '<th class="px-0.5 py-1 text-center text-[8px] font-bold text-slate-600" style="background:var(--tint-blue)">Global</th>'; }
-  const rows = f.creneaux.map(c => {
+  const rows = flashRowsList(f).map(c => {
     function deltaCells(key) {
       const isPrev = key === 'prev';
       const vals = comps.map(comp => { const d=(c.data||{})[comp]||{}; return d[key] ?? 0; });
@@ -3089,7 +3103,7 @@ function renderFlashSaisie(f) {
   const comps = f.competencies || [];
   function compsSub() { return comps.map(c => `<th class="px-1 py-1 text-center text-[8px] font-bold" style="color:${FLASH_COLORS[c]||'#64748b'}">${c}</th>`).join(''); }
   function secHdr(label, color) { return `<th colspan="${comps.length}" class="px-1 py-1.5 text-center text-[9px] font-extrabold uppercase text-white" style="background:${color}">${label}</th>`; }
-  const rows = f.creneaux.map(c => {
+  const rows = flashRowsList(f).map(c => {
     // Cellules PREVISION (non-éditables, auto-calculées)
     function prevCells() {
       return comps.map(comp => {
@@ -3131,7 +3145,7 @@ function renderFlashKpisCreneaux(f) {
   const comps = f.competencies || [];
   function kpiSec(label, color) { return `<th colspan="${comps.length}" class="px-1 py-1 text-center text-[9px] font-extrabold uppercase text-white" style="background:${color}">${label}</th>`; }
   function compsSub() { return comps.map(c => `<th class="px-1 py-1 text-center text-[8px] font-bold" style="color:${FLASH_COLORS[c]||'#64748b'}">${c}</th>`).join(''); }
-  const rows = f.creneaux.map(c => {
+  const rows = flashRowsList(f).map(c => {
     function kpiCells(key) { return comps.map(comp => { const d=(c.data||{})[comp]||{}; const c2=pctColor(d[key]); return `<td class="px-1 py-1 text-center text-[9px] font-bold ${c2.bg} ${c2.text}">${c2.label}</td>`; }).join(''); }
     const rowBg = c.is_current ? 'bg-amber-50' : '';
     return `<tr class="${rowBg}"><td class="px-1 py-1 whitespace-nowrap"><div class="text-[9px] font-bold text-slate-700">${c.label||c.start+'-'+c.end}</div></td>${kpiCells('qp')}${kpiCells('qs')}${kpiCells('qs_60')}${kpiCells('qs_115')}</tr>`;
@@ -3198,7 +3212,8 @@ function renderMailCreneaux() {
       return `<td class="px-2 py-1 text-center ${FLASH_HIST ? '' : 'cursor-pointer hover:ring-2 ring-orange-400'}" title="${title}" ${click}><span class="text-[10px] font-black" style="color:${color}">${val ?? '-'}</span></td>`;
     };
     const rowBg = h === curH ? 'bg-amber-50' : (h % 2 ? '' : 'bg-slate-50');
-    rows.push(`<tr class="${rowBg}"><td class="px-2 py-1 text-[10px] font-bold text-slate-700 whitespace-nowrap">${String(h).padStart(2,'0')}h - ${String(h+1).padStart(2,'0')}h</td><td class="px-2 py-1 text-center text-[10px] font-bold text-slate-800">${b.backlog ?? '-'}</td>${cumCell('recu', recu)}${cumCell('trait', trait)}<td class="px-2 py-1 text-center text-[10px] font-bold text-slate-800">${dRecu ?? '-'}</td><td class="px-2 py-1 text-center text-[10px] font-bold text-slate-800">${dTrait ?? '-'}</td></tr>`);
+    const hideRow = FLASH_ONLY_DONE && ((curH >= 0 && h >= curH) || (recu == null && trait == null && b.backlog == null));
+    if (!hideRow) rows.push(`<tr class="${rowBg}"><td class="px-2 py-1 text-[10px] font-bold text-slate-700 whitespace-nowrap">${String(h).padStart(2,'0')}h - ${String(h+1).padStart(2,'0')}h</td><td class="px-2 py-1 text-center text-[10px] font-bold text-slate-800">${b.backlog ?? '-'}</td>${cumCell('recu', recu)}${cumCell('trait', trait)}<td class="px-2 py-1 text-center text-[10px] font-bold text-slate-800">${dRecu ?? '-'}</td><td class="px-2 py-1 text-center text-[10px] font-bold text-slate-800">${dTrait ?? '-'}</td></tr>`);
     if (recu != null) { lastRecu = recu; lastTrait = trait ?? lastTrait; lastBacklog = b.backlog; }
     pRecu = recu != null ? recu : pRecu; pTrait = trait != null ? trait : pTrait;
   }
@@ -3540,7 +3555,7 @@ document.addEventListener('DOMContentLoaded', bindExportButtons);
 function renderFlashTotalCreneaux(f) {
   const el = document.getElementById('flash-total-creneaux'); if (!el) return;
   const comps = f.competencies || [];
-  const rows = f.creneaux.map(c => {
+  const rows = flashRowsList(f).map(c => {
     let prev=0, recu=0, trait=0;
     for (const comp of comps) { const d=(c.data||{})[comp]||{}; prev+=d.prev||0; recu+=d.recus||0; trait+=d.traites||0; }
     const rowBg = c.is_current ? 'bg-amber-50' : '';
@@ -3571,7 +3586,7 @@ function renderFlashDMTCreneaux(f) {
     return `<td class="px-2 py-1 text-center text-[10px] font-bold" style="background:var(--tint-blue);color:var(--ink-blue)">${tgt!=null?tgt+'s':'-'}</td>`;
   }).join('');
   // Une ligne par créneau
-  const rows = (f.creneaux||[]).map(c => {
+  const rows = flashRowsList(f).map(c => {
     const rowBg = c.is_current ? 'bg-amber-50' : (c.is_future ? 'opacity-40' : '');
     const cells = comps.map(comp => {
       const d = (c.data||{})[comp]||{};
@@ -3807,6 +3822,8 @@ document.addEventListener('DOMContentLoaded', () => {
   const btn=document.getElementById('flash-reload');
   if(btn) btn.onclick=async()=>{btn.disabled=true;btn.textContent='…';try{await fetch(API_BASE + '/flash_qs/reload',{method:'POST'});}catch(e){console.warn(e);}await flashQsLoad();await prevLoad();btn.disabled=false;btn.textContent='↻ Prévisions';};
   bindPrevButtons(); bindClearManualButton(); bindResetAllButton();
+  const fOnlyDone = document.getElementById('flash-only-done');
+  if (fOnlyDone) fOnlyDone.onclick = () => { FLASH_ONLY_DONE = !FLASH_ONLY_DONE; flashOnlyDonePaint(); if (!FLASH_HIST_LOADING && !FLASH_HIST_EMPTY) renderFlashQS(); };
   const fhLive=document.getElementById('flash-hist-live');
   if (fhLive) fhLive.onclick = flashHistBack;
   const fhDate=document.getElementById('flash-hist-date');
