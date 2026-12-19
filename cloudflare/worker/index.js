@@ -664,9 +664,16 @@ function auEffGlobal(rows) {
     for (const n of Object.values(r.traitesMail || {})) nTraites += n || 0;
   }
   const pc = (num, den) => (den > 0 ? num / den : null);
+  /* Absentéisme global = même définition binaire que Check assiduité :
+     agents non connectés (MISSING) / agents dont le shift a démarré
+     (ONTIME+LATE+MISSING+EARLYOUT). Le rapport de durées absMs/plannedMs
+     donnait un taux différent de l'onglet Assiduité. */
+  const dueShifts = rows.filter(r => ["ONTIME", "LATE", "MISSING", "EARLYOUT"].includes(r.connK)).length;
+  const missingShifts = rows.filter(r => r.connK === "MISSING").length;
   return {
     agents: rows.length,
     absents: rows.filter(r => r.absent).length,
+    dueShifts, missingShifts,
     plannedMs, congeMs, logNetMs, prodDispoMs, traitementMs,
     cafeMs, reunionMs, briefMs, coachingMs, panneMs, autresMs, formationMs, lunchMs, logoutMs, readyMs,
     lunchOverMs, retardMs, earlyMs, absMs, adherencePct,
@@ -680,7 +687,7 @@ function auEffGlobal(rows) {
       pauseCafe: pc(cafeMs, logNetMs),
       retraitAutre: pc(reunionMs + coachingMs + briefMs, logNetMs),
       retraitGlobal: pc(reunionMs + coachingMs + briefMs + cafeMs, logNetMs),
-      absenteisme: pc(absMs, plannedMs)
+      absenteisme: dueShifts > 0 ? missingShifts / dueShifts : null
     }
   };
 }
