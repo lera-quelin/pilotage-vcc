@@ -801,6 +801,7 @@
       <button onclick="closeModal()" class="w-8 h-8 rounded-full bg-slate-200/60 hover:bg-slate-200 text-slate-500 hover:text-slate-800 flex items-center justify-center text-lg leading-none transition">&times;</button>
     </div>
     <div class="p-6">
+      <div id="modal-presence" class="mb-4 pb-4 border-b border-slate-100"></div>
       <p class="text-[11px] text-slate-500 mb-4 text-center font-medium">
         Cliquez sur une compétence pour la <b class="text-slate-800">basculer</b> (ajout/suppression).
       </p>
@@ -890,6 +891,18 @@ function statusPriority(s) { return STATE_PRIORITY[s] ?? 50; }
 function isOffline(s) { const t = (s || "").toLowerCase(); return t.includes("éconnexion") || t.includes("deconnexion") || t.includes("logged out") || t.includes("logout") || t === "offline"; }
 function getStateStyle(s) { return STATE_STYLES[s] || { bg: "bg-slate-100 text-slate-700 border-slate-200", dot: "bg-slate-400" }; }
 function isNaState(s) { return (s || "").toUpperCase().includes("N/A"); }   // scrapé tel quel quand les widgets Vonage sont en retard
+/* Style de la présence par catégorie Vonage (Ready / Away / Extended Away / Logged Out) :
+   les descriptions personnalisées (« Panier », « Formation »…) ne sont pas dans STATE_STYLES. */
+const PRESENCE_CAT_STYLES = {
+  "Ready": { bg: "bg-emerald-50 text-emerald-700 border-emerald-200", dot: "bg-emerald-500 shadow-sm shadow-emerald-500/50" },
+  "Away": { bg: "bg-yellow-50 text-yellow-800 border-yellow-200", dot: "bg-yellow-400 shadow-sm shadow-yellow-400/50" },
+  "ExtendedAway": { bg: "bg-amber-50 text-amber-800 border-amber-200", dot: "bg-amber-500 shadow-sm shadow-amber-500/50" },
+  "LoggedOut": { bg: "bg-slate-100 text-slate-600 border-slate-200", dot: "bg-slate-400" },
+};
+function getPresenceStyle(a) {
+  const cat = PRESENCE_CAT_STYLES[a && a.presenceCategory];
+  return cat || getStateStyle(a && a.presenceState);
+}
 
 /* ═══════════════════════════════════════════════════════════
    MISE EN FORME CONDITIONNELLE DES APPELS EN ATTENTE
@@ -1480,7 +1493,7 @@ function render() {
     }).join("");
 
     const stateStyle = getStateStyle(a.agentState);
-    const presenceStyle = getStateStyle(a.presenceState);
+    const presenceStyle = getPresenceStyle(a);
     const rowClass = isOffline(a.agentState) ? "opacity-40" : "";
     
     return `<tr class="border-b border-slate-100 hover:bg-sky-50/50 transition ${rowClass}" onclick="openModal(${idx})">
@@ -1500,9 +1513,9 @@ function render() {
       <td class="px-3 py-1.5">
         ${isNaState(a.presenceState)
           ? `<span class="badge-sm text-[8px] font-bold px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-500 border border-slate-200 inline-flex items-center gap-1.5 shadow-sm" title="Données en attente - le portail Vonage n'a pas encore d'état à jour"><span class="wait-spin"></span>En attente…</span>`
-          : `<span class="badge-sm text-[8px] font-bold px-1.5 py-0.5 rounded-md ${presenceStyle.bg} border inline-flex items-center gap-1 shadow-sm"><span class="w-1 h-1 rounded-full ${presenceStyle.dot}"></span>${a.presenceState}</span>`}
+          : `<span class="badge-sm text-[8px] font-bold px-1.5 py-0.5 rounded-md ${presenceStyle.bg} border inline-flex items-center gap-1 shadow-sm"><span class="w-1 h-1 rounded-full ${presenceStyle.dot}"></span>${a.presenceState}</span><span class="duration-text text-[8px] text-slate-400 ml-1 font-medium">${a.presenceStateDuration || ""}</span>`}
       </td>
-      <td class="px-3 py-1.5 interaction-text text-[8px] font-medium text-slate-600">${a.interactionState || "-"}${interactionBadges(a) ? `<div class="mt-0.5 flex flex-wrap gap-1">${interactionBadges(a)}</div>` : ""}</td>
+      <td class="px-3 py-1.5 interaction-text text-[8px] font-medium text-slate-600">${a.interactionState || "-"}${a.interactionDuration ? `<span class="duration-text text-[8px] text-slate-400 ml-1 font-medium">${a.interactionDuration}</span>` : ""}${interactionBadges(a) ? `<div class="mt-0.5 flex flex-wrap gap-1">${interactionBadges(a)}</div>` : ""}</td>
       <td class="px-3 py-1.5">${comps}</td>
     </tr>`;
   }).join("") || `<tr><td colspan="5" class="text-center text-slate-400 py-10 text-[10px] font-medium">Aucun agent trouvé</td></tr>`;
@@ -1553,9 +1566,78 @@ function openModal(agentIdx) {
   document.getElementById("modal-sub").textContent = `${currentAgent.agentState} · ${currentAgent.skills.length} skills actives`;
   changes = {};
   skillChanges = {};
+  renderModalPresence();
   renderModalPills();
   renderModalSkills();
   document.getElementById("modal").classList.remove("hidden");
+}
+
+/* ─── Présence : état courant + changement (identique Vonage, via PATCH /agents/{uuid}/presence) ─── */
+let presencePending = false;
+function renderModalPresence() {
+  const box = document.getElementById("modal-presence");
+  if (!box || !currentAgent) return;
+  const st = getPresenceStyle(currentAgent);
+  const curBadge = isNaState(currentAgent.presenceState)
+    ? `<span class="badge-sm text-[8px] font-bold px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-500 border border-slate-200 inline-flex items-center gap-1.5"><span class="wait-spin"></span>En attente…</span>`
+    : `<span class="badge-sm text-[9px] font-bold px-2 py-0.5 rounded-md ${st.bg} border inline-flex items-center gap-1.5 shadow-sm"><span class="w-1.5 h-1.5 rounded-full ${st.dot}"></span>${currentAgent.presenceState}${currentAgent.presenceStateDuration ? `<span class="font-medium opacity-70">${currentAgent.presenceStateDuration}</span>` : ""}</span>`;
+  const defs = (STATE.presence_defs || []).filter(d => d.description);
+  if (!currentAgent.uuid || !defs.length) {
+    box.innerHTML = `<div class="flex items-center justify-between gap-2">
+      <span class="text-[10px] font-bold text-slate-500 uppercase tracking-wide">Présence</span>${curBadge}</div>
+      ${!currentAgent.uuid ? `<p class="text-[9px] text-slate-400 mt-1.5">Changement indisponible : identifiant Vonage de l'agent inconnu</p>`
+        : `<p class="text-[9px] text-slate-400 mt-1.5">Changement indisponible : catalogue des présences pas encore reçu du collector</p>`}`;
+    return;
+  }
+  const groups = [];
+  defs.forEach(d => {
+    const key = d.categoryType || "Autre";
+    let g = groups.find(x => x.key === key);
+    if (!g) { g = { key, label: d.categoryDescription || key, items: [] }; groups.push(g); }
+    g.items.push(d);
+  });
+  const optGroups = groups.map(g => `<optgroup label="${g.label}">${g.items.map(d =>
+    `<option value="${d.presenceId}"${d.description === currentAgent.presenceState ? " selected" : ""}>${d.description}</option>`).join("")}</optgroup>`).join("");
+  box.innerHTML = `<div class="flex items-center justify-between gap-2 mb-2">
+      <span class="text-[10px] font-bold text-slate-500 uppercase tracking-wide">Présence</span>${curBadge}</div>
+    <div class="flex gap-1.5">
+      <select id="modal-presence-select" class="flex-1 min-w-0 text-[11px] px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-500/30">${optGroups}</select>
+      <button id="modal-presence-apply" onclick="applyPresenceChange()" class="px-3 py-1.5 text-[11px] font-bold rounded-lg bg-slate-900 text-white hover:bg-slate-800 transition shadow-sm whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed">Changer</button>
+    </div>
+    <p class="text-[9px] text-slate-400 mt-1.5">Le nouvel état s'affiche dès le prochain rafraîchissement (quelques secondes).</p>`;
+}
+
+async function applyPresenceChange() {
+  if (!currentAgent || presencePending) return;
+  const sel = document.getElementById("modal-presence-select");
+  const btn = document.getElementById("modal-presence-apply");
+  const presenceId = sel ? sel.value : "";
+  if (!presenceId) return;
+  presencePending = true;
+  if (btn) { btn.disabled = true; btn.innerHTML = `<span class="wait-spin" style="width:10px;height:10px;border-width:2px;display:inline-block;vertical-align:middle"></span> Envoi…`; }
+  try {
+    const res = await fetch(API_BASE + "/api/presence", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agent: currentAgent.uuid, agentName: currentAgent.name, presenceId, description: (sel.selectedOptions[0] || {}).text || "" })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.id) {
+      toast(`Erreur: ${data.error || res.status}${data.detail ? " - " + data.detail : ""}`, "err", 8000);
+      presencePending = false;
+      if (btn) { btn.disabled = false; btn.textContent = "Changer"; }
+      return;
+    }
+    const r = await fetch(API_BASE + "/action_batch/result?id=" + encodeURIComponent(data.id), { cache: "no-store" });
+    const rr = await r.json().catch(() => ({}));
+    if (rr.status === "done" && rr.result && rr.result.ok) toast(`Présence changée : ${rr.result.description || "OK"}`, "ok", 4000);
+    else if (rr.status === "timeout") toast(`Demande envoyée - résultat à confirmer sur le prochain rafraîchissement`, "info", 5000);
+    else toast(`Échec du changement de présence : ${(rr.result && rr.result.error) || rr.status || "erreur"}`, "err", 8000);
+  } catch (e) {
+    toast(`Erreur réseau: ${e.message}`, "err");
+  }
+  presencePending = false;
+  if (btn) { btn.disabled = false; btn.textContent = "Changer"; }
 }
 
 function renderModalPills() {
