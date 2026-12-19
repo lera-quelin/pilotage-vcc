@@ -132,10 +132,10 @@ async def fetch_presence_defs(c) -> list:
             log.info("[PRESENCE] catalogue : %d états (%d sélectionnables)", len(items), sum(1 for x in items if x["selectable"]))
         elif now - _PRESENCE_DEFS.get("warn_ts", 0.0) > 60.0:
             _PRESENCE_DEFS["warn_ts"] = now
-            log.warning("[PRESENCE] catalogue vide - HTTP %s, réponse: %.300s", r.get("status"), str(raw))
+            STATE["presence_defs_debug"] = {"ts": now, "kind": "vide", "status": r.get("status"), "reponse": str(raw)[:400]}
     elif now - _PRESENCE_DEFS.get("warn_ts", 0.0) > 60.0:
         _PRESENCE_DEFS["warn_ts"] = now
-        log.warning("[PRESENCE] catalogue KO - HTTP %s %s", r.get("status"), str(r.get("error") or "")[:120])
+        STATE["presence_defs_debug"] = {"ts": now, "kind": "echec", "status": r.get("status"), "erreur": str(r.get("error") or "")[:200]}
     return _PRESENCE_DEFS["data"]
 
 async def fetch_presence_live(c, uuids: list) -> dict:
