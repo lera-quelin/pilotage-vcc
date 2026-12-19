@@ -1972,7 +1972,17 @@ def _tl_events_for(items, today_prefix=None):
         color = "gray" if is_lo else "amber" if is_pause else "green" if is_work else "blue" if cat=="Connected" else "violet" if cat=="Wrap" else "cyan" if cat=="Ringing" else "rose" if cat=="Unexpected" else "orange" if is_conn else "slate"
         ev = {"s":it.get("start") or "","l":label,"d":int(dur),"p":is_pause,"w":is_work,"lo":is_lo,"c":color,"m":(it.get("interaction") or {}).get("medium"),"dir":(it.get("interaction") or {}).get("direction")}
         if typ == "Interaction":
-            q = _queue_comp_of(it.get("interaction") or {})
+            inter = it.get("interaction") or {}
+            # Compétence = file d'arrivée (mapping Flash/Alertes, files BCN → MAIL)
+            # sinon repli sur la compétence skills de l'agent (mapping existant
+            # utilisé dans les onglets Agents / Alertes) pour les appels ; les
+            # mails Case-SF sans file restent qualifiés MAIL côté Worker.
+            q = _queue_comp_of(inter)
+            if not q:
+                med = (inter.get("medium") or "").lower()
+                mm = (inter.get("mediumManager") or "").lower()
+                if "case" not in med and "salesforce" not in mm:
+                    q = _tl_comp_map_cached().get(str(it.get("agentId") or ""))
             if q: ev["q"] = q
         if cat == "Unexpected":
             # Statut brut de l'interaction manquée : « Rejected » (rejeté par le
@@ -2077,7 +2087,22 @@ def _agent_comp_map() -> dict:
                 m[aid] = comp; break
     return m
 
-_QUEUE_COMP_NS = {_ns(k): v for k, v in FLASH_QUEUE_COMP.items()}
+_QUEUE_COMP_NS = {_ns(k): v for k, v in {**FLASH_QUEUE_COMP, **ALERT_QUEUE_COMP}.items()}
+
+_TL_COMP_CACHE: dict = {"ts": 0.0, "map": {}}
+
+def _tl_comp_map_cached() -> dict:
+    """Compétence skills par agent (mapping existant Agents / Alertes), BCN
+    ramené à MAIL pour coller au barème DMT et aux files « BCN FR/EN ».
+    Cache 60 s : _agent_comp_map relit l'état courant à chaque appel."""
+    now = time.time()
+    if now - _TL_COMP_CACHE["ts"] > 60:
+        try:
+            _TL_COMP_CACHE["map"] = {k: ("MAIL" if v == "BCN" else v) for k, v in _agent_comp_map().items()}
+        except Exception:
+            pass
+        _TL_COMP_CACHE["ts"] = now
+    return _TL_COMP_CACHE["map"]
 
 def _queue_comp_of(inter) -> str | None:
     """Compétence d'après la file d'arrivée de l'interaction (queueName), si l'API

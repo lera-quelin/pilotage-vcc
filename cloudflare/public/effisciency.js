@@ -160,6 +160,9 @@
 .eff-panel h3 { font-size:13px; font-weight:700; color:${C.ink}; margin:0 0 6px; }
 .eff-panel .hint { font-size:11px; color:#94A3B8; margin-bottom:4px; }
 .eff-chart { width:100%; }
+.eff-chart .apexcharts-canvas { width:100% !important; margin:0 auto; }
+.eff-chart .apexcharts-legend-marker { width:12px !important; height:12px !important; border-radius:3px !important; flex:none; }
+.eff-chart .apexcharts-legend-marker svg, .eff-chart .apexcharts-legend-marker rect { display:block; width:100%; height:100%; }
 .eff-tablewrap { background:#fff; border:1px solid var(--eff-border); border-radius:14px; padding:12px 14px; overflow-x:auto; }
 .eff-table { width:100%; border-collapse:collapse; font-size:12px; color:${C.ink}; }
 .eff-table th { position:sticky; top:0; background:#F8FAFC; font-size:11px; color:#475569; text-align:right; padding:7px 8px; border-bottom:1px solid var(--eff-border); cursor:pointer; user-select:none; white-space:nowrap; }
@@ -206,7 +209,7 @@
 <div id="eff-banner"></div>
 <div class="eff-subtabs" role="tablist">
   <button id="eff-sub-global" class="eff-subtab" type="button" role="tab">Vue globale</button>
-  <button id="eff-sub-comp" class="eff-subtab" type="button" role="tab">Perf par compétences</button>
+  <button id="eff-sub-comp" class="eff-subtab" type="button" role="tab">Analyse Perf par compétences</button>
 </div>
 <div id="eff-global">
 <div id="eff-kpis" class="eff-cards"></div>
@@ -325,12 +328,12 @@
     if (sub === "comp") { gg.classList.add("hidden"); cc.classList.remove("hidden"); if (bg) bg.classList.remove("on"); if (bc) bc.classList.add("on"); clearCharts(); renderCompView(); }
     else { gg.classList.remove("hidden"); cc.classList.add("hidden"); if (bg) bg.classList.add("on"); if (bc) bc.classList.remove("on"); if (S.data) render(); }
   }
-  function renderCompView() {
+  async function renderCompView() {
     const host = $("#eff-comp");
     if (!host) return;
     const j = S.data;
     const usable = j && Array.isArray(j.series) ? j.series.filter(d => d && d.global && !d.error) : [];
-    if (!usable.length) { host.innerHTML = `<div class="eff-banner empty">ℹ Aucune donnée pour cette période.</div>`; return; }
+    if (!usable.length) { host.innerHTML = `<div class="eff-banner empty">\u2139 Aucune donn\u00e9e pour cette p\u00e9riode.</div>`; return; }
     const rows = compRowsFiltered();
     const comps = new Map();
     const bump = (q, n, talk, wrap) => { let a = comps.get(q); if (!a) { a = { n: 0, talk: 0, wrap: 0 }; comps.set(q, a); } a.n += n || 0; a.talk += talk || 0; a.wrap += wrap || 0; };
@@ -340,72 +343,105 @@
       for (const [q, n] of Object.entries(r.traitesMail || {})) bump(q, n, qt[q] || 0, qw[q] || 0);
     }
     const compList = [...comps.entries()].filter(([, a]) => a.n > 0 || a.talk > 0).sort((x, y) => y[1].n - x[1].n);
+    const compLabel = (q) => (q === "AUTRE" ? "Autre" : q);
     const cards = compList.map(([q, a]) => {
       const dmt = a.n > 0 ? Math.round((a.talk + a.wrap) / 1000 / a.n) : null;
       const acw = (a.talk + a.wrap) > 0 ? a.wrap / (a.talk + a.wrap) : null;
-      return `<div class="eff-card"><div class="t">${esc(q === "AUTRE" ? "Autre" : q)} <span class="sub" style="margin:0">(${canalOf(q)})</span></div><div class="v eff-num">${a.n}</div><div class="sub">DMT ${dmt != null ? dmt + " s" : "-"} · ACW ${acw != null ? (acw * 100).toFixed(1).replace(".", ",") + " %" : "-"}</div></div>`;
+      return `<div class="eff-card"><div class="t">${esc(compLabel(q))} <span class="sub" style="margin:0">(${canalOf(q)})</span></div><div class="v eff-num">${a.n}</div><div class="sub">DMT ${dmt != null ? dmt + " s" : "-"} · ACW ${acw != null ? (acw * 100).toFixed(1).replace(".", ",") + " %" : "-"}</div></div>`;
     }).join("");
 
     const byAgent = new Map();
     for (const r of rows) {
       let a = byAgent.get(r.nice);
-      if (!a) { a = { name: r.name, wd: r.wd || "", phones: {}, mails: {}, nP: 0, nM: 0, talk: 0, wrap: 0 }; byAgent.set(r.nice, a); }
-      const qt = r.qTalkMs || {}, qw = r.qWrapMs || {};
-      for (const [q, n] of Object.entries(r.traitesPhone || {})) { a.phones[q] = (a.phones[q] || 0) + n; a.nP += n; }
-      for (const [q, n] of Object.entries(r.traitesMail || {})) { a.mails[q] = (a.mails[q] || 0) + n; a.nM += n; }
-      for (const [q, ms] of Object.entries(qt)) { if (!a._talk) a._talk = {}; a._talk[q] = (a._talk[q] || 0) + ms; }
-      for (const [q, ms] of Object.entries(qw)) { if (!a._wrap) a._wrap = {}; a._wrap[q] = (a._wrap[q] || 0) + ms; }
-      a.talk += r.talkMs || 0; a.wrap += r.wrapMs || 0;
-    }
-    const csort = S.cSort || { key: "totP", dir: -1 };
-    const sval = (a, k) => (k === "name" ? String(a.name || "") : k === "totP" ? a.nP : k === "totM" ? a.nM : k === "dmt" ? (a.nP + a.nM > 0 ? (a.talk + a.wrap) / 1000 / (a.nP + a.nM) : null) : k === "acw" ? ((a.talk + a.wrap) > 0 ? a.wrap / (a.talk + a.wrap) : null) : qSum(k === "nP" ? a.phones : a.mails));
-    const agents = [...byAgent.values()].sort((x, y) => {
-      const vx = sval(x, csort.key), vy = sval(y, csort.key);
-      if (typeof vx === "string") return vx.localeCompare(String(vy)) * csort.dir;
-      if (vx == null && vy == null) return 0;
-      if (vx == null) return 1;
-      if (vy == null) return -1;
-      return (vx - vy) * csort.dir;
-    });
-    const cth = (k, l) => `<th data-c="${k}">${l}${csort.key === k ? (csort.dir < 0 ? " ▼" : " ▲") : ""}</th>`;
-    let tbl = `<table class="eff-table"><thead><tr>${cth("name", "Agent")}${cth("nP", "Traités Phone")}${cth("nM", "Traités Mails")}${cth("totP", "Total Phone")}${cth("totM", "Total Mails")}${cth("dmt", "DMT (s)")}${cth("acw", "ACW %")}</tr></thead><tbody>`;
-    for (const a of agents) {
-      const dmt = (a.nP + a.nM) > 0 ? Math.round((a.talk + a.wrap) / 1000 / (a.nP + a.nM)) : null;
-      const acw = (a.talk + a.wrap) > 0 ? a.wrap / (a.talk + a.wrap) : null;
-      tbl += `<tr><td><strong>${esc(a.name)}</strong></td><td class="eff-q">${esc(qTxt(a.phones))}</td><td class="eff-q">${esc(qTxt(a.mails))}</td><td class="eff-num">${a.nP || ""}</td><td class="eff-num">${a.nM || ""}</td><td class="eff-num">${dmt != null ? dmt : ""}</td><td class="eff-num">${acw != null ? (acw * 100).toFixed(1).replace(".", ",") + "%" : ""}</td></tr>`;
-    }
-    if (!agents.length) tbl += `<tr><td colspan="7" style="text-align:center;color:#94A3B8;padding:18px">Aucune interaction traitée pour cette période${S.search ? " (recherche sans résultat)" : ""}.</td></tr>`;
-    tbl += `</tbody></table>`;
-
-    const det = [];
-    for (const r of rows) {
-      const qt = r.qTalkMs || {}, qw = r.qWrapMs || {};
-      const seen = new Set([...Object.keys(r.traitesPhone || {}), ...Object.keys(r.traitesMail || {}), ...Object.keys(qt), ...Object.keys(qw)]);
-      for (const q of seen) {
-        const n = (r.traitesPhone || {})[q] || (r.traitesMail || {})[q] || 0;
-        det.push({ name: r.name, nice: r.nice, canal: canalOf(q), comp: q, n, talk: qt[q] || 0, wrap: qw[q] || 0 });
+      if (!a) { a = { name: r.name, byComp: {} }; byAgent.set(r.nice, a); }
+      for (const dict of [r.traitesPhone || {}, r.traitesMail || {}]) {
+        for (const [q, n] of Object.entries(dict)) {
+          if (!a.byComp[q]) a.byComp[q] = { n: 0, talk: 0, wrap: 0 };
+          a.byComp[q].n += n;
+          a.byComp[q].talk += ((r.qTalkMs || {})[q] || 0);
+          a.byComp[q].wrap += ((r.qWrapMs || {})[q] || 0);
+        }
       }
     }
-    det.sort((x, y) => (y.n - x.n) || String(x.name).localeCompare(String(y.name)) || String(x.comp).localeCompare(String(y.comp)));
-    let dtbl = `<table class="eff-table"><thead><tr><th>Agent</th><th>Canal</th><th>Compétence</th><th>Traités</th><th>Temps de conversation</th><th>Temps wrap</th><th>DMT (s)</th><th>ACW %</th></tr></thead><tbody>`;
-    for (const d of det) {
-      const dmt = d.n > 0 ? Math.round((d.talk + d.wrap) / 1000 / d.n) : null;
-      const acw = (d.talk + d.wrap) > 0 ? d.wrap / (d.talk + d.wrap) : null;
-      dtbl += `<tr><td><strong>${esc(d.name)}</strong></td><td>${esc(d.canal)}</td><td>${esc(d.comp === "AUTRE" ? "Autre" : d.comp)}</td><td class="eff-num">${d.n || ""}</td><td class="eff-num">${d.talk > 0 ? fmtDur(d.talk) : ""}</td><td class="eff-num">${d.wrap > 0 ? fmtDur(d.wrap) : ""}</td><td class="eff-num">${dmt != null ? dmt : ""}</td><td class="eff-num">${acw != null ? (acw * 100).toFixed(1).replace(".", ",") + "%" : ""}</td></tr>`;
-    }
-    if (!det.length) dtbl += `<tr><td colspan="8" style="text-align:center;color:#94A3B8;padding:18px">Aucune interaction traitée pour cette période.</td></tr>`;
-    dtbl += `</tbody></table>`;
+    const agents = [...byAgent.values()];
+    agents.forEach(a => { a.tot = Object.values(a.byComp).reduce((x, c) => x + c.n, 0); });
+    agents.sort((x, y) => y.tot - x.tot);
 
-    host.innerHTML = (cards ? `<div class="eff-cards" style="margin-bottom:12px">${cards}</div>` : `<div class="eff-banner empty" style="margin-bottom:12px">ℹ Aucune compétence détectée pour cette période - les données collectées avant l'ajout du champ file n'ont pas la compétence par interaction.</div>`)
-      + `<div class="eff-tablewrap" style="margin-bottom:12px"><h3 style="font-size:13px;font-weight:700;margin:0 0 6px">Traités par agent et par compétence</h3>${tbl}</div>`
-      + `<div class="eff-tablewrap"><h3 style="font-size:13px;font-weight:700;margin:0 0 6px">Détail perf par compétence et par agent</h3>${dtbl}</div>`;
-    host.querySelectorAll("th[data-c]").forEach((el) => {
-      el.addEventListener("click", () => {
-        const k = el.getAttribute("data-c");
-        if (S.cSort.key === k) S.cSort.dir = -S.cSort.dir; else S.cSort = { key: k, dir: k === "name" ? 1 : -1 };
-        renderCompView();
-      });
-    });
+    host.innerHTML = (cards ? `<div class="eff-cards" style="margin-bottom:12px">${cards}</div>` : `<div class="eff-banner empty" style="margin-bottom:12px">\u2139 Aucune comp\u00e9tence d\u00e9tect\u00e9e pour cette p\u00e9riode - les donn\u00e9es collect\u00e9es avant l'ajout du champ file n'ont pas la comp\u00e9tence par interaction.</div>`)
+      + `<div class="eff-grid">
+          <div class="eff-panel" style="grid-column:1/-1"><h3>Trait\u00e9s par agent et par comp\u00e9tence</h3><div class="hint">Barres empil\u00e9es - chaque segment = une comp\u00e9tence (AFR, DRIVE, HYPER, SAV, MAIL, Autre) · cliquez la l\u00e9gende pour isoler une comp\u00e9tence</div><div id="eff-c-agent" class="eff-chart"></div></div>
+          <div class="eff-panel"><h3>DMT par comp\u00e9tence vs cible</h3><div class="hint">DMT (s) - barres bleues : r\u00e9el · barres grises : cible Flash QS (HYPER 300 · AFR 350 · DRIVE 343 · SAV 382 · MAIL 514)</div><div id="eff-c-dmt" class="eff-chart"></div></div>
+          <div class="eff-panel"><h3>Temps de traitement par comp\u00e9tence</h3><div class="hint">Conversation + wrap par comp\u00e9tence (hh:mm)</div><div id="eff-c-time" class="eff-chart"></div></div>
+          <div class="eff-panel"><h3>R\u00e9partition Phone / Mail</h3><div class="hint">Total des interactions trait\u00e9es sur la p\u00e9riode</div><div id="eff-c-donut" class="eff-chart"></div></div>
+        </div>`;
+    const ok = await loadApex();
+    if (!ok) {
+      host.insertAdjacentHTML("beforeend", `<div class="hint" style="color:#B91C1C;padding:8px 2px">Graphiques indisponibles (CDN ApexCharts inaccessible) - les cartes et le tableau de D\u00e9tail Perf restent calcul\u00e9s serveur.</div>`);
+      return;
+    }
+    clearCharts();
+    const cmp = compList.map(([q]) => q);
+    const val = (v) => (v == null || !isFinite(v)) ? 0 : Math.round(v * 10) / 10;
+
+    /* 1. Barres empil\u00e9es : trait\u00e9s par agent et par comp\u00e9tence (top 15) */
+    const top = agents.filter(a => a.tot > 0).slice(0, 15);
+    S.charts.cAgent = new ApexCharts(document.getElementById("eff-c-agent"), baseChart({
+      chart: { type: "bar", height: Math.max(280, top.length * 26), stacked: true },
+      series: cmp.map(q => ({ name: compLabel(q) + " (" + canalOf(q) + ")", data: top.map(a => a.byComp[q] ? a.byComp[q].n : 0) })),
+      xaxis: { categories: top.map(a => a.name), labels: { style: { fontSize: "11px" } } },
+      colors: [C.primary, C.green, C.amber, C.violet, C.cyan, "#F97316", "#14B8A6", "#8B5CF6", "#94A3B8"],
+      plotOptions: { bar: { horizontal: true, borderRadius: 3, barHeight: "70%" } },
+      dataLabels: { enabled: false },
+      legend: { position: "top", fontSize: "12px" },
+      tooltip: { y: { formatter: (v) => String(Math.round(v)) + " trait\u00e9(s)" } }
+    }));
+    S.charts.cAgent.render();
+
+    /* 2. DMT par comp\u00e9tence vs cible */
+    const DMT_CIBLES = { HYPER: 300, AFR: 350, DRIVE: 343, SAV: 382, MAIL: 514 };
+    S.charts.cDmt = new ApexCharts(document.getElementById("eff-c-dmt"), baseChart({
+      chart: { type: "bar", height: 280 },
+      series: [
+        { name: "DMT r\u00e9el (s)", data: cmp.map(q => { const a = comps.get(q); return a && a.n > 0 ? Math.round((a.talk + a.wrap) / 1000 / a.n) : null; }) },
+        { name: "Cible (s)", data: cmp.map(q => DMT_CIBLES[q] != null ? DMT_CIBLES[q] : null) }
+      ],
+      xaxis: { categories: cmp.map(compLabel), labels: { style: { fontSize: "11px" } } },
+      colors: [C.primary, "#94A3B8"],
+      plotOptions: { bar: { borderRadius: 4, columnWidth: "55%" } },
+      dataLabels: { enabled: true, style: { fontSize: "10px" }, formatter: (v) => (v == null ? "" : String(Math.round(v))) },
+      legend: { position: "top", fontSize: "12px" },
+      tooltip: { y: { formatter: (v) => (v == null ? "" : String(Math.round(v)) + " s") } }
+    }));
+    S.charts.cDmt.render();
+
+    /* 3. Temps de traitement par comp\u00e9tence */
+    S.charts.cTime = new ApexCharts(document.getElementById("eff-c-time"), baseChart({
+      chart: { type: "bar", height: 280 },
+      series: [
+        { name: "Conversation", data: cmp.map(q => { const a = comps.get(q); return val((a ? a.talk : 0) / 60000); }) },
+        { name: "Wrap", data: cmp.map(q => { const a = comps.get(q); return val((a ? a.wrap : 0) / 60000); }) }
+      ],
+      xaxis: { categories: cmp.map(compLabel), labels: { style: { fontSize: "11px" } } },
+      colors: [C.primary, C.violet],
+      plotOptions: { bar: { borderRadius: 4, columnWidth: "55%" } },
+      yaxis: { title: { text: "Minutes" }, labels: { formatter: (v) => String(Math.round(v)) } },
+      legend: { position: "top", fontSize: "12px" },
+      tooltip: { y: { formatter: (v) => { const m = Number(v); return fmtDur(m * 60000); } } }
+    }));
+    S.charts.cTime.render();
+
+    /* 4. Donut Phone / Mail */
+    const totPhone = cmp.filter(q => q !== "MAIL").reduce((x, q) => x + comps.get(q).n, 0);
+    const totMail = comps.has("MAIL") ? comps.get("MAIL").n : 0;
+    S.charts.cDonut = new ApexCharts(document.getElementById("eff-c-donut"), baseChart({
+      chart: { type: "donut", height: 280 },
+      series: [totPhone, totMail],
+      labels: ["Phone", "Mail"],
+      colors: [C.primary, C.green],
+      legend: { position: "bottom", fontSize: "12px" },
+      tooltip: { y: { formatter: (v) => String(Math.round(v)) + " trait\u00e9(s)" } }
+    }));
+    S.charts.cDonut.render();
   }
 
   function deltaBadge(key, val) {
@@ -561,7 +597,8 @@
      et chevauchait la légende (panneau « Évolution dans le temps »). */
   const baseChart = (opts) => {
     const o = Object.assign({ dataLabels: { enabled: false }, legend: { fontSize: "12px" }, tooltip: { style: { fontSize: "12px" } } }, opts);
-    o.chart = Object.assign({ fontFamily: "Inter, Segoe UI, sans-serif", foreColor: "#334155", toolbar: { show: false }, animations: { duration: 350 } }, (opts && opts.chart) || {});
+    o.chart = Object.assign({ width: "100%", fontFamily: "Inter, Segoe UI, sans-serif", foreColor: "#334155", toolbar: { show: false }, animations: { duration: 350 } }, (opts && opts.chart) || {});
+    o.legend = Object.assign({ fontSize: "12px", markers: { size: 6, shape: "circle", strokeWidth: 0 } }, o.legend || {});
     return o;
   };
 
