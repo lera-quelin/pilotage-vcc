@@ -215,8 +215,8 @@
   }
 
   /* ── Fetch serveur ── */
-  async function fetchCompute() {
-    const p = new URLSearchParams({ date: S.date, days: String(S.days) });
+  async function fetchCompute(opts) {
+    const p = new URLSearchParams({ date: (opts && opts.date) || S.date, days: String((opts && opts.days) || S.days) });
     const r = await fetch(`/api/effisciency/compute?${p}`, { headers: { Accept: "application/json" } });
     let j = null;
     try { j = await r.json(); } catch (e) { /* corps non JSON */ }
@@ -505,11 +505,25 @@
       S.charts.bar.render();
     } else gb.innerHTML = `<div class="hint">Aucun agent avec du temps logué sur la période.</div>`;
 
-    /* Évolution temporelle (≥ 2 jours) */
+    /* Évolution temporelle (≥ 2 jours) : si la fenêtre sélectionnée ne compte
+       aucun jour exploitable de plus, on demande au serveur une fenêtre de
+       7 jours se terminant à la date affichée (calcul 100 % serveur, aucun
+       calcul local) pour que la courbe affiche des données. */
     const ga = document.getElementById("eff-area");
     ga.innerHTML = "";
-    const days = j.series.filter(d => d && d.global && !d.error);
+    let days = j.series.filter(d => d && d.global && !d.error);
+    let trendNote = "";
+    if (days.length < 2) {
+      try {
+        const j7 = await fetchCompute({ days: 7 });
+        const days7 = (j7.series || []).filter(d => d && d.global && !d.error);
+        if (days7.length > days.length) { days = days7; trendNote = " (fenêtre de 7 jours se terminant le " + frDate(S.date) + ")"; }
+      } catch (e) { /* fenêtre principale conservée */ }
+    }
     if (days.length >= 2) {
+      const pan = document.getElementById("eff-areap");
+      const hint = pan && pan.querySelector(".hint");
+      if (hint) hint.textContent = "Efficiency / Occupation par jour" + trendNote;
       const perDay = days.map(d => {
         const tg = d.global.taux || {};
         return { date: d.date, eff: val(tg.efficiency), occ: val(tg.occupation) };
@@ -550,7 +564,7 @@
           { name: "Départ anticipé", data: absRows.map(r => ms2min(r.earlyMs)) },
           { name: "Absence totale", data: absRows.map(r => ms2min(r.absent ? r.plannedMs : 0)) }
         ],
-        xaxis: { categories: absRows.map(r => r.name), labels: { formatter: (v) => v + " min" } },
+        xaxis: { categories: absRows.map(r => r.name), tickAmount: 5, labels: { formatter: (v) => Math.round(Number(v) || 0), hideOverlappingLabels: true, style: { fontSize: "11px" } } },
         colors: [C.amber, C.violet, "#F97316", C.red],
         tooltip: { y: { formatter: (v) => v + " min" } },
         legend: { position: "bottom", fontSize: "11px" }
