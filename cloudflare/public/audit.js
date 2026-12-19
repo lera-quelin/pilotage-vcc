@@ -1,16 +1,16 @@
 /* ═══════════════════════════════════════════════════════════════════════
-   MODULE AUDIT — onglet « Audit » (8 sous-onglets)
-   1. Planning et effectif      — incohérences RH (profils actifs) × plannings
-   2. Audit écart               — retards / gaps / absences / départs anticipés
-   3. Audit des pauses          — déjeuner, pause café, sans pause prise
-   4. Audit saisie écart sur Nice — centralisation des écarts validés
-   5. Pannes impactantes recensées — historique des requalifications « Panne / Outage »
-   6. Retards & dépassements tolérés — retards / dépassements déjeuner < 1 minute
+   MODULE AUDIT - onglet « Audit » (8 sous-onglets)
+   1. Planning et effectif      - incohérences RH (profils actifs) × plannings
+   2. Audit écart               - retards / gaps / absences / départs anticipés
+   3. Audit des pauses          - déjeuner, pause café, sans pause prise
+   4. Audit saisie écart sur Nice - centralisation des écarts validés
+   5. Pannes impactantes recensées - historique des requalifications « Panne / Outage »
+   6. Retards & dépassements tolérés - retards / dépassements déjeuner < 1 minute
       (dépassements < 1 min : bascule AUTOMATIQUE, suit la date affichée)
-   7. Récurrences des dépassements de pauses — déjeuner / café sur 7 jours, tri décroissant
-   8. Audit manqués agent — « Non répondu » (mails / appels) et « Rejeté » sur 7 jours
+   7. Récurrences des dépassements de pauses - déjeuner / café sur 7 jours, tri décroissant
+   8. Audit manqués agent - « Non répondu » (mails / appels) et « Rejeté » sur 7 jours
 
-   Calculs : 100 % serveur (GET /api/audit/compute — Worker, base + Timelines DO,
+   Calculs : 100 % serveur (GET /api/audit/compute - Worker, base + Timelines DO,
    horloge et fuseau serveur) → affichage iso entre tous les postes. Aucun
    repli local : pendant le calcul un overlay flou est affiché, en cas
    d'échec un message avec bouton « Réessayer » (jamais de calcul client).
@@ -29,16 +29,16 @@ const TZ = { paris: 'Europe/Paris', mada: 'Indian/Antananarivo' };
 const tzName = () => TZ[(window.ASSIDUITE && window.ASSIDUITE.S && window.ASSIDUITE.S.cfg && window.ASSIDUITE.S.cfg.tz) || 'paris'] || TZ.paris;
 const todayISO = (tz) => new Date().toLocaleDateString('sv-SE', { timeZone: tz || tzName() });
 const addDays = (iso, n) => { const [y, m, d] = iso.split('-').map(Number); const t = new Date(Date.UTC(y, m - 1, d + n)); return `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())}`; };
-const fmtMin = (m) => (m == null || isNaN(m)) ? '—' : `${pad(Math.floor(((m % 1440) + 1440) % 1440 / 60))}:${pad(Math.round(((m % 1440) + 1440) % 1440 % 60))}:00`;
-const fmtDurMs = (ms) => { if (ms == null || isNaN(ms) || ms < 0) return '—'; const s = Math.round(ms / 1000); return `${pad(Math.floor(s / 3600))}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`; };
-const fmtDeltaSec = (sec) => (sec == null || isNaN(sec)) ? '—' : (sec < 0 ? '-' : '') + fmtDurMs(Math.abs(sec) * 1000);
+const fmtMin = (m) => (m == null || isNaN(m)) ? '-' : `${pad(Math.floor(((m % 1440) + 1440) % 1440 / 60))}:${pad(Math.round(((m % 1440) + 1440) % 1440 % 60))}:00`;
+const fmtDurMs = (ms) => { if (ms == null || isNaN(ms) || ms < 0) return '-'; const s = Math.round(ms / 1000); return `${pad(Math.floor(s / 3600))}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`; };
+const fmtDeltaSec = (sec) => (sec == null || isNaN(sec)) ? '-' : (sec < 0 ? '-' : '') + fmtDurMs(Math.abs(sec) * 1000);
 
 /* ───────────────────────── 2. SYNCHRONISATION TEMPS RÉEL ─────────────────────────
    Décisions (coches, requalifications, commentaires, routage) : Worker /api/audit
    (KV dédiée audit_state:<date>, TTL 7 j) + broadcast WebSocket StateHub
    « AUDIT_UPDATED » (canal ?channel=audit). Pas de stockage local : l'état
    affiché vient toujours du serveur → identique sur tous les postes.
-   Fusion concurrente : chaque entrée est horodatée (`at`) — la plus récente gagne. */
+   Fusion concurrente : chaque entrée est horodatée (`at`) - la plus récente gagne. */
 const ST = { v: 1, decisions: {}, nice: {}, pannes: {}, tolere: {} };
 const SYNC = { status: 'init', ws: null, wsRetry: 0, pushTimer: 0, pending: new Map() };
 const apiBase = () => (typeof API_BASE !== 'undefined' && API_BASE) ? API_BASE : (window.API_BASE || '');
@@ -72,7 +72,7 @@ function paintSync() {
   const cfg = {
     init: ['au-wait', 'Synchronisation…'],
     on: ['au-ok', 'Synchronisé en temps réel'],
-    off: ['au-off', 'Hors ligne — reconnexion…']
+    off: ['au-off', 'Hors ligne - reconnexion…']
   }[SYNC.status] || ['au-wait', 'Synchronisation…'];
   el.className = 'au-syncdot ' + cfg[0];
   el.innerHTML = `<i></i>${cfg[1]}`;
@@ -133,6 +133,7 @@ function connectWS() {
    un overlay flou couvre l'affichage ; en cas d'échec, message + bouton Réessayer. */
 const COMPUTE = { cache: new Map(), pending: new Set() };
 function computeFor(iso) { const c = COMPUTE.cache.get(iso); return (c && c.data) || null; }
+function computeErr(iso) { const c = COMPUTE.cache.get(iso); return (c && c.err) || null; }
 function computeStatus(iso) {
   const c = COMPUTE.cache.get(iso);
   if (c && c.data) return c.failed ? 'stale' : 'ok';
@@ -143,29 +144,41 @@ function paintCalc() {
   const el = $('au-calc'); if (!el) return;
   const st = computeStatus(S.date);
   const cfg = {
-    ok: ['au-ok', 'Calculs serveur — iso'],
-    stale: ['au-off', 'Calculs serveur — recalcul…'],
+    ok: ['au-ok', 'Calculs serveur - iso'],
+    stale: ['au-off', 'Calculs serveur - recalcul…'],
     failed: ['au-off', 'Calculs serveur indisponibles'],
     loading: ['au-wait', 'Calculs serveur…']
   }[st];
   el.className = 'au-syncdot ' + cfg[0];
   el.innerHTML = `<i></i>${cfg[1]}`;
 }
+/* Fetch avec garde-fou temporel : une requête qui pend ne bloque jamais
+   l'affichage (retry automatique possible au tick suivant). */
+function fetchT(url, ms) {
+  const ctl = (typeof AbortController === 'function') ? new AbortController() : null;
+  const t = ctl ? setTimeout(() => ctl.abort(), ms || 25000) : null;
+  return fetch(url, { cache: 'no-store', signal: ctl ? ctl.signal : undefined }).finally(() => { if (t) clearTimeout(t); });
+}
 function fetchCompute(iso) {
   if (!iso || !apiBase() || COMPUTE.pending.has(iso)) return Promise.resolve(null);
   COMPUTE.pending.add(iso);
-  return fetch(apiBase() + '/api/audit/compute?date=' + encodeURIComponent(iso), { cache: 'no-store' })
-    .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+  return fetchT(apiBase() + '/api/audit/compute?date=' + encodeURIComponent(iso))
+    .then(async r => {
+      let j = null;
+      try { j = await r.json(); } catch (e) { /* corps non JSON */ }
+      if (!r.ok) { const err = new Error('HTTP ' + r.status); err.code = (j && j.error) || ('http_' + r.status); throw err; }
+      return j;
+    })
     .then(j => {
-      if (j && j.date === iso && j.lates) COMPUTE.cache.set(iso, { data: j, failed: false });
-      else { const prev = COMPUTE.cache.get(iso); COMPUTE.cache.set(iso, { data: (prev && prev.data) || null, failed: true }); }
+      if (j && j.date === iso && j.lates) COMPUTE.cache.set(iso, { data: j, failed: false, err: null });
+      else { const prev = COMPUTE.cache.get(iso); COMPUTE.cache.set(iso, { data: (prev && prev.data) || null, failed: true, err: 'bad_payload' }); }
       paintCalc();
       if (iso === S.date) render();
       return j || null;
     })
-    .catch(() => {
+    .catch((e) => {
       const prev = COMPUTE.cache.get(iso);
-      COMPUTE.cache.set(iso, { data: (prev && prev.data) || null, failed: true });
+      COMPUTE.cache.set(iso, { data: (prev && prev.data) || null, failed: true, err: e.code || 'network' });
       paintCalc();
       if (iso === S.date) render();
       return null;
@@ -184,17 +197,22 @@ function recStatus(iso) {
 function fetchRecurrences(iso) {
   if (!iso || !apiBase() || RECC.pending.has(iso)) return Promise.resolve(null);
   RECC.pending.add(iso);
-  return fetch(apiBase() + '/api/audit/recurrences?date=' + encodeURIComponent(iso) + '&days=7', { cache: 'no-store' })
-    .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+  return fetchT(apiBase() + '/api/audit/recurrences?date=' + encodeURIComponent(iso) + '&days=7')
+    .then(async r => {
+      let j = null;
+      try { j = await r.json(); } catch (e) { /* corps non JSON */ }
+      if (!r.ok) { const err = new Error('HTTP ' + r.status); err.code = (j && j.error) || ('http_' + r.status); throw err; }
+      return j;
+    })
     .then(j => {
-      if (j && j.date === iso && j.window) RECC.cache.set(iso, { data: j, failed: false });
-      else { const prev = RECC.cache.get(iso); RECC.cache.set(iso, { data: (prev && prev.data) || null, failed: true }); }
+      if (j && j.date === iso && j.window) RECC.cache.set(iso, { data: j, failed: false, err: null });
+      else { const prev = RECC.cache.get(iso); RECC.cache.set(iso, { data: (prev && prev.data) || null, failed: true, err: 'bad_payload' }); }
       if (iso === S.date) render();
       return j || null;
     })
-    .catch(() => {
+    .catch((e) => {
       const prev = RECC.cache.get(iso);
-      RECC.cache.set(iso, { data: (prev && prev.data) || null, failed: true });
+      RECC.cache.set(iso, { data: (prev && prev.data) || null, failed: true, err: e.code || 'network' });
       if (iso === S.date) render();
       return null;
     })
@@ -232,19 +250,40 @@ const planAnomaliesFor = (iso) => {
   const c = computeFor(iso);
   return (c && c.plan) || null;
 };
-/* Overlay plein affichage pendant le calcul serveur (fond flouté) + état d'erreur */
+/* Overlay plein affichage pendant le calcul serveur (fond flouté) + état d'erreur.
+   Trois états bien distincts : en cours (spinner), pas de données pour la date
+   (404 no_timelines_for_date - le collector récupère à la demande), échec réel. */
 function computeOverlay(iso) {
   const st = computeStatus(iso);
   if (st === 'ok') return '';
-  if (st === 'stale') return `<div class="au-card" style="border-color:#f59e0b"><div class="au-empty" style="color:#b45309">⚠ Derniers calculs serveur affichés — nouveau calcul en cours ou indisponible (aucun calcul local).</div></div>`;
+  if (st === 'stale') return `<div class="au-card" style="border-color:#f59e0b"><div class="au-empty" style="color:#b45309">⚠ Derniers calculs serveur affichés - nouveau calcul en cours ou indisponible (aucun calcul local).</div></div>`;
   const main = $('au-main');
   const ov = document.createElement('div');
   ov.className = 'au-overlay';
+  const errCode = computeErr(iso);
   ov.innerHTML = st === 'failed'
-    ? `<div class="au-spin" style="display:none"></div><div style="font-size:12.5px;font-weight:800;color:#b45309">⚠ Calculs serveur indisponibles</div><div class="au-muted" style="font-size:11px;max-width:340px;text-align:center">L'affichage reste identique sur tous les postes : aucun calcul local n'est effectué. Vérifiez la connexion puis réessayez.</div><button class="au-btn" data-act="retry-calc">↻ Réessayer</button>`
+    ? (errCode === 'no_timelines_for_date'
+      ? `<div style="font-size:12.5px;font-weight:800;color:#b45309">ℹ Aucune donnée Timelines pour le ${esc(iso)}</div><div class="au-muted" style="font-size:11px;max-width:360px;text-align:center">Ni live ni archive dans la base pour cette journée - le collector la récupère à la demande. Réessayez dans quelques instants.</div><button class="au-btn" data-act="retry-calc">↻ Réessayer</button>`
+      : errCode === 'month_not_parsed'
+        ? `<div style="font-size:12.5px;font-weight:800;color:#b45309">ℹ Planning du mois non chargé</div><div class="au-muted" style="font-size:11px;max-width:360px;text-align:center">La base ne contient pas encore le planning parsé du mois concerné.</div><button class="au-btn" data-act="retry-calc">↻ Réessayer</button>`
+        : `<div style="font-size:12.5px;font-weight:800;color:#b45309">⚠ Calculs serveur indisponibles</div><div class="au-muted" style="font-size:11px;max-width:340px;text-align:center">L'affichage reste identique sur tous les postes : aucun calcul local n'est effectué. Vérifiez la connexion puis réessayez.</div><button class="au-btn" data-act="retry-calc">↻ Réessayer</button>`)
     : `<div class="au-spin"></div><div style="font-size:12px;font-weight:700;color:var(--muted)">Calculs serveur en cours…</div>`;
   if (main) main.appendChild(ov);
   return '';
+}
+/* Message d'attente / d'erreur pour les tableaux (jamais « Aucun élément détecté »
+   tant que le calcul serveur n'a pas abouti). */
+function tableEmptyFor(iso) {
+  const st = computeStatus(iso);
+  if (st === 'loading') return '⏳ Calculs serveur en cours - les détections vont s\'afficher ici…';
+  if (st === 'failed') {
+    const code = computeErr(iso);
+    if (code === 'no_timelines_for_date') return `ℹ Aucune donnée Timelines pour le ${esc(iso)} (ni live ni archive) - le collector récupère la journée à la demande, réessayez.`;
+    if (code === 'month_not_parsed') return 'ℹ Planning du mois non chargé dans la base - réessayez après chargement par le collector.';
+    return '⚠ Calculs serveur indisponibles - vérifiez la connexion puis « Réessayer ».';
+  }
+  if (st === 'stale') return '⚠ Derniers calculs serveur affichés - recalcul en cours ou indisponible.';
+  return null;
 }
 
 /* ───────────────────────── 3. ÉTAT UI ───────────────────────── */
@@ -267,7 +306,7 @@ function routeItem(uid, item, requalValue) {
   if (route === 'nice:absence' || route === 'nice:retard' || route === 'nice:consultation' || route === 'nice:depart') {
     ST.nice[uid] = { section: route.split(':')[1], agent: item.agent, nice: item.nice, date: item.date, detail: niceDetail(item), done: false, at: Date.now() };
   } else if (route && route.startsWith('pannes:')) {
-    ST.pannes[uid] = { agent: item.agent, nice: item.nice, date: item.date, type: route.split(':')[1], start: item.start || '', end: item.end || item.endReel || '', dur: item.durSec != null ? fmtDeltaSec(item.durSec) : (item.durMs != null ? fmtDurMs(item.durMs) : '—'), comment: '', at: Date.now() };
+    ST.pannes[uid] = { agent: item.agent, nice: item.nice, date: item.date, type: route.split(':')[1], start: item.start || '', end: item.end || item.endReel || '', dur: item.durSec != null ? fmtDeltaSec(item.durSec) : (item.durMs != null ? fmtDurMs(item.durMs) : '-'), comment: '', at: Date.now() };
   } else if (route === 'tolere') {
     ST.tolere[uid] = { agent: item.agent, nice: item.nice, date: item.date, type: item.kind === 'lunch' ? 'Dépassement pause déjeuner' : 'Retard arrivée', start: item.start || '', end: item.end || '', dur: item.kind === 'lunch' ? fmtDurMs(item.durMs) : fmtDeltaSec(item.durSec), at: Date.now() };
   }
@@ -286,7 +325,7 @@ function niceDetail(item) {
   return '';
 }
 
-/* ───────────────────────── 8. UI — SHELL & STYLES ───────────────────────── */
+/* ───────────────────────── 8. UI - SHELL & STYLES ───────────────────────── */
 const SUBS = [
   ['plan', 'Planning et effectif'],
   ['ecart', 'Audit écart'],
@@ -308,6 +347,8 @@ function injectStyles() {
   .au-table{width:100%;border-collapse:collapse;font-size:11.5px}
   .au-table th{text-align:left;padding:.35rem .5rem;color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:.04em;border-bottom:1px solid var(--border);white-space:nowrap}
   .au-table td{padding:.4rem .5rem;border-bottom:1px solid var(--border);vertical-align:middle}
+  .au-2col{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:.75rem;align-items:start}
+  .au-2col .au-card{margin-bottom:0}
   .au-table tr.au-ok td{background:rgba(16,185,129,.12)}
   .au-table tr.au-ok td:first-child{box-shadow:inset 3px 0 0 #10b981}
   .au-check{width:17px;height:17px;accent-color:#10b981;cursor:pointer}
@@ -348,7 +389,7 @@ function buildShell() {
       <span id="au-sync" class="au-syncdot au-wait"><i></i>Synchronisation…</span>
       <span id="au-calc" class="au-syncdot au-wait"><i></i>Calculs serveur…</span>
       <div style="flex:1"></div>
-      <button class="au-btn" data-act="resetday" title="Efface les décisions d'audit de ce jour">Réinitialiser ce jour</button>
+      <button class="au-btn" data-act="resetday" title="Efface uniquement les décisions d'audit de la date affichée (coches, requalifications, commentaires, routages Nice/Pannes). Demande une confirmation, les autres dates ne sont pas touchées.">Effacer les décisions du jour</button>
     </div>
   </div>
   <div class="au-ribbon" id="au-ribbon">${SUBS.map(([k, l], i) => `<button data-sub="${k}" class="${k === S.sub ? 'on' : ''}">${i + 1}. ${esc(l)}</button>`).join('')}</div>
@@ -362,7 +403,25 @@ function buildShell() {
     else if (b.dataset.act === 'today') { S.date = todayISO(); render(); remoteLoad(S.date); fetchCompute(S.date); }
     else if (b.dataset.act === 'retry-calc') { COMPUTE.cache.delete(S.date); paintCalc(); render(); fetchCompute(S.date); }
     else if (b.dataset.act === 'retry-rec') { RECC.cache.delete(S.date); render(); fetchRecurrences(S.date); }
-    else if (b.dataset.act === 'resetday') { if (confirm(`Effacer toutes les décisions d'audit du ${S.date} ?`)) { Object.keys(ST.decisions).filter(k => (k.split('|')[1] || '') === S.date).forEach(k => delete ST.decisions[k]); Object.keys(ST.nice).filter(k => (ST.nice[k].date || '') === S.date).forEach(k => delete ST.nice[k]); Object.keys(ST.pannes).filter(k => (ST.pannes[k].date || '') === S.date).forEach(k => delete ST.pannes[k]); Object.keys(ST.tolere).filter(k => (ST.tolere[k].date || '') === S.date).forEach(k => delete ST.tolere[k]); saveStore(true); } }
+    else if (b.dataset.act === 'resetday') {
+      /* Efface UNIQUEMENT les décisions de la date affichée (jamais les autres
+         jours). Le décompte est annoncé avant confirmation : aucune perte de
+         données des autres dates n'est possible. */
+      const iso = S.date;
+      const countFor = (keys, valTest) => keys.filter(k => valTest(k)).length;
+      const n = countFor(Object.keys(ST.decisions), k => (k.split('|')[1] || '') === iso)
+        + countFor(Object.keys(ST.nice), k => (ST.nice[k].date || '') === iso)
+        + countFor(Object.keys(ST.pannes), k => (ST.pannes[k].date || '') === iso)
+        + countFor(Object.keys(ST.tolere), k => (ST.tolere[k].date || '') === iso);
+      if (!n) { alert(`Aucune décision enregistrée pour le ${iso} : rien à effacer.`); return; }
+      if (confirm(`Effacer les ${n} décision(s) d'audit du ${iso} ?\n\nSont concernées UNIQUEMENT les décisions de cette journée (coches, requalifications, commentaires, routages Nice / Pannes / tolérés). Les autres dates ne sont pas touchées.`)) {
+        Object.keys(ST.decisions).filter(k => (k.split('|')[1] || '') === iso).forEach(k => delete ST.decisions[k]);
+        Object.keys(ST.nice).filter(k => (ST.nice[k].date || '') === iso).forEach(k => delete ST.nice[k]);
+        Object.keys(ST.pannes).filter(k => (ST.pannes[k].date || '') === iso).forEach(k => delete ST.pannes[k]);
+        Object.keys(ST.tolere).filter(k => (ST.tolere[k].date || '') === iso).forEach(k => delete ST.tolere[k]);
+        saveStore(true);
+      }
+    }
   });
   root.addEventListener('change', (e) => { const inp = e.target; if (inp.id === 'au-date') { S.date = inp.value || todayISO(); render(); remoteLoad(S.date); fetchCompute(S.date); return; } if (inp.classList && inp.classList.contains('au-check')) onCheck(inp); });
   root.addEventListener('input', (e) => {
@@ -400,8 +459,8 @@ function findItem(uid) {
 function card(title, count, inner) {
   return `<div class="au-card"><div class="au-h">${title} ${count != null ? `<span class="au-count">${count}</span>` : ''}</div>${inner}</div>`;
 }
-function table(head, rowsHtml) {
-  return `<div style="overflow:auto"><table class="au-table"><thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rowsHtml || `<tr><td colspan="${head.length}" class="au-empty">Aucun élément détecté.</td></tr>`}</tbody></table></div>`;
+function table(head, rowsHtml, emptyMsg) {
+  return `<div style="overflow:auto"><table class="au-table"><thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rowsHtml || `<tr><td colspan="${head.length}" class="au-empty">${emptyMsg || 'Aucun élément détecté.'}</td></tr>`}</tbody></table></div>`;
 }
 /* Ligne de checklist générique : cellules + requal + commentaire + case */
 function checkRow(item, cells, opts) {
@@ -412,8 +471,8 @@ function checkRow(item, cells, opts) {
   if (destElsewhere && !opts.keepRouted) return '';
   const niceDone = ST.nice[item.uid] && ST.nice[item.uid].done;
   const requalSel = (item.requal && Array.isArray(item.requal.options)) ? `<select class="au-sel" data-requal="${esc(item.uid)}">
-      ${item.requal.options.map(o => `<option ${d.requal === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>` : '<span class="au-muted">—</span>';
-  const comment = opts.comment !== false ? `<input class="au-inp" data-comment="${esc(item.uid)}" value="${esc(d.comment || '')}" placeholder="Commentaire…" />` : '<span class="au-muted">—</span>';
+      ${item.requal.options.map(o => `<option ${d.requal === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>` : '<span class="au-muted">-</span>';
+  const comment = opts.comment !== false ? `<input class="au-inp" data-comment="${esc(item.uid)}" value="${esc(d.comment || '')}" placeholder="Commentaire…" />` : '<span class="au-muted">-</span>';
   const checkedAttr = (validated || niceDone) ? 'checked' : '';
   const checkLabel = opts.checkLabel || 'Valider';
   return `<tr class="${(validated || niceDone) ? 'au-ok' : ''}" data-uid="${esc(item.uid)}">
@@ -467,18 +526,19 @@ function render() {
 function renderPlan(main) {
   const iso = S.date;
   const an = planAnomaliesFor(iso) || { noPlan: [], notInProfil: [], dup: [], overlap: [], ampli: [] };
+  const em = tableEmptyFor(iso);
   let html = '';
   html += card('Agents des profils actifs sans planning attribué', an.noPlan.length,
-    table(['Agent', 'Nice ID', 'Workday'], an.noPlan.map(r => checkRow(r, [esc(r.agent), esc(r.nice), esc(r.wd || '—')], { requal: false, comment: false, checkLabel: 'Vu' })).join('')));
+    table(['Agent', 'Nice ID', 'Workday'], an.noPlan.map(r => checkRow(r, [esc(r.agent), esc(r.nice), esc(r.wd || '-')], { requal: false, comment: false, checkLabel: 'Vu' })).join(''), em));
   html += card('Agents présents au planning mais absents du profil agent', an.notInProfil.length,
-    (an.hasProfil === false ? `<div class="au-empty">Fichier « Profil Agent » du mois non chargé — détection indisponible.</div>` : '') +
-    table(['Agent', 'Nice ID', 'Shift prévu'], an.notInProfil.map(r => checkRow(r, [esc(r.agent), esc(r.nice), esc(r.shift)], { requal: false, comment: false, checkLabel: 'Vu' })).join('')));
+    (an.hasProfil === false ? `<div class="au-empty">Fichier « Profil Agent » du mois non chargé - détection indisponible.</div>` : '') +
+    table(['Agent', 'Nice ID', 'Shift prévu'], an.notInProfil.map(r => checkRow(r, [esc(r.agent), esc(r.nice), esc(r.shift)], { requal: false, comment: false, checkLabel: 'Vu' })).join(''), em));
   html += card('Doublons de planning sur la journée', an.dup.length,
-    table(['Agent', 'Nice ID', 'Nb lignes', 'Shifts'], an.dup.map(r => checkRow(r, [esc(r.agent), esc(r.nice), String(r.n), esc(r.shifts)], { requal: false, comment: false, checkLabel: 'Vu' })).join('')));
+    table(['Agent', 'Nice ID', 'Nb lignes', 'Shifts'], an.dup.map(r => checkRow(r, [esc(r.agent), esc(r.nice), String(r.n), esc(r.shifts)], { requal: false, comment: false, checkLabel: 'Vu' })).join(''), em));
   html += card('Chevauchements d\'horaires', an.overlap.length,
-    table(['Agent', 'Nice ID', 'Détail'], an.overlap.map(r => checkRow(r, [esc(r.agent), esc(r.nice), esc(r.detail)], { requal: false, comment: false, checkLabel: 'Vu' })).join('')));
+    table(['Agent', 'Nice ID', 'Détail'], an.overlap.map(r => checkRow(r, [esc(r.agent), esc(r.nice), esc(r.detail)], { requal: false, comment: false, checkLabel: 'Vu' })).join(''), em));
   html += card('Amplitudes horaires anormales (&gt; 12h)', an.ampli.length,
-    table(['Agent', 'Nice ID', 'Détail'], an.ampli.map(r => checkRow(r, [esc(r.agent), esc(r.nice), esc(r.detail)], { requal: false, comment: false, checkLabel: 'Vu' })).join('')));
+    table(['Agent', 'Nice ID', 'Détail'], an.ampli.map(r => checkRow(r, [esc(r.agent), esc(r.nice), esc(r.detail)], { requal: false, comment: false, checkLabel: 'Vu' })).join(''), em));
   main.innerHTML = html;
   bindRequal();
 }
@@ -487,21 +547,22 @@ function renderPlan(main) {
 function renderEcart(main) {
   const iso = S.date;
   const lates = latesFor(iso) || [], gaps = gapsFor(iso) || [], abs = absencesFor(iso) || [], early = earlyFor(iso) || [];
+  const em = tableEmptyFor(iso);
   let html = '';
   html += card('A. Retards à l\'arrivée', lates.length, table(
     ['Agent', 'Début Shift', 'Fin Shift', 'Heure début retard', 'Heure fin retard', 'Durée totale', 'Statut / Requalification', 'Commentaire', 'Action'],
-    lates.map(r => checkRow(r, [esc(r.agent), fmtMin(r.shiftS), fmtMin(r.shiftE), esc(r.start), esc(r.end), fmtDeltaSec(r.durSec)])).join(''))
+    lates.map(r => checkRow(r, [esc(r.agent), fmtMin(r.shiftS), fmtMin(r.shiftE), esc(r.start), esc(r.end), fmtDeltaSec(r.durSec)])).join(''), em)
     + `<div class="au-empty">« Vrai retard » validé : &lt; 1 minute → « Retards &amp; dépassements tolérés », sinon → « Audit saisie écart sur Nice » (section Retards) · « Panne / Outage » → « Pannes impactantes recensées ».</div>`);
-  html += card('B. Gaps — déconnexions en cours de shift', gaps.length, table(
+  html += card('B. Gaps - déconnexions en cours de shift', gaps.length, table(
     ['Agent', 'Heure de délogage', 'Heure de relogage', 'Durée du gap', 'Requalification', 'Commentaire', 'Action'],
-    gaps.map(r => checkRow(r, [esc(r.agent), esc(r.start), esc(r.end), fmtDurMs(r.durMs)])).join(''))
+    gaps.map(r => checkRow(r, [esc(r.agent), esc(r.start), esc(r.end), fmtDurMs(r.durMs)])).join(''), em)
     + `<div class="au-empty">Délogages (LoggedOut) ≥ 2 min bornés au shift planifié de l'agent sur la date affichée.</div>`);
   html += card('C. Absences détectées', abs.length, table(
     ['Agent', 'Shift prévu', 'Statut', 'Action'],
-    abs.map(r => checkRow(r, [esc(r.agent), esc(r.shift)], { requal: true, comment: false })).join('')));
-  html += card('D. Départs anticipés — déconnexion avant fin de shift', early.length, table(
+    abs.map(r => checkRow(r, [esc(r.agent), esc(r.shift)], { requal: true, comment: false })).join(''), em));
+  html += card('D. Départs anticipés - déconnexion avant fin de shift', early.length, table(
     ['Agent', 'Heure de fin prévue', 'Heure de départ réelle', 'Durée manquante', 'Requalification', 'Commentaire', 'Action'],
-    early.map(r => checkRow(r, [esc(r.agent), esc(r.endPrevu), esc(r.endReel), fmtDurMs(r.durMs)])).join('')));
+    early.map(r => checkRow(r, [esc(r.agent), esc(r.endPrevu), esc(r.endReel), fmtDurMs(r.durMs)])).join(''), em));
   main.innerHTML = html;
   bindRequal();
 }
@@ -510,19 +571,20 @@ function renderEcart(main) {
 function renderPauses(main) {
   const iso = S.date;
   const lunch = lunchFor(iso) || [], coffee = coffeeFor(iso) || [], nopause = nopauseFor(iso) || [];
+  const em = tableEmptyFor(iso);
   let html = '';
   html += card('A. Retards après pause « Déjeuner » (standard 01:00:00)', lunch.length, table(
     ['Agent', 'Début pause déjeuner', 'Durée pause déjeuner', 'Heure début dépassement', 'Heure fin dépassement', 'Durée du dépassement', 'Action'],
-    lunch.map(r => checkRow(r, [esc(r.agent), esc(r.pauseStart || '—'), esc(r.pauseDur || '—'), esc(r.start), esc(r.end), fmtDurMs(r.durMs)], { requal: false, comment: false, checkLabel: 'Retard confirmé' })).join(''))
+    lunch.map(r => checkRow(r, [esc(r.agent), esc(r.pauseStart || '-'), esc(r.pauseDur || '-'), esc(r.start), esc(r.end), fmtDurMs(r.durMs)], { requal: false, comment: false, checkLabel: 'Retard confirmé' })).join(''), em)
     + `<div class="au-empty">Temps de déjeuner &gt; 01:00:00 dans les Timelines de la journée affichée. Une fois confirmé : dépassement &lt; 1 minute → « Retards &amp; dépassements tolérés », sinon → « Audit saisie écart sur Nice » (section Retards). Les dépassements de moins d'une minute (tolérés) basculent automatiquement dans « Retards &amp; dépassements tolérés » sans coche.</div>`);
   html += card('B. Dépassements de « Pause café »', coffee.length, table(
     ['Agent', 'Heures de prod planifiées', 'Temps accordé', 'Temps pris', 'Dépassement', 'Action'],
-    coffee.map(r => checkRow(r, [esc(r.agent), esc(r.prod), esc(r.alloted), esc(r.pris), esc(r.over)], { requal: false, comment: false, checkLabel: 'Vu / suivi' })).join(''))
+    coffee.map(r => checkRow(r, [esc(r.agent), esc(r.prod), esc(r.alloted), esc(r.pris), esc(r.over)], { requal: false, comment: false, checkLabel: 'Vu / suivi' })).join(''), em)
     + `<div class="au-empty">Barème : 1h→5min · 2h→10min · 3h→15min · 4h→20min · 5h→25min · 6h à 8h→30min · 9h→35min · 10h→40min · 11h→45min · 12h→50min.</div>`);
   html += card('C. Agents sans pause prise (&gt; 01:00:00 de travail effectif)', nopause.length, table(
     ['Agent', 'Début de shift', 'Travail effectif', 'Action'],
-    nopause.map(r => checkRow(r, [esc(r.agent), esc(r.shift), esc(r.work)], { requal: false, comment: false, checkLabel: 'Vu' })).join(''))
-    + `<div class="au-empty">Aucune pause (Away) enregistrée depuis le début du shift — à accorder par le superviseur.</div>`);
+    nopause.map(r => checkRow(r, [esc(r.agent), esc(r.shift), esc(r.work)], { requal: false, comment: false, checkLabel: 'Vu' })).join(''), em)
+    + `<div class="au-empty">Aucune pause (Away) enregistrée depuis le début du shift - à accorder par le superviseur.</div>`);
   main.innerHTML = html;
   bindRequal();
 }
@@ -553,7 +615,7 @@ function renderNice(main) {
    choix de date rechargent le calcul serveur → l'onglet suit la date) :
    1. bascules validées (routage « toléré » persisté, toutes dates via ST) ;
    2. dépassements de pause déjeuner < 1 minute détectés par le calcul serveur
-      pour la date affichée — bascule AUTOMATIQUE, sans coche ni saisie Nice. */
+      pour la date affichée - bascule AUTOMATIQUE, sans coche ni saisie Nice. */
 function renderTolere(main) {
   const routed = Object.entries(ST.tolere).filter(([, v]) => (v.date || '') === S.date);
   const routedUids = new Set(routed.map(([uid]) => uid));
@@ -565,12 +627,12 @@ function renderTolere(main) {
         <td><input class="au-inp" data-comment="${esc(uid)}" value="${esc((ST.decisions[uid] || {}).comment || '')}" placeholder="Commentaire…" /></td>
       </tr>`).join('')
     + auto.map(it => `<tr>
-        <td>${esc(it.agent)}</td><td>${esc(it.date || S.date)}</td><td>Dépassement pause déjeuner <span class="au-muted">(toléré — auto)</span></td>
-        <td>${esc(it.start || '—')}</td><td>${esc(it.end || '—')}</td><td>${fmtDurMs(it.durMs)}</td>
+        <td>${esc(it.agent)}</td><td>${esc(it.date || S.date)}</td><td>Dépassement pause déjeuner <span class="au-muted">(toléré - auto)</span></td>
+        <td>${esc(it.start || '-')}</td><td>${esc(it.end || '-')}</td><td>${fmtDurMs(it.durMs)}</td>
         <td><input class="au-inp" data-comment="${esc(it.uid)}" value="${esc((ST.decisions[it.uid] || {}).comment || '')}" placeholder="Commentaire…" /></td>
       </tr>`).join('');
   main.innerHTML = card('Retards & dépassements tolérés (&lt; 1 minute)', routed.length + auto.length,
-    table(['Agent', 'Date', 'Type', 'Heure début', 'Heure fin', 'Durée', 'Commentaire'], rows))
+    table(['Agent', 'Date', 'Type', 'Heure début', 'Heure fin', 'Durée', 'Commentaire'], rows, tableEmptyFor(S.date) || 'Aucun élément détecté.'))
     + `<div class="au-card"><div class="au-empty">Alimenté automatiquement : dépassements de pause déjeuner &lt; 1 minute détectés sur la date affichée (tolérés, sans saisie Nice) + « Vrai retard » et dépassements confirmés de moins d'une minute.</div></div>`;
 }
 
@@ -581,7 +643,7 @@ function recOverlay(main, iso) {
   const ov = document.createElement('div');
   ov.className = 'au-overlay';
   ov.innerHTML = st === 'failed'
-    ? `<div class="au-spin" style="display:none"></div><div style="font-size:12.5px;font-weight:800;color:#b45309">⚠ Calculs serveur indisponibles</div><div class="au-muted" style="font-size:11px;max-width:340px;text-align:center">Les récurrences sont calculées serveur sur la fenêtre de 7 jours — aucun calcul local. Vérifiez la connexion puis réessayez.</div><button class="au-btn" data-act="retry-rec">↻ Réessayer</button>`
+    ? `<div class="au-spin" style="display:none"></div><div style="font-size:12.5px;font-weight:800;color:#b45309">⚠ Calculs serveur indisponibles</div><div class="au-muted" style="font-size:11px;max-width:340px;text-align:center">Les récurrences sont calculées serveur sur la fenêtre de 7 jours - aucun calcul local. Vérifiez la connexion puis réessayez.</div><button class="au-btn" data-act="retry-rec">↻ Réessayer</button>`
     : `<div class="au-spin"></div><div style="font-size:12px;font-weight:700;color:var(--muted)">Calcul des récurrences serveur (7 jours) en cours…</div>`;
   main.appendChild(ov);
   if (st === 'loading') fetchRecurrences(iso);
@@ -589,39 +651,39 @@ function recOverlay(main, iso) {
 }
 function renderRecurrences(main) {
   const iso = S.date;
-  main.innerHTML = card('Récurrences des dépassements de pauses', null, `<div class="au-empty">Fenêtre : 7 derniers jours se terminant le ${esc(iso)} · agents triés par nombre de récurrences décroissant.</div>`);
+  main.innerHTML = card('Récurrences des dépassements de pauses', null, `<div class="au-empty">Fenêtre glissante : 7 jours se terminant le ${esc(iso)} (date affichée incluse). Chaque ligne agrège les occurrences de toute la fenêtre : « Dates concernées » liste les jours où des dépassements ont eu lieu (pas uniquement la date affichée) et la « Durée cumulée des dépassements » est la somme des dépassements sur ces jours. Tri par récurrences décroissantes.</div>`);
   if (recOverlay(main, iso)) return;
   const rec = recFor(iso);
   const nd = (rec && rec.dates_no_data && rec.dates_no_data.length) ? `<div class="au-card"><div class="au-empty">⚠ Sans données Timelines sur la fenêtre : ${rec.dates_no_data.map(esc).join(', ')}</div></div>` : '';
   const datesOf = (a) => (a.dates || []).join(', ');
   const lunch = (rec && rec.lunch) || [], coffee = (rec && rec.coffee) || [];
   let html = nd;
-  html += card('A. Pause « Déjeuner » — dépassements (&gt; 01:00:00)', lunch.length, table(
-    ['Agent', 'Récurrences', 'Durée totale dépassée', 'Dates concernées'],
+  html += card('A. Pause « Déjeuner » - dépassements (&gt; 01:00:00)', lunch.length, table(
+    ['Agent', 'Récurrences', 'Durée cumulée des dépassements', 'Dates concernées'],
     lunch.map(a => `<tr><td>${esc(a.agent)}</td><td><b>${a.n}</b></td><td>${fmtDurMs(a.durMs)}</td><td class="au-muted">${esc(datesOf(a))}</td></tr>`).join('')));
-  html += card('B. « Pause café » — dépassements (barème selon heures de prod)', coffee.length, table(
-    ['Agent', 'Récurrences', 'Durée totale dépassée', 'Dates concernées'],
+  html += card('B. « Pause café » - dépassements (barème selon heures de prod)', coffee.length, table(
+    ['Agent', 'Récurrences', 'Durée cumulée des dépassements', 'Dates concernées'],
     coffee.map(a => `<tr><td>${esc(a.agent)}</td><td><b>${a.n}</b></td><td>${fmtDurMs(a.durMs)}</td><td class="au-muted">${esc(datesOf(a))}</td></tr>`).join('')));
   main.innerHTML = html;
 }
 function renderManques(main) {
   const iso = S.date;
-  main.innerHTML = card('Audit manqués agent', null, `<div class="au-empty">Statuts « Non répondu » et « Rejeté » tels qu'affichés dans les Timelines · fenêtre : 7 derniers jours se terminant le ${esc(iso)} · tri par récurrences décroissantes.</div>`);
+  main.innerHTML = card('Audit manqués agent', null, `<div class="au-empty">Statuts manqués tels que portés par les Timelines · fenêtre : 7 derniers jours se terminant le ${esc(iso)} · tri par récurrences décroissantes. « Rejetés » = statut brut « Rejected » (rejet par le correspondant) ; « Non répondu » = « Not accepted » et autres non-réponses (NoAnswer…).</div>`);
   if (recOverlay(main, iso)) return;
   const rec = recFor(iso);
   const manques = (rec && rec.manques) || [];
   const mails = manques.filter(a => a.nrM || a.rejM).sort((x, y) => y.nrM - x.nrM || y.rejM - x.rejM);
   const appels = manques.filter(a => a.nrA || a.rejA).sort((x, y) => y.nrA - x.nrA || y.rejA - x.rejA);
   const datesOf = (a) => (a.dates || []).join(', ');
-  let html = '';
-  html += card('A. Non répondu — Mails (Case-SF)', mails.length, table(
-    ['Agent', 'Non répondu', 'Rejetés', 'Total', 'Dates concernées'],
-    mails.map(a => `<tr><td>${esc(a.agent)}</td><td><b>${a.nrM}</b></td><td>${a.rejM}</td><td><b>${a.nrM + a.rejM}</b></td><td class="au-muted">${esc(datesOf(a))}</td></tr>`).join('')));
-  html += card('B. Non répondu — Appels', appels.length, table(
+  const cardAppels = card('A. Non répondu - Appels', appels.length, table(
     ['Agent', 'Non répondu', 'Rejetés', 'Total', 'Dates concernées'],
     appels.map(a => `<tr><td>${esc(a.agent)}</td><td><b>${a.nrA}</b></td><td>${a.rejA}</td><td><b>${a.nrA + a.rejA}</b></td><td class="au-muted">${esc(datesOf(a))}</td></tr>`).join('')));
+  const cardMails = card('B. Non répondu - Mails (Case-SF)', mails.length, table(
+    ['Agent', 'Non répondu', 'Rejetés', 'Total', 'Dates concernées'],
+    mails.map(a => `<tr><td>${esc(a.agent)}</td><td><b>${a.nrM}</b></td><td>${a.rejM}</td><td><b>${a.nrM + a.rejM}</b></td><td class="au-muted">${esc(datesOf(a))}</td></tr>`).join('')));
   const tNr = manques.reduce((s, a) => s + a.nrTotal, 0), tRej = manques.reduce((s, a) => s + a.rejTotal, 0);
-  html += card('Total sur la fenêtre', manques.length, `<div class="au-empty">Total non répondu : <b>${tNr}</b> · Total rejetés : <b>${tRej}</b> · Agents concernés : <b>${manques.length}</b></div>`);
+  let html = `<div class="au-2col">${cardAppels}${cardMails}</div>`;
+  html += card('Total sur la fenêtre', manques.length, `<div class="au-empty">Total non répondu : <b>${tNr}</b> · Total rejetés (Rejected) : <b>${tRej}</b> · Agents concernés : <b>${manques.length}</b></div>`);
   main.innerHTML = html;
 }
 
@@ -662,6 +724,10 @@ function init() {
     if (el && el.id !== 'au-date' && $('audit-root') && $('audit-root').contains(el)) return;   // ne pas écraser une saisie en cours
     render();
     fetchCompute(S.date);
+    /* Reprise anti-blocage : si un calcul est attendu mais qu'aucune requête
+       n'est en vol (timeout, onglet suspendu), on relance sans attendre 15 min. */
+    if (computeStatus(S.date) === 'loading' && !COMPUTE.pending.has(S.date)) fetchCompute(S.date);
+    if ((S.sub === 'recurrences' || S.sub === 'manques') && recStatus(S.date) === 'loading' && !RECC.pending.has(S.date)) fetchRecurrences(S.date);
   }, 15000);
 }
 document.addEventListener('DOMContentLoaded', () => {

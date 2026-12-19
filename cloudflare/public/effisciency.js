@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   ONGLET « Analyse effisciency » — module isolé (aucune logique existante modifiée)
+   ONGLET « Analyse effisciency » - module isolé (aucune logique existante modifiée)
 
    7 taux WFM + KPIs de contexte, calculés à 100 % serveur :
    GET /api/effisciency/compute?date=YYYY-MM-DD&days=N
@@ -42,7 +42,7 @@
   const pctTxt = (v) => (v == null || !isFinite(v)) ? "N/A" : (v * 100).toFixed(1).replace(".", ",") + " %";
   const ptsTxt = (v) => { const s = (Math.abs(v) * 100).toFixed(1).replace(".", ","); return (v >= 0 ? "+" : "−") + s + " pts"; };
   const fmtDur = (ms) => {
-    if (ms == null || !isFinite(ms) || ms < 0) return "—";
+    if (ms == null || !isFinite(ms) || ms < 0) return "-";
     const s = Math.round(ms / 1000), p = (n) => String(n).padStart(2, "0");
     return `${p(Math.floor(s / 3600))}:${p(Math.floor(s / 60) % 60)}:${p(s % 60)}`;
   };
@@ -196,7 +196,7 @@
 <div id="eff-ctx" class="eff-ctx"></div>
 <div id="eff-diagblock" class="eff-panel" style="margin-bottom:12px"></div>
 <div class="eff-grid">
-  <div class="eff-panel" id="eff-gauges"><h3>Jauges — global période</h3><div class="hint">Efficiency · Occupation · Absentéisme</div><div id="eff-g" class="eff-chart"></div></div>
+  <div class="eff-panel" id="eff-gauges"><h3>Jauges - global période</h3><div class="hint">Efficiency · Occupation · Absentéisme</div><div id="eff-g" class="eff-chart"></div></div>
   <div class="eff-panel" id="eff-donutp"><h3>Répartition des temps hors traitement</h3><div class="hint">Café · Réunion · Coaching · Brief · Panne · Déjeuner · Autres</div><div id="eff-donut" class="eff-chart"></div></div>
   <div class="eff-panel" id="eff-barp"><h3>Comparatif par agent</h3><div class="hint">Efficiency vs Occupation (tri décroissant)</div><div id="eff-bar" class="eff-chart"></div></div>
   <div class="eff-panel" id="eff-areap"><h3>Évolution dans le temps</h3><div class="hint">Efficiency / Occupation par jour</div><div id="eff-area" class="eff-chart"></div></div>
@@ -227,11 +227,11 @@
   }
 
   const ERR_LABELS = {
-    no_planning_parsed: "Base de planning indisponible (vcc_planning_parsed) — réessayez plus tard.",
+    no_planning_parsed: "Base de planning indisponible (vcc_planning_parsed) - réessayez plus tard.",
     bad_date: "Date invalide.",
-    http_503: "Serveur de calcul indisponible — réessayez plus tard.",
+    http_503: "Serveur de calcul indisponible - réessayez plus tard.",
     http_404: "Aucune donnée pour cette période.",
-    network: "Réseau indisponible — impossible de joindre le serveur de calcul."
+    network: "Réseau indisponible - impossible de joindre le serveur de calcul."
   };
 
   async function load() {
@@ -273,7 +273,7 @@
       clearCharts();
       $("#eff-kpis").innerHTML = ""; $("#eff-ctx").innerHTML = ""; $("#eff-diagblock").innerHTML = ""; $("#eff-table").innerHTML = "";
       const errs = j.series.filter(d => d && d.error).map(d => frDate(d.date));
-      if (bn) bn.innerHTML = `<div class="eff-banner empty">ℹ Aucune donnée Timelines pour ${errs.length ? esc(errs.join(", ")) : "cette période"} — les données ne sont pas (encore) dans la base.</div>`;
+      if (bn) bn.innerHTML = `<div class="eff-banner empty">ℹ Aucune donnée Timelines pour ${errs.length ? esc(errs.join(", ")) : "cette période"} - les données ne sont pas (encore) dans la base.</div>`;
       return;
     }
     if (bn) bn.innerHTML = "";
@@ -298,7 +298,7 @@
     const t = g.taux || {};
     $("#eff-kpis").innerHTML = KPI_META.map((m) => {
       const v = t[m.key];
-      let sub = "—";
+      let sub = "-";
       if (m.key === "occupation" || m.key === "efficiency") sub = `${fmtDur(g.traitementMs)} / ${fmtDur(m.key === "occupation" ? g.logNetMs : g.prodDispoMs)}`;
       else if (m.key === "conge") sub = `${fmtDur(g.congeMs)} / ${fmtDur(g.plannedMs)}`;
       else if (m.key === "pauseCafe") sub = `${fmtDur(g.cafeMs)} / ${fmtDur(g.logNetMs)}`;
@@ -404,7 +404,7 @@
         <td><span class="eff-diag" style="background:${d.color}">${d.label}</span></td>
       </tr>`;
     }
-    if (!rows.length) html += `<tr><td colspan="16" style="text-align:center;color:#94A3B8;padding:18px">Aucun agent — ${S.search ? "recherche sans résultat" : "aucune donnée pour la période"}</td></tr>`;
+    if (!rows.length) html += `<tr><td colspan="16" style="text-align:center;color:#94A3B8;padding:18px">Aucun agent - ${S.search ? "recherche sans résultat" : "aucune donnée pour la période"}</td></tr>`;
     html += `</tbody></table>`;
     $("#eff-table").innerHTML = html;
     $("#eff-table").querySelectorAll("th[data-k]").forEach((el) => {
@@ -433,7 +433,7 @@
     const ok = await loadApex();
     if (!ok) {
       const p = $("#eff-gauges");
-      if (p) p.insertAdjacentHTML("beforeend", `<div class="hint" style="color:#B91C1C">Graphiques indisponibles (CDN ApexCharts inaccessible) — les KPIs et le tableau restent calculés serveur.</div>`);
+      if (p) p.insertAdjacentHTML("beforeend", `<div class="hint" style="color:#B91C1C">Graphiques indisponibles (CDN ApexCharts inaccessible) - les KPIs et le tableau restent calculés serveur.</div>`);
       return;
     }
     clearCharts();
