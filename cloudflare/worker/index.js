@@ -534,6 +534,10 @@ function auEffRows(parsed, iso, agents, now, liveStateOf) {
         const s = Date.parse(e.s || "");
         if (isNaN(s)) continue;
         const a = Math.max(s, dayS), z = Math.min(s + (e.d || 0), dayE);
+        /* Événements hors de la journée affichée (l'entrée Timelines live peut
+           contenir les jours précédents) : après découpage z <= a → durée
+           négative qui faussait DMT, ACW, H_log_net et tous les taux. */
+        if (z <= a) continue;
         /* Les interactions (talk/wrap/sonnerie/non-répondu) sont toujours
            comptées, même < 30 s : le filtre 30 s ne doit s'appliquer qu'aux
            autres buckets, sinon les courts appels et les wrap-ups sont perdus

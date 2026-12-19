@@ -113,6 +113,7 @@ const parsed = {
    X (hors Liste Active) : NE DOIT JAMAIS apparaître dans les lignes */
 const agents = [
   { agentId: '102573444', name: 'Kadafi WEB_PST42_148', timeline: [
+    { s: isoOf(abs(495) - 2 * 86400000), d: 8 * 3600e3, l: 'Voice 1', w: false, p: false, lo: false, c: 'blue', m: 'voice', dir: 'inbound', q: 'SAV' },
     { s: isoOf(abs(495)), d: 120 * 60000, l: 'Voice 1', w: false, p: false, lo: false, c: 'blue', m: 'voice', dir: 'inbound', q: 'AFR' },
     { s: isoOf(abs(615)), d: 5 * 60000, l: 'Pause cafe', w: false, p: true, lo: false, c: 'amber', m: null, dir: null },
     { s: isoOf(abs(620)), d: 400 * 60000, l: 'Voice 1', w: false, p: false, lo: false, c: 'blue', m: 'voice', dir: 'inbound', q: 'DRIVE' }
@@ -183,6 +184,9 @@ const MIN = 60000;
   check('A temps de conversation par compétence (AFR 120 / DRIVE 400)', A && A.qTalkMs && A.qTalkMs.AFR === 120 * MIN && A.qTalkMs.DRIVE === 400 * MIN, A && JSON.stringify(A.qTalkMs));
   check('D wrap par compétence (AFR 30 min)', D && D.qWrapMs && D.qWrapMs.AFR === 30 * MIN, D && JSON.stringify(D.qWrapMs));
   check('D traités HYPER 1', D && D.traitesPhone && D.traitesPhone.HYPER === 1, D && JSON.stringify(D.traitesPhone));
+  /* Événements des jours PRÉCÉDENTS dans l'entrée live : ignorés (durée négative
+     après découpage → faussait DMT négative, H_log_net et les taux) */
+  check('A événement veille-2 ignoré (pas de SAV, DMT positive)', A && !A.traitesPhone.SAV && A.talkMs === 520 * MIN, A && JSON.stringify({ t: A.traitesPhone, talk: A.talkMs }));
 
   /* 4. Global de journée : sommes + taux recalculés serveur */
   const g = day.global || {};
