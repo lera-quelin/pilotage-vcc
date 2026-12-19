@@ -66,10 +66,17 @@
       plannedMs: sum("plannedMs"), congeMs: sum("congeMs"), logNetMs: sum("logNetMs"), prodDispoMs: sum("prodDispoMs"), traitementMs: sum("traitementMs"),
       cafeMs: sum("cafeMs"), reunionMs: sum("reunionMs"), briefMs: sum("briefMs"), coachingMs: sum("coachingMs"), panneMs: sum("panneMs"), autresMs: sum("autresMs"), formationMs: sum("formationMs"), lunchMs: sum("lunchMs"), logoutMs: sum("logoutMs"), readyMs: sum("readyMs"),
       lunchOverMs: sum("lunchOverMs"), retardMs: sum("retardMs"), earlyMs: sum("earlyMs"), absMs: sum("absMs"),
+      /* Adhérence planning = même définition binaire que Check assiduité :
+         agents présents (ONTIME+LATE+EARLYOUT) / agents dont le shift a démarré
+         (ONTIME+LATE+MISSING+EARLYOUT). Une durée de présence divisée par la
+         durée planifiée écrasait le taux avec les lignes « À venir ». */
       adherencePct: (() => {
-        let a = 0, p = 0;
-        for (const d of ok) for (const r of (d.rows || [])) if (r.adherenceMs != null && r.plannedMs > 0) { a += r.adherenceMs; p += r.plannedMs; }
-        return p > 0 ? a / p : null;
+        let due = 0, present = 0;
+        for (const d of ok) for (const r of (d.rows || [])) {
+          if (!["ONTIME", "LATE", "MISSING", "EARLYOUT"].includes(r.connK)) continue;
+          due++; if (r.connK !== "MISSING") present++;
+        }
+        return due > 0 ? present / due : null;
       })(),
       dmtSec: nConnected > 0 ? Math.round((talkMs + wrapMs) / 1000 / nConnected) : null,
       acwPct: (talkMs + wrapMs) > 0 ? wrapMs / (talkMs + wrapMs) : null,
@@ -203,7 +210,6 @@
   <input id="eff-from" class="eff-inp" type="date" style="display:none" title="Début de période" />
   <input id="eff-date" class="eff-inp" type="date" value="${esc(S.date || todayISO())}" />
   <input id="eff-search" class="eff-inp" type="search" placeholder="Rechercher un agent…" style="min-width:180px" />
-  <button id="eff-reset" class="eff-btn" type="button">Reset</button>
   <span id="eff-status" class="eff-status"></span>
 </div>
 <div id="eff-banner"></div>
@@ -484,7 +490,7 @@
     $("#eff-ctx").innerHTML = CONTEXT_META.map((m, i) => {
       const c = cells[i];
       let val, sub = "";
-      if (m.fmt === "pct") { val = pctTxt(c.v); sub = c.k === "adherence" ? "présence dans le shift planifié" : c.k === "acw" ? "wrap / (talk + wrap)" : "Ready / H_log_net"; }
+      if (m.fmt === "pct") { val = pctTxt(c.v); sub = c.k === "adherence" ? "agents présents / agents dont le shift a démarré (définition Check assiduité)" : c.k === "acw" ? "wrap / (talk + wrap)" : "Ready / H_log_net"; }
       else { val = c.v != null ? fmtDur(c.v) : ""; sub = "Temps de traitement / nb contacts"; }
       return `<div class="eff-card"><div class="t">${m.label}</div><div class="v eff-num">${val}</div><div class="sub">${sub}</div></div>`;
     }).join("");
@@ -793,12 +799,6 @@
     $("#eff-search").addEventListener("input", () => {
       clearTimeout(searchTimer);
       searchTimer = setTimeout(() => { S.search = $("#eff-search").value.trim(); if (!S.data) return; if (S.sub === "comp") renderCompView(); else renderTable(); }, 150);
-    });
-    $("#eff-reset").addEventListener("click", () => {
-      S.period = "today"; S.date = todayISO(); S.days = 1; S.search = ""; S.selAgent = null; S.sortKey = "efficiency"; S.sortDir = -1; S.cSort = { key: "totP", dir: -1 };
-      $("#eff-period").value = "today"; $("#eff-date").value = S.date; $("#eff-search").value = "";
-      const fi = $("#eff-from"); if (fi) { fi.value = ""; fi.style.display = "none"; }
-      load();
     });
     load();
   }

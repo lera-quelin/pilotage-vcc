@@ -345,8 +345,15 @@ function auComputeDetections(parsed, iso, agents, now, liveAgentsRaw) {
     const entry = auTlEntryFor(r, idx, LA); if (!entry) continue;
     const s0 = tzAbs(iso, r.shiftS), e0 = auProdEndAbs(r, iso);
     if (e0 == null || e0 <= s0) continue;
+    /* Un gap est une déconnexion SUR le shift : strictement entre la première et
+       la dernière activité de la journée. Sinon le LoggedOut qui précède la
+       première connexion (un retard) ou qui suit la dernière activité (un départ
+       anticipé, déjà checklisté) était compté comme gap. */
+    const fl = auFirstLast(entry, tzAbs(iso, 0), tzAbs(iso, 1440));
     const loIvs = (entry.loEvs || []).map(e => { const s = Date.parse(e.s); return isNaN(s) ? null : [s, s + (e.d || 0)]; }).filter(Boolean)
-      .map(x => [Math.max(x[0], s0), Math.min(x[1], e0)]).filter(x => x[1] - x[0] >= AUDIT_GAP_MIN_MS).sort((x, y) => x[0] - y[0]);
+      .map(x => [Math.max(x[0], s0), Math.min(x[1], e0)]).filter(x => x[1] - x[0] >= AUDIT_GAP_MIN_MS)
+      .filter(x => fl && x[1] > fl.first && x[0] < fl.last)
+      .sort((x, y) => x[0] - y[0]);
     for (const [a, b] of loIvs) {
       const uid = `gap|${iso}|${r.laNice || r.nice}|${a}`;
       if (gaps.some(g => g.uid === uid)) continue;
@@ -629,8 +636,13 @@ function auEffGlobal(rows) {
   const cafeMs = sum("cafeMs"), reunionMs = sum("reunionMs"), briefMs = sum("briefMs"), coachingMs = sum("coachingMs"), panneMs = sum("panneMs"), autresMs = sum("autresMs"), formationMs = sum("formationMs"), lunchMs = sum("lunchMs"), logoutMs = sum("logoutMs"), readyMs = sum("readyMs");
   const lunchOverMs = sum("lunchOverMs"), retardMs = sum("retardMs"), earlyMs = sum("earlyMs"), absMs = sum("absMs");
   const talkMs = sum("talkMs"), wrapMs = sum("wrapMs"), nConnected = sum("nConnected");
-  const adhRows = rows.filter(r => r.adherenceMs != null && r.plannedMs > 0);
-  const adherencePct = (() => { const a = adhRows.reduce((x, r) => x + r.adherenceMs, 0), p = adhRows.reduce((x, r) => x + r.plannedMs, 0); return p > 0 ? a / p : null; })();
+  /* Adhérence planning = même définition binaire que Check assiduité :
+     agents présents (ONTIME+LATE+EARLYOUT) / agents dont le shift a démarré
+     (ONTIME+LATE+MISSING+EARLYOUT). L'ancien calcul durée présente / durée
+     planifiée était écrasé par les lignes « À venir » (adherenceMs = 0). */
+  const dueRows = rows.filter(r => ["ONTIME", "LATE", "MISSING", "EARLYOUT"].includes(r.connK));
+  const presentRows = dueRows.filter(r => r.connK !== "MISSING");
+  const adherencePct = dueRows.length ? presentRows.length / dueRows.length : null;
   const pc = (num, den) => (den > 0 ? num / den : null);
   return {
     agents: rows.length,
