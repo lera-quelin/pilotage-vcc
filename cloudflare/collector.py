@@ -2071,9 +2071,43 @@ def _queue_comp_of(inter) -> str | None:
     """Compétence d'après la file d'arrivée de l'interaction (queueName), si l'API
     l'expose. Les agents polyvalents (skills HYPER + DRIVE…) étaient sinon tous
     attribués à la 1re compétence de la liste — d'où une DMT DRIVE vide alors que
-    la file Drive avait du trafic. None → repli sur le mappage skills (historique)."""
+    la file Drive avait du trafic. None → repli sur le mappage skills (historique).
+    queueName est cherché au 1er niveau ET dans inboundProperties (l'API
+    interaction-control l'expose là) ; à défaut, correspondance par mot sur le nom
+    normalisé (« Auchan Drive Partner » → DRIVE) : le nom exact de file ne colle
+    pas toujours aux libellés du portail."""
     i = inter or {}
-    return _QUEUE_COMP_NS.get(_ns(i.get("queueName") or i.get("queue") or ""))
+    q = (i.get("queueName") or i.get("queue")
+         or (i.get("inboundProperties") or {}).get("queueName")
+         or (i.get("inboundProperties") or {}).get("queue") or "")
+    nq = _ns(q)
+    if not nq: return None
+    comp = _QUEUE_COMP_NS.get(nq)
+    if comp: return comp
+    for word, c in (("drive", "DRIVE"), ("sav", "SAV"), ("c2e", "HYPER"),
+                    ("afr", "AFR"), ("hyper", "HYPER"), ("sam", "SAV")):
+        if re.search(rf"\b{word}\b", nq): return c
+    return None
+
+_QUEUE_LOG = {"day": "", "names": None}
+
+def _log_queue_names_once(items) -> None:
+    """Diagnostic une fois par jour Paris : noms de files réellement présents dans
+    les événements agent-activities (1er niveau et inboundProperties). Permet de
+    vérifier dans les logs pourquoi une compétence resterait sans DMT attribuée."""
+    today = FLASH_QS._today_paris()
+    if _QUEUE_LOG["day"] == today and _QUEUE_LOG["names"] is not None: return
+    names: set[str] = set()
+    for it in items or []:
+        inter = it.get("interaction") or {}
+        ip = inter.get("inboundProperties") or {}
+        q = inter.get("queueName") or inter.get("queue") or ip.get("queueName") or ip.get("queue")
+        if q: names.add(str(q))
+    _QUEUE_LOG.update(day=today, names=names)
+    if names:
+        log.info("[DMT-QUEUE] files vues dans agent-activities (%d) : %s", len(names), ", ".join(sorted(names))[:600])
+    else:
+        log.warning("[DMT-QUEUE] aucun queueName exposé dans agent-activities — attribution DMT par file inopérante, repli skills")
 
 def _dmt_acc_for_window(items, win_start_paris, cre_min: int, n_cre: int) -> dict:
     """Agrège (durée_ms, nb appels Connected) par (comp, idx créneau) pour une
@@ -2109,6 +2143,7 @@ def _feed_dmt_creneaux(items) -> None:
     calculé depuis les événements agent-activities du jour (start + category +
     duration). Rétroactif et indépendant des snapshots Flash QS : un créneau dont
     la fetch DMT a échoué est reconstruit au lieu de rester « - »."""
+    _log_queue_names_once(items)
     start_today = FLASH_QS._start_today_paris()
     cre_min = FLASH_QS.creneau_minutes; n_cre = FLASH_QS.creneaux_count
     acc = _dmt_acc_for_window(items, start_today, cre_min, n_cre)
