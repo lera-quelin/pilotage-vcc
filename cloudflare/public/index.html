@@ -392,6 +392,14 @@
   #flash-dmt-creneaux tbody td, #flash-mail-creneaux tbody td {
     padding-top: 2px; padding-bottom: 2px; line-height: 1.5rem;
   }
+  /* ── Flash QS : paires de cartes — le tableau le plus court remplit sa carte ──
+     Les cartes d'une paire sont étirées à hauteur égale par la grille ; le tableau
+     gauche (Deltas, Total appels) restait plus court que son voisin (ligne « Cible »
+     en plus côté DMT) → vide en bas de carte. En flex + table height:100%, les lignes
+     se répartissent l'écart : plus d'espace mort sous le tableau. */
+  .flash-pair { display: flex; flex-direction: column; }
+  .flash-pair > div[id^="flash-"] { flex: 1 1 auto; }
+  .flash-pair table { height: 100%; }
 </style>
 </head>
 <body class="bg-slate-900/5 text-slate-800 min-h-screen flex flex-col antialiased selection:bg-red-500 selection:text-white">
@@ -608,12 +616,12 @@
     <!-- ═══ Tableaux 2+3 côte à côte: SUR CRENEAU (deltas) | SAISIE (cumuls) ═══ -->
     <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
       <!-- SUR CRENEAU (DELTAS) -->
-      <div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-4 overflow-x-auto">
+      <div class="flash-pair bg-white rounded-2xl shadow-sm border border-slate-200/80 p-4 overflow-x-auto">
         <div class="flex items-center gap-2 mb-2"><h3 class="text-sm font-extrabold text-slate-900">SUR CRÉNEAU - Deltas</h3><div class="flex-1"></div><span class="text-[9px] font-bold px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-600 hover:bg-indigo-100 border border-indigo-200 cursor-pointer" onclick="captureElement(document.getElementById('flash-deltas'),'deltas')">📸</span><span class="text-[9px] font-bold px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-600 hover:bg-emerald-100 border border-emerald-200 cursor-pointer" onclick="copyTableToClipboard(document.querySelector('#flash-deltas table'))">📋</span></div>
         <div id="flash-deltas" class="overflow-x-auto"></div>
       </div>
       <!-- SAISIE DES DONNÉES (CUMULS) -->
-      <div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-4 overflow-x-auto">
+      <div class="flash-pair bg-white rounded-2xl shadow-sm border border-slate-200/80 p-4 overflow-x-auto">
         <div class="flex items-center gap-2 mb-2"><h3 class="text-sm font-extrabold text-slate-900">SAISIE - Cumuls (éditables)</h3><div class="flex-1"></div><span class="text-[9px] font-bold px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-600 hover:bg-indigo-100 border border-indigo-200 cursor-pointer" onclick="captureElement(document.getElementById('flash-saisie'),'saisie')">📸</span><span class="text-[9px] font-bold px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-600 hover:bg-emerald-100 border border-emerald-200 cursor-pointer" onclick="copyTableToClipboard(document.querySelector('#flash-saisie table'))">📋</span></div>
         <div id="flash-saisie" class="overflow-x-auto"></div>
       </div>
@@ -627,11 +635,11 @@
 
     <!-- ═══ Tableaux 5+6 côte à côte: TOTAL APPELS | RÉALISÉ DMT par créneau ═══ -->
     <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
-      <div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-4">
+      <div class="flash-pair bg-white rounded-2xl shadow-sm border border-slate-200/80 p-4">
         <div class="flex items-center gap-2 mb-2"><h3 class="text-sm font-extrabold text-slate-900">TOTAL APPELS PAR CRÉNEAU</h3><div class="flex-1"></div><span class="text-[9px] font-bold px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-600 hover:bg-indigo-100 border border-indigo-200 cursor-pointer" onclick="captureElement(document.getElementById('flash-total-creneaux'),'total')">📸</span><span class="text-[9px] font-bold px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-600 hover:bg-emerald-100 border border-emerald-200 cursor-pointer" onclick="copyTableToClipboard(document.querySelector('#flash-total-creneaux table'))">📋</span></div>
         <div id="flash-total-creneaux" class="overflow-x-auto"></div>
       </div>
-      <div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-4 overflow-x-auto">
+      <div class="flash-pair bg-white rounded-2xl shadow-sm border border-slate-200/80 p-4 overflow-x-auto">
         <div class="flex items-center gap-2 mb-1"><h3 class="text-sm font-extrabold text-slate-900">RÉALISÉ DMT par créneau (s)</h3><div class="flex-1"></div><span class="text-[9px] font-bold px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-600 hover:bg-indigo-100 border border-indigo-200 cursor-pointer" onclick="captureElement(document.getElementById('flash-dmt-creneaux'),'dmt_creneau')">📸</span><span class="text-[9px] font-bold px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-600 hover:bg-emerald-100 border border-emerald-200 cursor-pointer" onclick="copyTableToClipboard(document.querySelector('#flash-dmt-creneaux table'))">📋</span></div>
         <span class="text-[9px] font-medium text-slate-400 block mb-2">DMT_creneau = (DMT_fin×Vol_fin − DMT_début×Vol_début) / (Vol_fin−Vol_début) · Vol = appels traités cumulés · DMT = avgHandleTime Vonage</span>
         <div id="flash-dmt-creneaux" class="overflow-x-auto"></div>
@@ -2933,7 +2941,7 @@ function renderFlashSaisie(f) {
         return `<td class="px-0.5 py-1 text-center cursor-pointer hover:ring-2 ${ringColor}" style="min-width:32px" onclick="flashEditCumul(${c.idx}, '${comp}', '${field}')" title="CUMUL=${d[cumKey]??0}. Clic éditer.${d.has_manual?' [MANUEL]':''}"><span class="text-[10px] font-black" style="${numColor}">${d[cumKey]??0}</span></td>`;
       }).join('');
     }
-    const status = c.is_realisees ? '<span class="px-1 py-0.5 rounded bg-emerald-100 text-emerald-700 border border-emerald-300 text-[7px] font-bold">Realisées</span>' : c.is_current ? '<span class="px-1 py-0.5 rounded bg-amber-100 text-amber-700 border border-amber-300 text-[7px] font-bold">En cours</span>' : '<span class="px-1 py-0.5 rounded bg-slate-100 text-slate-500 border border-slate-300 text-[7px] font-bold">À venir</span>';
+    const status = c.is_realisees ? '<span class="px-1 py-0.5 rounded leading-none bg-emerald-100 text-emerald-700 border border-emerald-300 text-[7px] font-bold">Realisées</span>' : c.is_current ? '<span class="px-1 py-0.5 rounded leading-none bg-amber-100 text-amber-700 border border-amber-300 text-[7px] font-bold">En cours</span>' : '<span class="px-1 py-0.5 rounded leading-none bg-slate-100 text-slate-500 border border-slate-300 text-[7px] font-bold">À venir</span>';
     const rowBg = c.is_current ? 'bg-amber-50' : '';
     return `<tr class="${rowBg}"><td class="px-1 py-1 whitespace-nowrap"><div class="text-[9px] font-bold text-slate-700">${c.label||c.start+'-'+c.end}</div></td><td class="px-1 py-1 text-center">${status}</td>${prevCells()}${cells('offered','hover:ring-orange-400')}${cells('answered','hover:ring-emerald-400')}${cells('answered_lt60','hover:ring-violet-400')}</tr>`;
   }).join('');
