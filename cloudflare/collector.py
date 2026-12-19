@@ -2137,40 +2137,59 @@ async def _repair_dmt_yesterday(items) -> None:
     finally:
         _DMT_REPAIR["running"] = False
 
-# ─── Backfill one-shot : cumuls mails Case-SF du 18/12 fournis manuellement par le
-# superviseur (l'archive de la journée est restée vide : mail_hist absent du
-# snapshot). Jamais d'écrasement : si des mails existent déjà dans l'archive, no-op.
-_MAIL_BACKFILL_DATE = "2026-12-18"
-_MAIL_BACKFILL_DATA = {
-    8: (37, 158, 101), 9: (55, 160, 103), 10: (73, 168, 110), 11: (78, 198, 140),
-    12: (82, 219, 161), 13: (86, 244, 185), 14: (82, 251, 230), 15: (65, 320, 260),
-    16: (53, 370, 310), 17: (74, 382, 321), 18: (92, 406, 345), 19: (82, 444, 383),
-    20: (46, 501, 440),
+# ─── Backfill one-shot : cumuls mails Case-SF de journées passées dont l'archive
+# est restée vide (mail_hist absent du snapshot), fournis manuellement par le
+# superviseur. Jamais d'écrasement : si des mails existent déjà dans l'archive,
+# la date est marquée « déjà remplie » et ignorée ; drapeau persistant par date.
+_MAIL_BACKFILL_DATA: dict[str, dict[int, tuple[int, int, int]]] = {
+    "2026-12-17": {
+        8: (0, 110, 110), 9: (2, 124, 124), 10: (0, 141, 141), 11: (0, 167, 167),
+        12: (12, 192, 192), 13: (14, 203, 203), 14: (14, 234, 234), 15: (17, 247, 246),
+        16: (26, 270, 269), 17: (29, 278, 278), 18: (31, 289, 287), 19: (103, 292, 289),
+        20: (118, 304, 301),
+    },
+    "2026-12-18": {
+        8: (37, 158, 101), 9: (55, 160, 103), 10: (73, 168, 110), 11: (78, 198, 140),
+        12: (82, 219, 161), 13: (86, 244, 185), 14: (82, 251, 230), 15: (65, 320, 260),
+        16: (53, 370, 310), 17: (74, 382, 321), 18: (92, 406, 345), 19: (82, 444, 383),
+        20: (46, 501, 440),
+    },
 }
 _MAIL_BACKFILL_FLAG = HERE / "flash_mail_backfill_done.json"
 
+def _backfill_flags() -> dict:
+    try:
+        return json.loads(_MAIL_BACKFILL_FLAG.read_text(encoding="utf-8")) if _MAIL_BACKFILL_FLAG.exists() else {}
+    except Exception:
+        return {}
+
 async def _backfill_mail_hist_once() -> bool:
     try:
-        if _MAIL_BACKFILL_FLAG.exists(): return True
+        flags = _backfill_flags()
+        pending = [d for d in _MAIL_BACKFILL_DATA if not flags.get(d)]
+        if not pending: return True
         async with httpx.AsyncClient(timeout=15) as c:
-            r = await c.get(f"{WORKER_URL}/day_arch", params={"kind": "flash", "dates": _MAIL_BACKFILL_DATE})
-            day = ((r.json() or {}).get("days") or {}).get(_MAIL_BACKFILL_DATE) if r.status_code == 200 else None
-        if not isinstance(day, dict) or not isinstance(day.get("creneaux"), list):
-            return False   # pas d'archive flash ce jour : retenté au prochain démarrage
-        mh = day.get("mail_hist") if isinstance(day.get("mail_hist"), dict) else {}
-        if (mh.get("buckets") or {}):
-            _MAIL_BACKFILL_FLAG.write_text(json.dumps({"date": _MAIL_BACKFILL_DATE, "skipped": "deja_rempli"}))
-            log.info("[MAIL-BACKFILL] %s : mails déjà présents dans l'archive, insertion ignorée", _MAIL_BACKFILL_DATE)
-            return True
-        day["mail_hist"] = {"day": _MAIL_BACKFILL_DATE,
-                            "buckets": {str(h): {"backlog": b, "recu": rc, "trait": tr} for h, (b, rc, tr) in _MAIL_BACKFILL_DATA.items()}}
-        ok = await push_day_arch("flash", _MAIL_BACKFILL_DATE, day)
-        if ok:
-            _MAIL_BACKFILL_FLAG.write_text(json.dumps({"date": _MAIL_BACKFILL_DATE, "inserted": True}))
-            log.info("[MAIL-BACKFILL] %s : %d créneaux mails insérés dans l'archive", _MAIL_BACKFILL_DATE, len(_MAIL_BACKFILL_DATA))
-            return True
-        log.warning("[MAIL-BACKFILL] %s : push KO (retenté)", _MAIL_BACKFILL_DATE)
-        return False
+            for date in pending:
+                r = await c.get(f"{WORKER_URL}/day_arch", params={"kind": "flash", "dates": date})
+                day = ((r.json() or {}).get("days") or {}).get(date) if r.status_code == 200 else None
+                if not isinstance(day, dict) or not isinstance(day.get("creneaux"), list):
+                    continue   # pas d'archive flash ce jour : retenté au prochain passage
+                mh = day.get("mail_hist") if isinstance(day.get("mail_hist"), dict) else {}
+                if (mh.get("buckets") or {}):
+                    flags[date] = {"skipped": "deja_rempli"}
+                    _MAIL_BACKFILL_FLAG.write_text(json.dumps(flags, ensure_ascii=False))
+                    log.info("[MAIL-BACKFILL] %s : mails déjà présents dans l'archive, insertion ignorée", date)
+                    continue
+                day["mail_hist"] = {"day": date,
+                                    "buckets": {str(h): {"backlog": b, "recu": rc, "trait": tr} for h, (b, rc, tr) in _MAIL_BACKFILL_DATA[date].items()}}
+                ok = await push_day_arch("flash", date, day)
+                if ok:
+                    flags[date] = {"inserted": True}
+                    _MAIL_BACKFILL_FLAG.write_text(json.dumps(flags, ensure_ascii=False))
+                    log.info("[MAIL-BACKFILL] %s : %d créneaux mails insérés dans l'archive", date, len(_MAIL_BACKFILL_DATA[date]))
+                else:
+                    log.warning("[MAIL-BACKFILL] %s : push KO (retenté)", date)
+        return not [d for d in _MAIL_BACKFILL_DATA if not _backfill_flags().get(d)]
     except Exception as e:
         log.warning("[MAIL-BACKFILL] KO: %s", str(e)[:120])
         return False
