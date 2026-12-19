@@ -1197,7 +1197,7 @@ _AGENTS_JS = r"""
            durée finissait dans presenceState). */
         const parts = (text || '').split('|').map(s => s.trim()).filter(Boolean);
         if (!parts.length) return ['', ''];
-        const DUR_RE = /^(?:\d+\s*[smhdw]\b)(?:\s+\d+\s*[smhdw]\b)*$/i;
+        const DUR_RE = /^(?:\d+\s*(?:mo|y|[smhdw])\b)(?:\s+\d+\s*(?:mo|y|[smhdw])\b)*$/i;
         const dur = parts.find(p => DUR_RE.test(p)) || '';
         const st = parts.find(p => p !== dur) || '';
         return [st, dur];
@@ -3367,6 +3367,10 @@ async def run_session(start_time: float, restore: bool = True):
                                 if lp:
                                     if lp.get("description"): a["presenceState"] = lp["description"]
                                     a["presenceCategory"] = lp.get("categoryType") or ""
+                                    # Un agent parti depuis des mois n'a qu'une durée dans la
+                                    # cellule état (« 1mo 3w ») : la présence API fait foi.
+                                    if a.get("presenceCategory") == "LoggedOut" and (not a.get("agentState") or a.get("agentState") == "Unknown"):
+                                        a["agentState"] = "Logged Out"
                             p_defs = await fetch_presence_defs(c_team)
                             if p_defs: STATE["presence_defs"] = [d for d in p_defs if d.get("selectable")]
                         except Exception as p_err:
