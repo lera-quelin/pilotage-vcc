@@ -30,6 +30,21 @@ WS_WAKE: asyncio.Event = asyncio.Event()   # réveil instantané des commandes v
 PUSH_KEY = os.environ.get("PUSH_API_KEY") or ""
 TICK_INTERVAL = float(os.environ.get("TICK_INTERVAL", "1"))
 MAX_RUNTIME_S = int(os.environ.get("MAX_RUNTIME_S", "17400"))
+COLLECT_WINDOW_PARIS = os.environ.get("COLLECT_WINDOW_PARIS", "06:00-22:00")   # ⏰ fenêtre de collecte, heure de Paris (le collector démarre ≥ début et s'arrête à la fin)
+
+def _collect_window_paris() -> tuple:
+    """Bornes (début, fin) de la fenêtre de collecte en heure de Paris.
+    Format HH:MM-HH:MM ; hors fenêtre le collector refuse de démarrer et
+    s'arrête automatiquement à la borne de fin (coupure MAX_RUNTIME_S)."""
+    try:
+        a, b = COLLECT_WINDOW_PARIS.split("-")
+        h1, m1 = (int(x) for x in a.split(":"))
+        h2, m2 = (int(x) for x in b.split(":"))
+    except Exception:
+        h1, m1, h2, m2 = 6, 0, 22, 0
+    n = datetime.now(PARIS_TZ)
+    return (n.replace(hour=h1, minute=m1, second=0, microsecond=0),
+            n.replace(hour=h2, minute=m2, second=0, microsecond=0))
 # 🔥 Temps réel : push quasi à chaque tick (limite KV ignorée volontairement)
 PUSH_INTERVAL = float(os.environ.get("PUSH_INTERVAL", "2"))
 # Identité unique de ce processus collector : le DO détecte ainsi deux instances
@@ -3273,6 +3288,16 @@ async def cmd_ws_loop():
 
 async def main():
     """Boucle externe : si la frame est irrécupérable, on ferme tout et on repart du login."""
+    global MAX_RUNTIME_S
+    ws, we = _collect_window_paris()
+    n = datetime.now(PARIS_TZ)
+    if n < ws or n >= we:
+        log.info("⏰ Hors fenêtre de collecte %s Paris (il est %s) — collector arrêté",
+                 COLLECT_WINDOW_PARIS, n.strftime("%H:%M"))
+        return
+    MAX_RUNTIME_S = max(60, min(MAX_RUNTIME_S, int((we - n).total_seconds())))
+    log.info("⏰ Fenêtre de collecte %s → %s Paris — arrêt automatique dans %d min",
+             ws.strftime("%H:%M"), we.strftime("%H:%M"), MAX_RUNTIME_S // 60)
     start_time = time.time(); restarts = 0
     ws_task = asyncio.create_task(cmd_ws_loop())
     asyncio.create_task(_backfill_mail_hist_retry())
