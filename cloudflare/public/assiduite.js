@@ -1699,15 +1699,16 @@ function bind() {
     if (b.dataset.day) { setDate(b.dataset.day); return; }
     if (b.dataset.sort) { const k = b.dataset.sort; S.sort = { k, d: S.sort.k === k ? -S.sort.d : 1 }; return render(); }
     if (b.dataset.exp) {
-      const k = b.dataset.exp;
-      /* L'expand planning + réalisé s'ouvre en MODAL (plus de ligne inline ni de
-         saut de scroll) : clic sur ✕, Échap ou clic hors du panneau pour quitter. */
-      if (S.expanded.has(k)) { S.expanded.delete(k); closeAsModal(); return; }
-      const rec = dayRecords(S.date).find(r => String(r.nice) === String(k));
-      if (!rec) return;
-      S.expanded.clear(); S.expanded.add(k);
+      const k = b.dataset.exp, wasOpen = S.expanded.has(k);
+      /* Expand INLINE (comme la version d'origine) : la ligne de détail s'ouvre
+         sous l'agent, les données sont répétées vers la DROITE (colonnes) et
+         non vers le bas. Scroll préservé : repositionnement de la ligne après
+         re-render (top à l'ouverture pour voir l'expansion, position conservée
+         à la fermeture). */
+      S.expanded.has(k) ? S.expanded.delete(k) : S.expanded.add(k);
       render();
-      openDetailModal(rec);
+      const row = document.querySelector('[data-exp="' + (window.CSS && CSS.escape ? CSS.escape(k) : k) + '"]');
+      if (row) { try { row.scrollIntoView({ block: wasOpen ? 'nearest' : 'start' }); } catch (e) { row.scrollIntoView(); } }
       return;
     }
     if (b.dataset.chip) { applyQuick(b.dataset.chip); return; }
@@ -2105,7 +2106,7 @@ function paintTable(list, iso) {
       <td class="as-c"><b>${r.shiftS != null ? fmtMin(r.shiftS) : '-'}</b> <span class="as-muted">→</span> <b>${r.shiftE != null ? fmtMin(r.shiftE) : '-'}</b>${r.prodMin ? `<div class="as-sid">${fmtDur(r.prodMin)} PROD</div>` : ''}</td>
       <td class="as-segs">${segPills(r)}</td>
       ${showConn ? `<td class="as-c">${r.conn.k === 'NA' ? '<span class="as-muted">-</span>' : cbadge(r.conn.k)}</td><td class="as-c">${c.first}</td><td class="as-c">${c.out}</td><td class="as-c">${c.ecart}</td><td class="as-c as-live">${c.live}</td>` : ''}
-    </tr>`;
+    </tr>${open ? `<tr class="as-detail"><td></td><td colspan="${showConn ? 9 : 4}">${detailHtml(r)}</td></tr>` : ''}`;
   }).join('');
   return `<div class="overflow-auto as-scroll"><table class="as-table"><thead><tr>
     <th class="as-n">#</th>${th('name', 'Agent')}${th('fam', 'Statut du jour')}${th('start', 'Shift', 'as-c')}<th>Activités planifiées</th>
@@ -2141,8 +2142,9 @@ function detailHtml(r) {
   }).join('');
   const sc = ASRV.cache.get(S.date);
   /* Réalisé découpé en COLONNES côte à côte (15 segments par colonne, en-tête
-     répété) : toute la timeline tient dans le modal en une seule vue, sans
-     scroll vertical. */
+     répété) : dans l'expand inline, les données se répètent vers la DROITE
+     (flex-wrap) au lieu d'allonger la page vers le bas - aucune perte, tout
+     tient dans la largeur disponible. */
   const CHUNK = 15;
   const realCols = (() => {
     if (!realRows) return '';
@@ -2156,15 +2158,6 @@ function detailHtml(r) {
     : '<div class="as-detailbox"><table class="as-mini"><tbody><tr><td class="as-muted">Aucun réalisé (Timelines indisponibles pour cette date)</td></tr></tbody></table></div>');
   return `<div class="as-detail-cols"><div class="as-detailbox"><table class="as-mini"><thead><tr><th>Créneau</th><th>Activité (planning)</th><th>Tag OBS</th><th>Tag COM</th></tr></thead><tbody>${segs || '<tr><td colspan="4" class="as-muted">Aucune activité planifiée</td></tr>'}</tbody></table></div>${realBody}</div>${live}`;
 }
-/* Modal détail agent : planning + réalisé (en colonnes) — bouton ✕ en haut à
-   droite, Échap ou clic hors panneau pour fermer (modal déjà clos via closeAsModal). */
-function openDetailModal(r) {
-  const tz = tzName();
-  const shift = r.shiftS != null ? `${fmtMin(r.shiftS)} → ${r.shiftE != null ? fmtMin(r.shiftE) : '?'}` : '-';
-  const head = `<div class="as-h" style="margin:0 0 10px">${esc(r.name || r.nice)} <span class="as-sub">· ${esc(r.nice)}${r.wd ? ` · WD ${esc(r.wd)}` : ''} · shift ${shift} · ${esc(S.date)}</span></div>`;
-  openModalHtml(head + detailHtml(r), true);
-}
-
 /* ── Vue GRILLE HORAIRE (Gantt) ── */
 function paintGantt(list, iso) {
   const tz = tzName(), today = iso === todayISO(tz), now = Date.now();
