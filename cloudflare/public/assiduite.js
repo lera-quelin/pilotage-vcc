@@ -2139,18 +2139,19 @@ function detailHtml(r) {
     const a = secOf(x.s), b = secOf(x.e);
     const dur = (a != null && b != null) ? fmtSecs(b >= a ? b - a : b + 86400 - a) : '-';
     return `<tr><td>${esc(x.s)} → ${esc(x.e)}</td><td><span style="display:inline-block;width:7px;height:7px;border-radius:2px;background:${RC[x.c] || '#94a3b8'};margin-right:5px"></span>${esc(realLabel(x))}${x.p ? ' <span class="as-muted">· pause</span>' : ''}</td><td class="as-c">${dur}</td></tr>`;
-  }).join('');
+  });
   const sc = ASRV.cache.get(S.date);
   /* Réalisé découpé en COLONNES côte à côte (15 segments par colonne, en-tête
      répété) : dans l'expand inline, les données se répètent vers la DROITE
-     (flex-wrap) au lieu d'allonger la page vers le bas - aucune perte, tout
-     tient dans la largeur disponible. */
+     (flex-wrap) au lieu d'allonger la page vers le bas. Le découpage se fait
+     sur le TABLEAU de lignes (jamais sur la chaîne HTML : trancher la chaîne
+     tous les 15 caractères produisait des centaines de fragments cassés et
+     figeait l'onglet). */
   const CHUNK = 15;
   const realCols = (() => {
-    if (!realRows) return '';
+    if (!realRows.length) return '';
     const chunks = [];
     for (let i = 0; i < realRows.length; i += CHUNK) chunks.push(realRows.slice(i, i + CHUNK));
-    if (!chunks.length) return '';
     return chunks.map((ch, ci) => `<div class="as-detailbox"><table class="as-mini"><thead><tr><th>Créneau</th><th>Activité (réalisé)${ci > 0 ? ' (suite)' : ''}</th><th class="as-c">Durée</th></tr></thead><tbody>${ch.join('')}</tbody></table></div>`).join('');
   })();
   const realBody = realCols || ((sc && !sc.rows && !sc.failed)
