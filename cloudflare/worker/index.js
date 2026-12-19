@@ -671,6 +671,7 @@ function auEffGlobal(rows) {
     cafeMs, reunionMs, briefMs, coachingMs, panneMs, autresMs, formationMs, lunchMs, logoutMs, readyMs,
     lunchOverMs, retardMs, earlyMs, absMs, adherencePct,
     dmtSec: nTraites > 0 ? Math.round((inTalkMs + inWrapMs) / 1000 / nTraites) : null,
+    acwSec: nTraites > 0 ? Math.round(inWrapMs / 1000 / nTraites) : null,
     acwPct: (inTalkMs + inWrapMs) > 0 ? inWrapMs / (inTalkMs + inWrapMs) : null,
     taux: {
       occupation: pc(traitementMs, logNetMs),
