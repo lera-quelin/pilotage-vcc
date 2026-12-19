@@ -2868,7 +2868,7 @@ function renderFlashDeltas(f) {
   // Chaque section: 4 comps + 1 Global = 5 colonnes
   const colsPerSec = comps.length + 1; // comps + Global
   function secHdr(label, color) { return `<th colspan="${colsPerSec}" class="px-1 py-1.5 text-center text-[9px] font-extrabold uppercase text-white" style="background:${color}">${label}</th>`; }
-  function subHdr() { return comps.map(c => `<th class="px-1 py-1 text-center text-[8px] font-bold" style="color:${FLASH_COLORS[c]||'#64748b'}">${c}</th>`).join('') + '<th class="px-1 py-1 text-center text-[8px] font-bold text-slate-600" style="background:var(--tint-blue)">Global</th>'; }
+  function subHdr() { return comps.map(c => `<th class="px-0.5 py-1 text-center text-[8px] font-bold" style="color:${FLASH_COLORS[c]||'#64748b'}">${c}</th>`).join('') + '<th class="px-0.5 py-1 text-center text-[8px] font-bold text-slate-600" style="background:var(--tint-blue)">Global</th>'; }
   const rows = f.creneaux.map(c => {
     function deltaCells(key) {
       const isPrev = key === 'prev';
@@ -2877,9 +2877,9 @@ function renderFlashDeltas(f) {
       const global = vals.reduce((a,b,i) => a + (missing[i] ? 0 : b), 0);
       const allMissing = missing.every(m => m);
       return comps.map((comp, i) => missing[i]
-        ? `<td class="px-1 py-1 text-center text-[10px] text-slate-300" title="Non collecté (collector arrêté sur ce créneau)">–</td>`
-        : `<td class="px-1 py-1 text-center text-[10px] font-bold text-slate-800">${vals[i]}</td>`).join('') +
-             `<td class="px-1 py-1 text-center text-[10px] font-black" style="background:var(--tint-blue);color:var(--ink-blue)">${allMissing ? '–' : global}</td>`;
+        ? `<td class="px-0.5 py-1 text-center text-[10px] text-slate-300" style="min-width:32px" title="Non collecté (collector arrêté sur ce créneau)">–</td>`
+        : `<td class="px-0.5 py-1 text-center text-[10px] font-bold text-slate-800" style="min-width:32px">${vals[i]}</td>`).join('') +
+             `<td class="px-0.5 py-1 text-center text-[10px] font-black" style="min-width:32px;background:var(--tint-blue);color:var(--ink-blue)">${allMissing ? '–' : global}</td>`;
     }
     const rowBg = c.is_current ? 'bg-amber-50' : c.is_realisees ? '' : 'bg-slate-50/30';
     return `<tr class="${rowBg}">
@@ -2891,10 +2891,10 @@ function renderFlashDeltas(f) {
   function globalRow(key) {
     const compSums = comps.map(comp => { const t=(f.totals||{})[comp]||{}; return t[key] ?? 0; });
     const grandTotal = compSums.reduce((a,b) => a + b, 0);
-    return comps.map((c, i) => `<td class="px-1 py-1 text-center text-[10px] font-black" style="background:${(FLASH_COLORS[c]||'#64748b')}11;color:${FLASH_COLORS[c]||'#64748b'}">${compSums[i]}</td>`).join('') +
-           `<td class="px-1 py-1 text-center text-[11px] font-black" style="background:var(--tint-blue-2);color:var(--ink-blue-strong)">${grandTotal}</td>`;
+    return comps.map((c, i) => `<td class="px-0.5 py-1 text-center text-[10px] font-black" style="min-width:32px;background:${(FLASH_COLORS[c]||'#64748b')}11;color:${FLASH_COLORS[c]||'#64748b'}">${compSums[i]}</td>`).join('') +
+           `<td class="px-0.5 py-1 text-center text-[11px] font-black" style="min-width:32px;background:var(--tint-blue-2);color:var(--ink-blue-strong)">${grandTotal}</td>`;
   }
-  el.innerHTML = `<table class="w-full" style="border-collapse:separate;border-spacing:0 1px;min-width:1100px;line-height:1.5rem">
+  el.innerHTML = `<table class="w-full" style="border-collapse:separate;border-spacing:0 1px;line-height:1.5rem">
     <thead>
       <tr><th rowspan="2" class="px-1 py-1 text-left text-[9px] font-bold uppercase text-slate-600" style="min-width:65px">Créneau PT</th>
       ${secHdr('PREVISION SUR CRENEAU','#0ea5e9')}
