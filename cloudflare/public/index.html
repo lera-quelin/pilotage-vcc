@@ -384,6 +384,14 @@
   @keyframes au-pulse{0%,100%{opacity:1}50%{opacity:.35}}
   .as-srvwait{display:inline-flex;align-items:center;gap:4px;color:#b45309;font-size:11px;font-weight:600}
   .as-srvwait-dot{width:7px;height:7px;border-radius:50%;background:#f59e0b;animation:au-pulse 1.2s infinite}
+  /* ── Flash QS : hauteurs de lignes uniformes sur tous les tableaux ──
+     Les tableaux mélangeaient py-0.5/py-1 et des line-height différents
+     (lignes de 23 à 28 px) — hauteur normalisée à 28 px partout. */
+  #flash-volumes tbody td, #flash-deltas tbody td, #flash-saisie tbody td,
+  #flash-kpis-creneaux tbody td, #flash-total-creneaux tbody td,
+  #flash-dmt-creneaux tbody td, #flash-mail-creneaux tbody td {
+    padding-top: 2px; padding-bottom: 2px; line-height: 1.5rem;
+  }
 </style>
 </head>
 <body class="bg-slate-900/5 text-slate-800 min-h-screen flex flex-col antialiased selection:bg-red-500 selection:text-white">
@@ -2693,7 +2701,11 @@ async function flashHistLoad() {
   const inp = document.getElementById('flash-hist-date');
   const date = inp && inp.value;
   if (!date) { toast('Choisissez une date à consulter', 'warn', 3000); return; }
-  if (date === (FLASH_HIST || null) && FLASH && !FLASH_HIST_LOADING) return;   // déjà affiché
+  if (FLASH_HIST_EMPTY && date === FLASH_HIST_EMPTY) return;   // même date vide : déjà affiché
+  if (!FLASH_HIST_EMPTY && date === FLASH_HIST && FLASH && !FLASH_HIST_LOADING) return;   // déjà affiché
+  /* Une date vide consultée ne doit pas masquer la suivante : FLASH_HIST pointait
+     encore vers l'ancienne date → le garde « déjà affiché » bloquait tout re-rendu. */
+  FLASH_HIST = null;
   FLASH_HIST_EMPTY = null;
   FLASH_HIST_LOADING = true;
   const skel = document.getElementById('flash-kpis');
@@ -2718,6 +2730,10 @@ async function flashHistLoad() {
     }
     FLASH_HIST = date;
     FLASH = day;
+    /* Désactiver le garde AVANT le rendu : renderMailCreneaux (garde
+       FLASH_HIST_LOADING) sinon laissait son spinner à jamais dans le tableau
+       mails, les ticks ne re-rendant pas ce tableau en mode historique. */
+    FLASH_HIST_LOADING = false;
     renderFlashQS();
     flashHistPaint();
     toast('Flash QS du ' + date + ' (historique, lecture seule)', 'ok', 3000);
@@ -2980,6 +2996,12 @@ function renderMailCreneaux() {
   const histSnap = (FLASH_HIST && FLASH && FLASH.mail_hist) ? FLASH.mail_hist : null;
   if (FLASH_HIST && !histSnap) {
     el.innerHTML = `<div class="text-[10px] text-slate-400 py-4 text-center">Archives mails Case-SF indisponibles pour le ${esc(FLASH_HIST)} (snapshot antérieur à l'archivage des mails)</div>`;
+    return;
+  }
+  /* Snapshot archivé sans aucune donnée mail : message explicite au lieu d'un
+     tableau vide (les autres tableaux, eux, affichent leurs données). */
+  if (histSnap && !(histSnap.buckets && Object.keys(histSnap.buckets).length)) {
+    el.innerHTML = `<div class="text-[10px] text-slate-400 py-4 text-center">Aucune donnée mail Case-SF archivée pour le ${esc(FLASH_HIST)}</div>`;
     return;
   }
   const day = histSnap ? (histSnap.day || FLASH_HIST) : mailParisParts().day;

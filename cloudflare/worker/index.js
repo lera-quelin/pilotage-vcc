@@ -848,6 +848,10 @@ export default {
       } catch (e) {
         return json({ error: "hub_error", detail: String(e).slice(0, 120) }, 500, CORS);
       }
+      // Copie KV de repli (lue par /pull quand le DO est indisponible) — elle
+      // n'était jamais écrite : après une perte du storage DO, les réglages
+      // d'automatisation revenaient aux défauts au lieu d'être durables.
+      try { await env.STATE_KV.put("vcc_automation_cfg", JSON.stringify(body)); } catch (e) { /* repli KV indisponible */ }
       return json({ ok: true }, 200, CORS);
     }
 
