@@ -2276,6 +2276,18 @@ function exportCSV() {
 }
 
 /* ── Rendu principal ── */
+/* ── Stabilisation du scroll : render() reconstruit main.innerHTML (tick 5 s,
+   calculs serveur…) ce qui recrée le conteneur .as-scroll et remonte en haut.
+   On capture la position (conteneurs internes + page) avant, on la restaure
+   après — l'utilisateur peut scroller pendant les rafraîchissements. */
+function captureScroll(root) {
+  return { list: [...root.querySelectorAll('.as-scroll')].map(e => e.scrollTop), pageY: window.scrollY || 0 };
+}
+function restoreScroll(root, snap) {
+  if (!snap) return;
+  [...root.querySelectorAll('.as-scroll')].forEach((e, i) => { if (snap.list[i] != null) e.scrollTop = snap.list[i]; });
+  if ((window.scrollY || 0) !== snap.pageY && document.body.scrollHeight >= snap.pageY) window.scrollTo(0, snap.pageY);
+}
 function render(light) {
   if (!S.built) return;
   syncTimelines();
@@ -2308,8 +2320,10 @@ function render(light) {
   const list = recs.filter(r => matches(r));
   paintCover(list, iso); paintQuick(recs);
   $('as-count').textContent = `${list.length} / ${recs.length} agents`;
+  const snap = captureScroll(main);
   main.innerHTML = S.view === 'gantt' ? paintGantt(list, iso) : S.view === 'groups' ? paintGroups(list) : S.view === 'lunch' ? paintLunch(list, iso) : paintTable(list, iso);
   if (!recs.some(r => r.segs.length)) main.innerHTML = `<div class="as-empty"><b>Aucune ligne de planning pour le ${longDate(iso)}</b><div class="as-muted">Le fichier chargé couvre : ${[...plan.byDate.keys()].sort().slice(0, 1)} → ${[...plan.byDate.keys()].sort().slice(-1)}</div></div>` + main.innerHTML;
+  restoreScroll(main, snap);
 }
 
 /* ───────────────────────── 12. INITIALISATION ───────────────────────── */
