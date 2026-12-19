@@ -2224,7 +2224,12 @@ document.addEventListener('DOMContentLoaded', () => {
     for (const r of dayRows) {
       let a = byAgent.get(r.nice);
       if (!a) { a = { name: r.name, phones: {}, mails: {}, nP: 0, nM: 0, talk: 0, wrap: 0 }; byAgent.set(r.nice, a); }
-      for (const [q, n] of Object.entries(r.traitesPhone || {})) { a.phones[q] = (a.phones[q] || 0) + n; a.nP += n; }
+      /* Compétence MAIL = canal mail : même un traité rattaché à MAIL côté phone va dans
+         la colonne « Mails » (sinon colonne MAIL en doublon sous « Traités Phone »). */
+      for (const [q, n] of Object.entries(r.traitesPhone || {})) {
+        if (q === 'MAIL') { a.mails[q] = (a.mails[q] || 0) + n; a.nM += n; }
+        else { a.phones[q] = (a.phones[q] || 0) + n; a.nP += n; }
+      }
       for (const [q, n] of Object.entries(r.traitesMail || {})) { a.mails[q] = (a.mails[q] || 0) + n; a.nM += n; }
       for (const ms of Object.values(r.qTalkMs || {})) a.talk += ms || 0;
       for (const ms of Object.values(r.qWrapMs || {})) a.wrap += ms || 0;
@@ -2232,8 +2237,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const agents = [...byAgent.values()].sort((x, y) => (y.nP + y.nM) - (x.nP + x.nM));
     const COMP_ORDER = ['HYPER', 'AFR', 'DRIVE', 'SAV', 'MAIL', 'AUTRE'];
     const compRank = (q) => { const i = COMP_ORDER.indexOf(q); return i < 0 ? 99 : i; };
-    const comps = [...new Set(agents.flatMap(a => [...Object.keys(a.phones), ...Object.keys(a.mails)]))]
-      .sort((x, y) => compRank(x) - compRank(y) || String(x).localeCompare(String(y)));
+    const sortComps = (arr) => [...new Set(arr)].sort((x, y) => compRank(x) - compRank(y) || String(x).localeCompare(String(y)));
+    const comps = sortComps(agents.flatMap(a => [...Object.keys(a.phones), ...Object.keys(a.mails)]));   /* total global : tous canaux */
+    const compsPhone = sortComps(agents.flatMap(a => Object.keys(a.phones)));
+    const compsMail = sortComps(agents.flatMap(a => Object.keys(a.mails)));
+    const phoneCols = compsPhone.length ? compsPhone : ['AUTRE'];   /* garde au moins une colonne sous « Traités Phone » */
     const compLbl = (q) => (q === 'AUTRE' ? 'Autre' : q);
     const totPhone = {}, totMail = {};
     let totAll = 0, totP = 0, totM = 0;
@@ -2259,15 +2267,15 @@ document.addEventListener('DOMContentLoaded', () => {
         </table></div></div>`;
 
       /* Cartouche 2 : totaux Phone / Mail par compétence, côte à côte */
-      const totTable = (title, map) => `<div class="flex-1 min-w-[220px]">
+      const totTable = (title, map, cols) => `<div class="flex-1 min-w-[220px]">
         <div class="text-[11px] font-extrabold text-slate-700 uppercase tracking-wider mb-1">${title}</div>
         <table class="w-full text-left text-[11px]">
-        <thead class="bg-slate-100/75 uppercase font-bold text-slate-500 tracking-wider border-b border-slate-200"><tr>${comps.map(q => `<th class="${th}">${compLbl(q)}</th>`).join('')}</tr></thead>
-        <tbody><tr class="border-b border-slate-100">${comps.map(q => `<td class="${th} tabular-nums font-bold text-slate-800">${nTxt(map[q] || 0)}</td>`).join('')}</tr></tbody>
+        <thead class="bg-slate-100/75 uppercase font-bold text-slate-500 tracking-wider border-b border-slate-200"><tr>${cols.map(q => `<th class="${th}">${compLbl(q)}</th>`).join('')}</tr></thead>
+        <tbody><tr class="border-b border-slate-100">${cols.map(q => `<td class="${th} tabular-nums font-bold text-slate-800">${nTxt(map[q] || 0)}</td>`).join('')}</tr></tbody>
         </table></div>`;
       html += `<div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-4">
         <h3 class="text-[12px] font-extrabold text-slate-900 mb-2">Totaux par canal et compétence</h3>
-        <div class="flex flex-wrap gap-6">${totTable('Total traité Phone', totPhone)}${totTable('Total traité Mail', totMail)}</div>
+        <div class="flex flex-wrap gap-6">${totTable('Total traité Phone', totPhone, phoneCols)}${totTable('Total traité Mail', totMail, compsMail.length ? compsMail : ['MAIL'])}</div>
         </div>`;
 
       /* Cartouche 3 : matrice par agent, Phone puis Mail, par compétence */
@@ -2279,13 +2287,13 @@ document.addEventListener('DOMContentLoaded', () => {
         <thead class="bg-slate-100/75 uppercase font-bold text-slate-500 tracking-wider border-b border-slate-200">
           <tr>
             <th class="${th}" rowspan="2">Agent</th>
-            <th class="${th} text-center" colspan="${comps.length}">Traités Phone</th>
+            <th class="${th} text-center" colspan="${phoneCols.length}">Traités Phone</th>
             <th class="${th} text-center" rowspan="2">Mails</th>
             <th class="${th} text-center" rowspan="2">Total</th>
             <th class="${th} text-center" rowspan="2">DMT (s)</th>
             <th class="${th} text-center" rowspan="2">ACW (s)</th>
           </tr>
-          <tr class="border-b border-slate-200">${comps.map(q => `<th class="${th}">${compLbl(q)}</th>`).join('')}</tr>
+          <tr class="border-b border-slate-200">${phoneCols.map(q => `<th class="${th}">${compLbl(q)}</th>`).join('')}</tr>
         </thead><tbody>`;
       for (const a of agents) {
         const tot = a.nP + a.nM;
@@ -2293,7 +2301,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const acw = tot > 0 ? Math.round(a.wrap / 1000 / tot) : null;
         html += `<tr class="border-b border-slate-100 hover:bg-slate-50">
           <td class="${th} font-bold text-slate-800">${a.name}</td>
-          ${comps.map(q => `<td class="${th} tabular-nums text-slate-700">${nTxt(a.phones[q] || 0)}</td>`).join('')}
+          ${phoneCols.map(q => `<td class="${th} tabular-nums text-slate-700">${nTxt(a.phones[q] || 0)}</td>`).join('')}
           <td class="${th} tabular-nums text-slate-700">${nTxt(a.nM)}</td>
           <td class="${th} tabular-nums font-extrabold text-slate-900">${tot || ''}</td>
           <td class="${th} tabular-nums">${dmt != null ? dmt : ''}</td>
@@ -2302,7 +2310,7 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       html += `<tr class="border-t-2 border-slate-300 bg-slate-50 font-bold">
           <td class="${th}">Totaux</td>
-          ${comps.map(q => `<td class="${th} tabular-nums">${nTxt(totPhone[q] || 0)}</td>`).join('')}
+          ${phoneCols.map(q => `<td class="${th} tabular-nums">${nTxt(totPhone[q] || 0)}</td>`).join('')}
           <td class="${th} tabular-nums">${nTxt(totM)}</td>
           <td class="${th} tabular-nums font-extrabold">${totAll || ''}</td>
           <td class="${th} tabular-nums">${dmtG != null ? dmtG : ''}</td>
