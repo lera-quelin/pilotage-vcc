@@ -503,7 +503,11 @@ class FlashQS:
 
     def get_state(self) -> dict:
         cur_idx = self.current_creneau_idx()
-        creneaux = [{"idx": i, "start": self.creneau_start_paris(i).strftime("%H:%M"), "end": (self.creneau_start_paris(i) + timedelta(minutes=self.creneau_minutes)).strftime("%H:%M"), "label": f"{self.creneau_start_paris(i).strftime('%Hh')} - {(self.creneau_start_paris(i) + timedelta(minutes=self.creneau_minutes)).strftime('%Hh')}", "data": self.get_creneau_data(i), "is_current": i == cur_idx, "is_past": (i < cur_idx) if cur_idx >= 0 else False, "is_future": (i > cur_idx) if cur_idx >= 0 else True, "is_realisees": cur_idx >= 0 and i < cur_idx} for i in range(self.creneaux_count)]
+        # Fin de journée : passé la fin du dernier créneau, plus aucun créneau
+        # n'est « En cours » (sinon le dernier restait bloqué sur ce statut).
+        elapsed_min = (self._now_paris() - self._start_today_paris()).total_seconds() / 60.0
+        day_done = elapsed_min >= (self.creneaux_count * self.creneau_minutes)
+        creneaux = [{"idx": i, "start": self.creneau_start_paris(i).strftime("%H:%M"), "end": (self.creneau_start_paris(i) + timedelta(minutes=self.creneau_minutes)).strftime("%H:%M"), "label": f"{self.creneau_start_paris(i).strftime('%Hh')} - {(self.creneau_start_paris(i) + timedelta(minutes=self.creneau_minutes)).strftime('%Hh')}", "data": self.get_creneau_data(i), "is_current": (i == cur_idx) and not day_done, "is_past": ((i < cur_idx) or (day_done and i == cur_idx)) if cur_idx >= 0 else False, "is_future": (i > cur_idx) if cur_idx >= 0 else True, "is_realisees": cur_idx >= 0 and (i < cur_idx or (day_done and i == cur_idx))} for i in range(self.creneaux_count)]
         totals = {}; last_idx = max(0, cur_idx) if cur_idx >= 0 else -1; grand_total_recus = 0; grand_total_lt60 = 0; comp_data_cache = {}
         for comp in self.competencies:
             cumul_recus = cumul_traites = cumul_lt60 = 0
