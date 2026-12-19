@@ -108,8 +108,20 @@ async def fetch_presence_defs(c) -> list:
         return _PRESENCE_DEFS["data"]
     r = await _api_fetch(c, "/agents/presence-definitions", "GET", None, timeout=15, extra_headers=PRESENCE_HEADERS)
     items = []
-    if r.get("ok") and isinstance(r.get("data"), dict):
-        for d in (r["data"].get("presenceDefinitions") or []):
+    raw = r.get("data")
+    # La doc Vonage montre {"presenceDefinitions": [...]} : on accepte aussi une liste
+    # directe et un wrapper imprévu (clé contenant "presence").
+    if r.get("ok"):
+        rows = None
+        if isinstance(raw, dict):
+            rows = raw.get("presenceDefinitions")
+            if rows is None:
+                for v in raw.values():
+                    if isinstance(v, list) and v and isinstance(v[0], dict) and v[0].get("presenceId"):
+                        rows = v; break
+        elif isinstance(raw, list):
+            rows = raw
+        for d in (rows or []):
             if not isinstance(d, dict) or not d.get("presenceId"): continue
             cat = d.get("category") or {}
             items.append({"presenceId": str(d.get("presenceId")), "description": str(d.get("description") or ""),
@@ -118,6 +130,12 @@ async def fetch_presence_defs(c) -> list:
         if items:
             _PRESENCE_DEFS["data"] = items; _PRESENCE_DEFS["ts"] = now
             log.info("[PRESENCE] catalogue : %d états (%d sélectionnables)", len(items), sum(1 for x in items if x["selectable"]))
+        elif now - _PRESENCE_DEFS.get("warn_ts", 0.0) > 60.0:
+            _PRESENCE_DEFS["warn_ts"] = now
+            log.warning("[PRESENCE] catalogue vide - HTTP %s, réponse: %.300s", r.get("status"), str(raw))
+    elif now - _PRESENCE_DEFS.get("warn_ts", 0.0) > 60.0:
+        _PRESENCE_DEFS["warn_ts"] = now
+        log.warning("[PRESENCE] catalogue KO - HTTP %s %s", r.get("status"), str(r.get("error") or "")[:120])
     return _PRESENCE_DEFS["data"]
 
 async def fetch_presence_live(c, uuids: list) -> dict:
