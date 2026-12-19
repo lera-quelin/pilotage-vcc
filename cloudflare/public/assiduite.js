@@ -2129,10 +2129,12 @@ function detailHtml(r) {
     }
     return l || (x.lo ? 'Déconnecté' : '—');
   };
-  const minOf = (hm) => { const m = /^(\d{1,2}):(\d{2})$/.exec(hm || ''); return m ? (+m[1]) * 60 + (+m[2]) : null; };
+  /* Heures réalisées en HH:MM:SS (HH:MM toléré) → durée en h:mm:ss */
+  const secOf = (hm) => { const m = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(hm || ''); return m ? (+m[1]) * 3600 + (+m[2]) * 60 + (+(m[3] || 0)) : null; };
+  const fmtSecs = (s) => { if (s == null || isNaN(s)) return '—'; const a = Math.abs(Math.round(s)); return `${Math.floor(a / 3600)}:${pad(Math.floor((a % 3600) / 60))}:${pad(a % 60)}`; };
   const realRows = (r.real || []).map(x => {
-    const a = minOf(x.s), b = minOf(x.e);
-    const dur = (a != null && b != null) ? fmtDur(b >= a ? b - a : b + 1440 - a) : '—';
+    const a = secOf(x.s), b = secOf(x.e);
+    const dur = (a != null && b != null) ? fmtSecs(b >= a ? b - a : b + 86400 - a) : '—';
     return `<tr><td>${esc(x.s)} → ${esc(x.e)}</td><td><span style="display:inline-block;width:7px;height:7px;border-radius:2px;background:${RC[x.c] || '#94a3b8'};margin-right:5px"></span>${esc(realLabel(x))}${x.p ? ' <span class="as-muted">· pause</span>' : ''}</td><td class="as-c">${dur}</td></tr>`;
   }).join('');
   const sc = ASRV.cache.get(S.date);
