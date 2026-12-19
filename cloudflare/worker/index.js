@@ -357,7 +357,7 @@ function auComputeDetections(parsed, iso, agents, now, liveAgentsRaw) {
     if (refEnd == null || r.conn.last == null) continue;
     early.push({ uid: `early|${iso}|${r.laNice || r.nice}`, date: iso, agent: r.name, nice: r.laNice || r.nice, kind: "early", endPrevu: auFmtTime(refEnd), endReel: auFmtTime(r.conn.last), durMs: refEnd - r.conn.last });
   }
-  const lunch = [];
+  const lunch = [], lunchTolere = [];
   for (const r of recs) {
     if (!r.planned && r.shiftS == null) continue;
     const entry = auTlEntryFor(r, idx, LA); if (!entry) continue;
@@ -375,7 +375,11 @@ function auComputeDetections(parsed, iso, agents, now, liveAgentsRaw) {
       const iv = ivs.find(x => x[0] === s) || null;
       const e = iv ? iv[1] : s + d;
       if (e - s > AUDIT_LUNCH_STD_MS) {
-        lunch.push({ uid: `lunch|${iso}|${r.laNice || r.nice}|${s}`, date: iso, agent: r.name, nice: r.laNice || r.nice, kind: "lunch", pauseStart: auFmtTime(s), pauseDur: auFmtDur(e - s), start: auFmtTime(s + AUDIT_LUNCH_STD_MS), end: auFmtTime(e), durMs: Math.max(0, e - s - AUDIT_LUNCH_STD_MS) });
+        const item = { uid: `lunch|${iso}|${r.laNice || r.nice}|${s}`, date: iso, agent: r.name, nice: r.laNice || r.nice, kind: "lunch", pauseStart: auFmtTime(s), pauseDur: auFmtDur(e - s), start: auFmtTime(s + AUDIT_LUNCH_STD_MS), end: auFmtTime(e), durMs: Math.max(0, e - s - AUDIT_LUNCH_STD_MS) };
+        /* Dépassement < 1 minute = toléré : bascule automatique dans le
+           sous-onglet 6 (Retards & dépassements tolérés), sans coche ni saisie
+           Nice — il ne figure plus dans la checklist des retards à confirmer. */
+        if (item.durMs < 60000) lunchTolere.push(item); else lunch.push(item);
       }
     }
   }
@@ -394,7 +398,7 @@ function auComputeDetections(parsed, iso, agents, now, liveAgentsRaw) {
         const s = Date.parse(ev.s); if (isNaN(s) || s < dayS || s >= dayE) continue;
         pris += (ev.d || 0);
       }
-      if (pris > alloted) coffee.push({ uid: `coffee|${iso}|${r.laNice || r.nice}`, date: iso, agent: r.name, nice: r.laNice || r.nice, kind: "coffee", prod: auFmtDur(prodMin * 60000), alloted: auFmtDur(alloted), pris: auFmtDur(pris), over: auFmtDur(pris - alloted) });
+      if (pris > alloted) coffee.push({ uid: `coffee|${iso}|${r.laNice || r.nice}`, date: iso, agent: r.name, nice: r.laNice || r.nice, kind: "coffee", prod: auFmtDur(prodMin * 60000), alloted: auFmtDur(alloted), pris: auFmtDur(pris), over: auFmtDur(pris - alloted), overMs: Math.max(0, pris - alloted) });
     }
     if (entry) {
       const dayS = tzAbs(iso, 0), dayE = tzAbs(iso, 1440);
@@ -407,7 +411,61 @@ function auComputeDetections(parsed, iso, agents, now, liveAgentsRaw) {
       if (work > AUDIT_NOPAUSE_WORK_MS && pause === 0) nopause.push({ uid: `nopause|${iso}|${r.laNice || r.nice}`, date: iso, agent: r.name, nice: r.laNice || r.nice, kind: "nopause", work: auFmtDur(work), shift: r.shiftS != null ? auFmtTime(tzAbs(iso, r.shiftS)) : "—" });
     }
   }
-  return { lates, gaps, absences, early, lunch, coffee, nopause, plan: auPlanAnomalies(parsed, iso) };
+  return { lates, gaps, absences, early, lunch, lunchTolere, coffee, nopause, plan: auPlanAnomalies(parsed, iso) };
+}
+/* ─── Récurrences (sous-onglets 7 et 8) : agrégat serveur sur N jours ───
+   Pour chaque date de la fenêtre [date-days+1 .. date] : détections déjeuner /
+   pause café (même moteur que /api/audit/compute) + compteurs « Non répondu »
+   (catégorie Unexpected des Timelines) et « Rejeté » par agent, appels (medium
+   Phone) vs mails (medium Case-SF). Un seul fetch tl_live + un fetch arch
+   multi-dates ; une date sans aucun événement est signalée, jamais inventée. */
+async function auRecurrences(env, parsed, iso, days) {
+  const LA = auBuildLAIndex(parsed.liste_active);
+  const window = []; for (let i = days - 1; i >= 0; i--) window.push(auAddDays(iso, -i));
+  let liveAgents = null;
+  try { const r = await hubFetch(env, "/tl_live"); if (r.ok) { const j = await r.json(); if (Array.isArray(j.agents) && j.agents.length) liveAgents = j.agents; } } catch (e) { /* indisponible */ }
+  let archDays = {};
+  try { const r = await hubFetch(env, "/arch?dates=" + encodeURIComponent(window.join(","))); if (r.ok) { const j = await r.json(); archDays = (j && j.days) || {}; } } catch (e) { /* indisponible */ }
+  const lunchAgg = new Map(), coffeeAgg = new Map(), manqAgg = new Map();
+  const bump = (map, it, d, durMs) => {
+    const k = String(it.nice || it.agent || "");
+    let a = map.get(k); if (!a) { a = { agent: it.agent, nice: it.nice, n: 0, durMs: 0, dates: [] }; map.set(k, a); }
+    a.n++; if (durMs) a.durMs += durMs; if (!a.dates.includes(d)) a.dates.push(d);
+  };
+  const datesNoData = [];
+  for (const d of window) {
+    const d0 = auDayAbs(d, 0), d1 = auDayAbs(d, 1440);
+    const day = archDays[d];
+    let agents = (day && Array.isArray(day.agents) && day.agents.length) ? day.agents : null;
+    if (agents) { const idx = auTlIndex(agents, LA); if (!auTlHasDay(idx, d0, d1)) agents = null; }
+    if (!agents && liveAgents) { const idx = auTlIndex(liveAgents, LA); if (auTlHasDay(idx, d0, d1)) agents = liveAgents; }
+    if (!agents) { datesNoData.push(d); continue; }
+    const det = auComputeDetections(parsed, d, agents, Date.now(), null);
+    for (const it of det.lunch || []) bump(lunchAgg, it, d, it.durMs);
+    for (const it of det.coffee || []) bump(coffeeAgg, it, d, it.overMs);
+    const idx = auTlIndex(agents, LA);
+    for (const rec of auAuditRecs(parsed, d)) {
+      const entry = auTlEntryFor(rec, idx, LA); if (!entry) continue;
+      const nice = String(rec.laNice || rec.nice || "");
+      let nrA = 0, nrM = 0, rejA = 0, rejM = 0;
+      for (const ev of entry.evs) {
+        const s = Date.parse(ev.s); if (isNaN(s) || s < d0 || s >= d1) continue;
+        const lab = String(ev.l || ""), m = String(ev.m || "");
+        const isMail = /case|mail/i.test(m);
+        if (lab === "Non répondu" || ev.c === "rose") { if (isMail) nrM++; else nrA++; }
+        else if (/rejet|reject/i.test(lab)) { if (isMail) rejM++; else rejA++; }
+      }
+      if (!nrA && !nrM && !rejA && !rejM) continue;
+      let a = manqAgg.get(nice); if (!a) { a = { agent: rec.name, nice, nrA: 0, nrM: 0, rejA: 0, rejM: 0, dates: [] }; manqAgg.set(nice, a); }
+      a.nrA += nrA; a.nrM += nrM; a.rejA += rejA; a.rejM += rejM;
+      if ((nrA || nrM || rejA || rejM) && !a.dates.includes(d)) a.dates.push(d);
+    }
+  }
+  const lunch = [...lunchAgg.values()].sort((x, y) => y.n - x.n || y.durMs - x.durMs || String(x.agent).localeCompare(String(y.agent)));
+  const coffee = [...coffeeAgg.values()].sort((x, y) => y.n - x.n || y.durMs - x.durMs || String(x.agent).localeCompare(String(y.agent)));
+  const manques = [...manqAgg.values()].map(a => Object.assign(a, { nrTotal: a.nrA + a.nrM, rejTotal: a.rejA + a.rejM, total: a.nrA + a.nrM + a.rejA + a.rejM }))
+    .sort((x, y) => y.total - x.total || y.nrTotal - x.nrTotal || String(x.agent).localeCompare(String(y.agent)));
+  return { window, dates_no_data: datesNoData, lunch, coffee, manques };
 }
 
 
@@ -713,6 +771,25 @@ export default {
       }
       const result = auComputeDetections(parsed, d, agents, Date.now(), liveStateOf);
       return json({ date: d, tz: AUDIT_TZ, src, computed_at: Date.now(), ...result }, 200, CORS);
+    }
+
+    // GET /api/audit/recurrences?date=YYYY-MM-DD&days=7 — sous-onglets 7 et 8 :
+    // récurrences des dépassements de pauses (déjeuner / café) et des statuts
+    // « Non répondu » / « Rejeté » par agent, agrégées serveur sur N jours
+    // (fenêtre se terminant à la date affichée). Calculs 100 % serveur.
+    if (path === "/api/audit/recurrences" && request.method === "GET") {
+      const d = url.searchParams.get("date") || auTodayISO();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return json({ error: "bad_date" }, 400, CORS);
+      let days = parseInt(url.searchParams.get("days") || "7", 10);
+      if (!Number.isFinite(days) || days < 1) days = 7; if (days > 14) days = 14;
+      let parsed = null;
+      try { const r = await hubFetch(env, "/kv?key=vcc_planning_parsed"); if (r.ok) parsed = await r.json(); } catch (e) { /* repli KV */ }
+      if (!parsed) { try { const raw = await env.STATE_KV.get("vcc_planning_parsed", "text"); if (raw) parsed = JSON.parse(raw); } catch (e) { parsed = null; } }
+      if (!parsed || !parsed.months) return json({ error: "no_planning_parsed", date: d }, 503, CORS);
+      const month = (parsed.months || {})[auMonthKeyOf(d)];
+      if (!month) return json({ error: "month_not_parsed", date: d, months: Object.keys(parsed.months || {}) }, 404, CORS);
+      const res = await auRecurrences(env, parsed, d, days);
+      return json({ date: d, days, tz: AUDIT_TZ, computed_at: Date.now(), ...res }, 200, CORS);
     }
 
     // ─── Onglet Assiduité : statuts de connexion calculés serveur (affichage iso) ───

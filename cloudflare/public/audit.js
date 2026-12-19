@@ -1,11 +1,14 @@
 /* ═══════════════════════════════════════════════════════════════════════
-   MODULE AUDIT — onglet « Audit » (6 sous-onglets)
+   MODULE AUDIT — onglet « Audit » (8 sous-onglets)
    1. Planning et effectif      — incohérences RH (profils actifs) × plannings
    2. Audit écart               — retards / gaps / absences / départs anticipés
    3. Audit des pauses          — déjeuner, pause café, sans pause prise
    4. Audit saisie écart sur Nice — centralisation des écarts validés
    5. Pannes impactantes recensées — historique des requalifications « Panne / Outage »
    6. Retards & dépassements tolérés — retards / dépassements déjeuner < 1 minute
+      (dépassements < 1 min : bascule AUTOMATIQUE, suit la date affichée)
+   7. Récurrences des dépassements de pauses — déjeuner / café sur 7 jours, tri décroissant
+   8. Audit manqués agent — « Non répondu » (mails / appels) et « Rejeté » sur 7 jours
 
    Calculs : 100 % serveur (GET /api/audit/compute — Worker, base + Timelines DO,
    horloge et fuseau serveur) → affichage iso entre tous les postes. Aucun
@@ -169,6 +172,34 @@ function fetchCompute(iso) {
     })
     .finally(() => COMPUTE.pending.delete(iso));
 }
+/* ── Récurrences (sous-onglets 7 et 8) : agrégat serveur sur 7 jours ── */
+const RECC = { cache: new Map(), pending: new Set() };
+function recFor(iso) { const c = RECC.cache.get(iso); return (c && c.data) || null; }
+function recStatus(iso) {
+  const c = RECC.cache.get(iso);
+  if (c && c.data) return c.failed ? 'stale' : 'ok';
+  if (c && c.failed) return 'failed';
+  return 'loading';
+}
+function fetchRecurrences(iso) {
+  if (!iso || !apiBase() || RECC.pending.has(iso)) return Promise.resolve(null);
+  RECC.pending.add(iso);
+  return fetch(apiBase() + '/api/audit/recurrences?date=' + encodeURIComponent(iso) + '&days=7', { cache: 'no-store' })
+    .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(j => {
+      if (j && j.date === iso && j.window) RECC.cache.set(iso, { data: j, failed: false });
+      else { const prev = RECC.cache.get(iso); RECC.cache.set(iso, { data: (prev && prev.data) || null, failed: true }); }
+      if (iso === S.date) render();
+      return j || null;
+    })
+    .catch(() => {
+      const prev = RECC.cache.get(iso);
+      RECC.cache.set(iso, { data: (prev && prev.data) || null, failed: true });
+      if (iso === S.date) render();
+      return null;
+    })
+    .finally(() => RECC.pending.delete(iso));
+}
 /* Métadonnées de requalification/routage (côté client : elles pilotent l'UI, pas le calcul) */
 const SRV_REQUAL = {
   late: { options: ['Vrai retard', 'Panne / Outage', 'Autre'], route: { 'Vrai retard': 'nice:retard', 'Panne / Outage': 'pannes:Retard' } },
@@ -262,7 +293,9 @@ const SUBS = [
   ['pauses', 'Audit des pauses'],
   ['nice', 'Audit saisie écart sur Nice'],
   ['pannes', 'Pannes impactantes recensées'],
-  ['tolere', 'Retards & dépassements tolérés']
+  ['tolere', 'Retards & dépassements tolérés'],
+  ['recurrences', 'Récurrences des dépassements de pauses'],
+  ['manques', 'Audit manqués agent']
 ];
 function injectStyles() {
   if ($('au-styles')) return;
@@ -328,6 +361,7 @@ function buildShell() {
     else if (b.dataset.act === 'next') { S.date = addDays(S.date, 1); render(); remoteLoad(S.date); fetchCompute(S.date); }
     else if (b.dataset.act === 'today') { S.date = todayISO(); render(); remoteLoad(S.date); fetchCompute(S.date); }
     else if (b.dataset.act === 'retry-calc') { COMPUTE.cache.delete(S.date); paintCalc(); render(); fetchCompute(S.date); }
+    else if (b.dataset.act === 'retry-rec') { RECC.cache.delete(S.date); render(); fetchRecurrences(S.date); }
     else if (b.dataset.act === 'resetday') { if (confirm(`Effacer toutes les décisions d'audit du ${S.date} ?`)) { Object.keys(ST.decisions).filter(k => (k.split('|')[1] || '') === S.date).forEach(k => delete ST.decisions[k]); Object.keys(ST.nice).filter(k => (ST.nice[k].date || '') === S.date).forEach(k => delete ST.nice[k]); Object.keys(ST.pannes).filter(k => (ST.pannes[k].date || '') === S.date).forEach(k => delete ST.pannes[k]); Object.keys(ST.tolere).filter(k => (ST.tolere[k].date || '') === S.date).forEach(k => delete ST.tolere[k]); saveStore(true); } }
   });
   root.addEventListener('change', (e) => { const inp = e.target; if (inp.id === 'au-date') { S.date = inp.value || todayISO(); render(); remoteLoad(S.date); fetchCompute(S.date); return; } if (inp.classList && inp.classList.contains('au-check')) onCheck(inp); });
@@ -418,6 +452,8 @@ function render() {
   else if (S.sub === 'pauses') renderPauses(main);
   else if (S.sub === 'nice') renderNice(main);
   else if (S.sub === 'tolere') renderTolere(main);
+  else if (S.sub === 'recurrences') renderRecurrences(main);
+  else if (S.sub === 'manques') renderManques(main);
   else renderPannes(main);
   /* Calculs 100 % serveur : tant que le calcul n'est pas prêt, un overlay flou
      couvre l'affichage (plans/écart/pauses) ; en cas d'échec, erreur + réessai. */
@@ -478,7 +514,7 @@ function renderPauses(main) {
   html += card('A. Retards après pause « Déjeuner » (standard 01:00:00)', lunch.length, table(
     ['Agent', 'Début pause déjeuner', 'Durée pause déjeuner', 'Heure début dépassement', 'Heure fin dépassement', 'Durée du dépassement', 'Action'],
     lunch.map(r => checkRow(r, [esc(r.agent), esc(r.pauseStart || '—'), esc(r.pauseDur || '—'), esc(r.start), esc(r.end), fmtDurMs(r.durMs)], { requal: false, comment: false, checkLabel: 'Retard confirmé' })).join(''))
-    + `<div class="au-empty">Temps de déjeuner &gt; 01:00:00 dans les Timelines de la journée affichée. Une fois confirmé : dépassement &lt; 1 minute → « Retards &amp; dépassements tolérés », sinon → « Audit saisie écart sur Nice » (section Retards).</div>`);
+    + `<div class="au-empty">Temps de déjeuner &gt; 01:00:00 dans les Timelines de la journée affichée. Une fois confirmé : dépassement &lt; 1 minute → « Retards &amp; dépassements tolérés », sinon → « Audit saisie écart sur Nice » (section Retards). Les dépassements de moins d'une minute (tolérés) basculent automatiquement dans « Retards &amp; dépassements tolérés » sans coche.</div>`);
   html += card('B. Dépassements de « Pause café »', coffee.length, table(
     ['Agent', 'Heures de prod planifiées', 'Temps accordé', 'Temps pris', 'Dépassement', 'Action'],
     coffee.map(r => checkRow(r, [esc(r.agent), esc(r.prod), esc(r.alloted), esc(r.pris), esc(r.over)], { requal: false, comment: false, checkLabel: 'Vu / suivi' })).join(''))
@@ -512,17 +548,81 @@ function renderNice(main) {
   }
   main.innerHTML = html;
 }
-/* ── Sous-onglet 6 : Retards & dépassements tolérés (< 1 minute) ── */
+/* ── Sous-onglet 6 : Retards & dépassements tolérés (< 1 minute) ──
+   Alimentation double, filtrée sur la DATE AFFICHÉE (les boutons ◀ ▶ et le
+   choix de date rechargent le calcul serveur → l'onglet suit la date) :
+   1. bascules validées (routage « toléré » persisté, toutes dates via ST) ;
+   2. dépassements de pause déjeuner < 1 minute détectés par le calcul serveur
+      pour la date affichée — bascule AUTOMATIQUE, sans coche ni saisie Nice. */
 function renderTolere(main) {
-  const rows = Object.entries(ST.tolere);
-  main.innerHTML = card('Retards & dépassements tolérés (&lt; 1 minute)', rows.length,
-    table(['Agent', 'Date', 'Type', 'Heure début', 'Heure fin', 'Durée', 'Commentaire'],
-      rows.map(([uid, v]) => `<tr>
+  const routed = Object.entries(ST.tolere).filter(([, v]) => (v.date || '') === S.date);
+  const routedUids = new Set(routed.map(([uid]) => uid));
+  const comp = computeFor(S.date);
+  const auto = ((comp && comp.lunchTolere) || []).filter(it => !routedUids.has(it.uid));
+  const rows = routed.map(([uid, v]) => `<tr>
         <td>${esc(v.agent)}</td><td>${esc(v.date || '')}</td><td>${esc(v.type || '')}</td>
         <td>${esc(v.start || '')}</td><td>${esc(v.end || '')}</td><td>${esc(v.dur || '')}</td>
         <td><input class="au-inp" data-comment="${esc(uid)}" value="${esc((ST.decisions[uid] || {}).comment || '')}" placeholder="Commentaire…" /></td>
-      </tr>`).join('')))
-    + `<div class="au-card"><div class="au-empty">Alimenté automatiquement par les « Vrai retard » et dépassements de pause déjeuner confirmés de moins d'une minute (tolérés, sans saisie Nice).</div></div>`;
+      </tr>`).join('')
+    + auto.map(it => `<tr>
+        <td>${esc(it.agent)}</td><td>${esc(it.date || S.date)}</td><td>Dépassement pause déjeuner <span class="au-muted">(toléré — auto)</span></td>
+        <td>${esc(it.start || '—')}</td><td>${esc(it.end || '—')}</td><td>${fmtDurMs(it.durMs)}</td>
+        <td><input class="au-inp" data-comment="${esc(it.uid)}" value="${esc((ST.decisions[it.uid] || {}).comment || '')}" placeholder="Commentaire…" /></td>
+      </tr>`).join('');
+  main.innerHTML = card('Retards & dépassements tolérés (&lt; 1 minute)', routed.length + auto.length,
+    table(['Agent', 'Date', 'Type', 'Heure début', 'Heure fin', 'Durée', 'Commentaire'], rows))
+    + `<div class="au-card"><div class="au-empty">Alimenté automatiquement : dépassements de pause déjeuner &lt; 1 minute détectés sur la date affichée (tolérés, sans saisie Nice) + « Vrai retard » et dépassements confirmés de moins d'une minute.</div></div>`;
+}
+
+/* ── Sous-onglets 7 et 8 : récurrences sur 7 jours (calculs serveur) ── */
+function recOverlay(main, iso) {
+  const st = recStatus(iso);
+  if (st === 'ok') return false;
+  const ov = document.createElement('div');
+  ov.className = 'au-overlay';
+  ov.innerHTML = st === 'failed'
+    ? `<div class="au-spin" style="display:none"></div><div style="font-size:12.5px;font-weight:800;color:#b45309">⚠ Calculs serveur indisponibles</div><div class="au-muted" style="font-size:11px;max-width:340px;text-align:center">Les récurrences sont calculées serveur sur la fenêtre de 7 jours — aucun calcul local. Vérifiez la connexion puis réessayez.</div><button class="au-btn" data-act="retry-rec">↻ Réessayer</button>`
+    : `<div class="au-spin"></div><div style="font-size:12px;font-weight:700;color:var(--muted)">Calcul des récurrences serveur (7 jours) en cours…</div>`;
+  main.appendChild(ov);
+  if (st === 'loading') fetchRecurrences(iso);
+  return true;
+}
+function renderRecurrences(main) {
+  const iso = S.date;
+  main.innerHTML = card('Récurrences des dépassements de pauses', null, `<div class="au-empty">Fenêtre : 7 derniers jours se terminant le ${esc(iso)} · agents triés par nombre de récurrences décroissant.</div>`);
+  if (recOverlay(main, iso)) return;
+  const rec = recFor(iso);
+  const nd = (rec && rec.dates_no_data && rec.dates_no_data.length) ? `<div class="au-card"><div class="au-empty">⚠ Sans données Timelines sur la fenêtre : ${rec.dates_no_data.map(esc).join(', ')}</div></div>` : '';
+  const datesOf = (a) => (a.dates || []).join(', ');
+  const lunch = (rec && rec.lunch) || [], coffee = (rec && rec.coffee) || [];
+  let html = nd;
+  html += card('A. Pause « Déjeuner » — dépassements (&gt; 01:00:00)', lunch.length, table(
+    ['Agent', 'Récurrences', 'Durée totale dépassée', 'Dates concernées'],
+    lunch.map(a => `<tr><td>${esc(a.agent)}</td><td><b>${a.n}</b></td><td>${fmtDurMs(a.durMs)}</td><td class="au-muted">${esc(datesOf(a))}</td></tr>`).join('')));
+  html += card('B. « Pause café » — dépassements (barème selon heures de prod)', coffee.length, table(
+    ['Agent', 'Récurrences', 'Durée totale dépassée', 'Dates concernées'],
+    coffee.map(a => `<tr><td>${esc(a.agent)}</td><td><b>${a.n}</b></td><td>${fmtDurMs(a.durMs)}</td><td class="au-muted">${esc(datesOf(a))}</td></tr>`).join('')));
+  main.innerHTML = html;
+}
+function renderManques(main) {
+  const iso = S.date;
+  main.innerHTML = card('Audit manqués agent', null, `<div class="au-empty">Statuts « Non répondu » et « Rejeté » tels qu'affichés dans les Timelines · fenêtre : 7 derniers jours se terminant le ${esc(iso)} · tri par récurrences décroissantes.</div>`);
+  if (recOverlay(main, iso)) return;
+  const rec = recFor(iso);
+  const manques = (rec && rec.manques) || [];
+  const mails = manques.filter(a => a.nrM || a.rejM).sort((x, y) => y.nrM - x.nrM || y.rejM - x.rejM);
+  const appels = manques.filter(a => a.nrA || a.rejA).sort((x, y) => y.nrA - x.nrA || y.rejA - x.rejA);
+  const datesOf = (a) => (a.dates || []).join(', ');
+  let html = '';
+  html += card('A. Non répondu — Mails (Case-SF)', mails.length, table(
+    ['Agent', 'Non répondu', 'Rejetés', 'Total', 'Dates concernées'],
+    mails.map(a => `<tr><td>${esc(a.agent)}</td><td><b>${a.nrM}</b></td><td>${a.rejM}</td><td><b>${a.nrM + a.rejM}</b></td><td class="au-muted">${esc(datesOf(a))}</td></tr>`).join('')));
+  html += card('B. Non répondu — Appels', appels.length, table(
+    ['Agent', 'Non répondu', 'Rejetés', 'Total', 'Dates concernées'],
+    appels.map(a => `<tr><td>${esc(a.agent)}</td><td><b>${a.nrA}</b></td><td>${a.rejA}</td><td><b>${a.nrA + a.rejA}</b></td><td class="au-muted">${esc(datesOf(a))}</td></tr>`).join('')));
+  const tNr = manques.reduce((s, a) => s + a.nrTotal, 0), tRej = manques.reduce((s, a) => s + a.rejTotal, 0);
+  html += card('Total sur la fenêtre', manques.length, `<div class="au-empty">Total non répondu : <b>${tNr}</b> · Total rejetés : <b>${tRej}</b> · Agents concernés : <b>${manques.length}</b></div>`);
+  main.innerHTML = html;
 }
 
 /* ── Sous-onglet 5 : Pannes impactantes recensées ── */
@@ -569,6 +669,6 @@ document.addEventListener('DOMContentLoaded', () => {
   if (btn) btn.addEventListener('click', () => { if (!S.built) init(); else render(); });
   if (location.hash.slice(1) === 'audit') init();
 });
-window.AUDIT = { init, render, S, ST, SYNC, COMPUTE, routeItem, unrouteItem, saveStore, mergeRemote, sliceForDate, remoteLoad, pushDate, paintSync, paintCalc, connectWS, fetchCompute, computeStatus, computeFor,
+window.AUDIT = { init, render, S, ST, SYNC, COMPUTE, RECC, routeItem, unrouteItem, saveStore, mergeRemote, sliceForDate, remoteLoad, pushDate, paintSync, paintCalc, connectWS, fetchCompute, computeStatus, computeFor, fetchRecurrences, recFor, recStatus,
   latesFor, gapsFor, absencesFor, earlyFor, lunchFor, coffeeFor, nopauseFor, planAnomaliesFor };
 })();
