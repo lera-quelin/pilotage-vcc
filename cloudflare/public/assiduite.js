@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════════════
-   CHECK ASSIDUITÉ — planning (Horaire Agent) × effectif (Profil Agent) × Timelines Vonage
+   CHECK ASSIDUITÉ - planning (Horaire Agent) × effectif (Profil Agent) × Timelines Vonage
    - Lit les 2 fichiers xlsx (racine GitHub ou import manuel), clé mensuelle MMYYYY
    - Reproduit la logique des requêtes Power Query de l'utilisateur
    - Compare l'heure de 1ère connexion (timelines du jour) à l'heure de début planifiée
@@ -118,7 +118,7 @@ const CONN = {
   EARLYOUT: { label: 'Déconnecté avant fin de shift', color: '#d946ef', soft: '#fae8ff', text: '#a21caf' },
   NODATA:   { label: 'Timeline indispo', color: '#94a3b8', soft: '#f1f5f9', text: '#475569' },
   PENDING:  { label: 'En attente serveur', color: '#f59e0b', soft: '#fef3c7', text: '#b45309' },
-  NA:       { label: '—',               color: '#cbd5e1', soft: '#f8fafc', text: '#94a3b8' }
+  NA:       { label: '-',               color: '#cbd5e1', soft: '#f8fafc', text: '#94a3b8' }
 };
 
 /* ───────────────────────── 2. UTILITAIRES ───────────────────────── */
@@ -126,8 +126,8 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const norm = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 const pad = (n) => String(n).padStart(2, '0');
-const fmtMin = (m) => (m == null || isNaN(m)) ? '—' : `${pad(Math.floor(((m % 1440) + 1440) % 1440 / 60))}:${pad(Math.round(((m % 1440) + 1440) % 1440 % 60))}`;
-const fmtDur = (m) => { if (m == null || isNaN(m)) return '—'; const a = Math.abs(Math.round(m)); const h = Math.floor(a / 60), r = a % 60; return h ? `${h}h${r ? pad(r) : ''}` : `${r} min`; };
+const fmtMin = (m) => (m == null || isNaN(m)) ? '-' : `${pad(Math.floor(((m % 1440) + 1440) % 1440 / 60))}:${pad(Math.round(((m % 1440) + 1440) % 1440 % 60))}`;
+const fmtDur = (m) => { if (m == null || isNaN(m)) return '-'; const a = Math.abs(Math.round(m)); const h = Math.floor(a / 60), r = a % 60; return h ? `${h}h${r ? pad(r) : ''}` : `${r} min`; };
 /* Écart en HH:MM signé : 1 → '+00:01', 75 → '+01:15', -3 → '-00:03' */
 const fmtDelta = (sec) => { if (sec == null || isNaN(sec)) return ''; const s = sec < 0 ? '-' : '+'; const a = Math.abs(Math.round(sec)); return `${s}${pad(Math.floor(a / 3600))}:${pad(Math.floor(a / 60) % 60)}:${pad(a % 60)}`; };
 const MONTHS_FR = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
@@ -334,7 +334,7 @@ function finalizeDay(rec) {
   if (primary === 'PROD') {                                              // activité principale = tag du premier segment non-PROD notable sinon "PROD"
     const sp = rec.segs.find(x => x.fam === 'PROD' && x.com !== 'PROD');   // ex. ALLAITEMENT, HEURE SUP
     rec.obs = 'PROD'; rec.com = sp ? sp.com : 'PROD';
-  } else { rec.obs = mainSeg ? mainSeg.obs : '—'; rec.com = mainSeg ? mainSeg.com : '—'; }
+  } else { rec.obs = mainSeg ? mainSeg.obs : '-'; rec.com = mainSeg ? mainSeg.com : '-'; }
   rec.actMain = mainSeg ? mainSeg.act : '';
   // Début / fin de shift : valeurs du fichier, sinon min/max des segments productifs
   const prodLike = rec.segs.filter(s => (s.fam === 'PROD' || s.fam === 'FORM') && s.s != null);
@@ -1357,7 +1357,7 @@ function syncTimelines() {
   if (S.tl.ts === stamp && S.tl.map.size) return false;
   S.tl.ts = stamp;
   // Bornes du jour courant (fuseau du dashboard) : une timeline ne doit jamais
-  // mélanger des événements d'une autre date — un événement qui déborde de
+  // mélanger des événements d'une autre date - un événement qui déborde de
   // minuit est borné au jour affiché (l'agent était déjà connecté à 00:00).
   const tz = tzName(), dISO = todayISO(tz);
   const d0 = toAbs(dISO, 0, tz), d1 = toAbs(dISO, 1440, tz);
@@ -1458,7 +1458,7 @@ function connStatus(rec, iso) {
     const t = tlLookupForRec(rec); if (t) { first = t.first; last = t.last; }
     live = liveState(laNice || tlKey, rec.name);
   } else {
-    /* Jours passés : AUCUN calcul ni archive locale (localStorage supprimé) —
+    /* Jours passés : AUCUN calcul ni archive locale (localStorage supprimé) -
        les statuts proviennent exclusivement du calcul serveur
        (/api/assiduite/compute, appliqué juste après par applySrvConns).
        En attendant les données serveur : statut PENDING (attente animée),
@@ -1490,7 +1490,7 @@ const ASRV = { cache: new Map(), pending: new Set(), lastFetch: 0 };
 const ASRV_MAX_ATTEMPTS = 6;   /* ~1 min de retry auto avant l'état d'erreur explicite */
 /* Message humain distinguant « fetch fait mais pas de données » (no_data : la
    journée n'a pas encore été récupérée par le collector) d'une vraie erreur
-   (réseau, HTTP, serveur) — les deux ne doivent jamais être confondus. */
+   (réseau, HTTP, serveur) - les deux ne doivent jamais être confondus. */
 function asrvErrLabel(err) {
   const e = String(err || '');
   if (e === 'no_data' || e === 'no_rows') return 'pas encore de données pour cette date (le collector les récupère à la demande)';
@@ -1502,7 +1502,7 @@ function srvApiBase() { return (typeof API_BASE !== 'undefined' && API_BASE) ? A
 function paintSrv() {
   const el = $('as-srv'); if (!el) return;
   const c = ASRV.cache.get(S.date);
-  if (c && c.rows) { el.style.color = '#059669'; el.title = ''; el.innerHTML = '<span style="background:#10b981"></span>Statuts serveur — iso'; }
+  if (c && c.rows) { el.style.color = '#059669'; el.title = ''; el.innerHTML = '<span style="background:#10b981"></span>Statuts serveur - iso'; }
   else if (c && c.failed && (c.attempts || 0) >= ASRV_MAX_ATTEMPTS) {
     /* Échec persistant (~1 min) : état d'erreur explicite + relance, jamais une attente infinie. */
     el.style.color = '#be123c'; el.style.cursor = 'pointer';
@@ -1511,15 +1511,15 @@ function paintSrv() {
       ? 'Pas encore de données pour cette date (le collector les récupère à la demande). Cliquez pour relancer.'
       : 'Timelines indisponibles pour cette date (erreur réseau ou serveur). Cliquez pour relancer.';
     el.innerHTML = noData
-      ? '<span style="background:#f59e0b"></span>Pas encore de données serveur pour cette date — cliquer pour relancer'
-      : '<span style="background:#f43f5e"></span>⚠ Données serveur indisponibles — cliquer pour relancer';
+      ? '<span style="background:#f59e0b"></span>Pas encore de données serveur pour cette date - cliquer pour relancer'
+      : '<span style="background:#f43f5e"></span>⚠ Données serveur indisponibles - cliquer pour relancer';
     el.onclick = () => { ASRV.cache.delete(S.date); paintSrv(); fetchAssiduiteCompute(S.date, true); };
   }
   else {
     /* En attente du calcul serveur : animation (point pulsant + barre shimmer),
        jamais de texte figé ni de chiffres calculés localement. */
     el.style.color = 'var(--muted,#64748b)'; el.style.cursor = ''; el.onclick = null;
-    el.title = 'Calcul serveur en cours — les chiffres s\'afficheront dès l\'arrivée des données';
+    el.title = 'Calcul serveur en cours - les chiffres s\'afficheront dès l\'arrivée des données';
     el.innerHTML = '<span style="background:#f59e0b;animation:au-pulse 1.2s infinite"></span><span class="wait-spin" style="width:10px;height:10px;border-width:2px;vertical-align:middle;display:inline-block"></span> Calcul serveur…';
   }
 }
@@ -1543,7 +1543,7 @@ function fetchAssiduiteCompute(iso, force) {
     })
     .then(j => {
       /* src absent = le serveur n'a pas (encore) de Timelines pour cette date :
-         ne JAMAIS appliquer une grille « tout le monde absent » — on reste en
+         ne JAMAIS appliquer une grille « tout le monde absent » - on reste en
          récupération (le collector fetch la journée à la demande, retry auto). */
       if (j && j.date === iso && Array.isArray(j.rows) && (j.src || j.date === todayISO(tzName()))) {
         const byKey = new Map();
@@ -1595,7 +1595,7 @@ function dayRecords(iso) {
     if (!la) return;                                                   // manager → exclu
     if (used.has(la.nice)) return;                                     // déjà couvert par une ligne planning sous un autre ID
     used.add(p.nice); used.add(la.nice);
-    out.push({ nice: p.nice, name: la.n, wd: p.wd || la.w || '', proj: null, date: iso, shiftS: null, shiftE: null, segs: [], fam: 'NOPLAN', flags: [], obs: '—', com: '—', actMain: '', planned: false, inProfil: true, prodMin: 0, laNice: la.nice });
+    out.push({ nice: p.nice, name: la.n, wd: p.wd || la.w || '', proj: null, date: iso, shiftS: null, shiftE: null, segs: [], fam: 'NOPLAN', flags: [], obs: '-', com: '-', actMain: '', planned: false, inProfil: true, prodMin: 0, laNice: la.nice });
   });
   out.forEach(r => { r.conn = connStatus(r, iso); });
   applySrvConns(iso, out);
@@ -1613,7 +1613,7 @@ function matches(r, skip) {
   if (skip !== 'act' && f.act.size && !r.segs.some(s => f.act.has(s.key)) ) return false;
   if (skip !== 'obs' && f.obs.size && !f.obs.has(r.obs)) return false;
   if (skip !== 'com' && f.com.size && !f.com.has(r.com)) return false;
-  if (skip !== 'proj' && f.proj.size && !f.proj.has(r.proj || '—')) return false;
+  if (skip !== 'proj' && f.proj.size && !f.proj.has(r.proj || '-')) return false;
   if (skip !== 'conn' && f.conn.size && !f.conn.has(r.conn.k)) return false;
   if (skip !== 'time') {
     if (f.from) { const m = hm(f.from); if (r.shiftS == null || r.shiftS < m) return false; }
@@ -1699,14 +1699,15 @@ function bind() {
     if (b.dataset.day) { setDate(b.dataset.day); return; }
     if (b.dataset.sort) { const k = b.dataset.sort; S.sort = { k, d: S.sort.k === k ? -S.sort.d : 1 }; return render(); }
     if (b.dataset.exp) {
-      const k = b.dataset.exp, wasOpen = S.expanded.has(k);
-      S.expanded.has(k) ? S.expanded.delete(k) : S.expanded.add(k);
+      const k = b.dataset.exp;
+      /* L'expand planning + réalisé s'ouvre en MODAL (plus de ligne inline ni de
+         saut de scroll) : clic sur ✕, Échap ou clic hors du panneau pour quitter. */
+      if (S.expanded.has(k)) { S.expanded.delete(k); closeAsModal(); return; }
+      const rec = dayRecords(S.date).find(r => String(r.nice) === String(k));
+      if (!rec) return;
+      S.expanded.clear(); S.expanded.add(k);
       render();
-      /* render() reconstruit le tableau (saut vers le haut) : repositionner la
-         ligne cliquée — au top à l'ouverture pour que l'expansion soit visible
-         dessous, position conservée à la fermeture. */
-      const row = document.querySelector('[data-exp="' + (window.CSS && CSS.escape ? CSS.escape(k) : k) + '"]');
-      if (row) { try { row.scrollIntoView({ block: wasOpen ? 'nearest' : 'start' }); } catch (e) { row.scrollIntoView(); } }
+      openDetailModal(rec);
       return;
     }
     if (b.dataset.chip) { applyQuick(b.dataset.chip); return; }
@@ -1760,17 +1761,17 @@ function paintStatus() {
   if (src.horaire) parts.push(`<span class="as-chip as-chip-ok" title="${esc(src.horaire.from)} · ${new Date(src.horaire.at).toLocaleTimeString('fr-FR')}">📅 ${esc(src.horaire.name)} · ${src.horaire.rows} lignes</span>`);
   if (src.profil) parts.push(`<span class="as-chip as-chip-ok">👥 ${esc(src.profil.name)} · ${src.profil.rows} agents</span>`);
   else if (profilFor(mk)) parts.push(`<span class="as-chip as-chip-ok">👥 Profil importé · ${profilFor(mk).size} agents</span>`);
-  else if (plan) parts.push(`<span class="as-chip as-chip-warn">👥 Profil agent absent — effectif déduit du planning</span>`);
+  else if (plan) parts.push(`<span class="as-chip as-chip-warn">👥 Profil agent absent - effectif déduit du planning</span>`);
   if (src.error) parts.push(`<span class="as-chip as-chip-err">⚠ ${esc(src.error)}</span>`);
   const today = S.date === todayISO(tzName());
   if (today) {
-    if (!S.tl.ok) parts.push(`<span class="as-chip as-chip-warn">⏱ Timelines indisponibles : ${esc(S.tl.err || 'en attente du collector')} — comparaison de connexion désactivée</span>`);
-    else if (S.tl.age != null && S.tl.age > 600) parts.push(`<span class="as-chip as-chip-warn">⏱ Timelines anciennes (${Math.round(S.tl.age / 60)} min) — vérifier le collector</span>`);
+    if (!S.tl.ok) parts.push(`<span class="as-chip as-chip-warn">⏱ Timelines indisponibles : ${esc(S.tl.err || 'en attente du collector')} - comparaison de connexion désactivée</span>`);
+    else if (S.tl.age != null && S.tl.age > 600) parts.push(`<span class="as-chip as-chip-warn">⏱ Timelines anciennes (${Math.round(S.tl.age / 60)} min) - vérifier le collector</span>`);
     else parts.push(`<span class="as-chip as-chip-ok">⏱ Timelines live · ${S.tl.map.size} agents connectés aujourd'hui</span>`);
   } else {
     const c = ASRV.cache.get(S.date);
-    if (c && c.failed && (c.attempts || 0) >= ASRV_MAX_ATTEMPTS) parts.push(`<span class="as-chip as-chip-err" title="Le collector n'a pas pu récupérer les Timelines de cette date — cliquez sur « Données serveur indisponibles » pour relancer">⚠ Connexions : données serveur indisponibles</span>`);
-    else parts.push(c && c.byKey ? `<span class="as-chip as-chip-ok">⏱ Connexions : calcul serveur (iso)</span>` : `<span class="as-chip as-chip-warn" title="Calcul serveur en cours — aucun calcul local, les chiffres s'afficheront dès l'arrivée des données"><span class="as-srvwait-dot"></span> <span class="wait-spin" style="width:9px;height:9px;border-width:2px;vertical-align:middle;display:inline-block"></span></span>`);
+    if (c && c.failed && (c.attempts || 0) >= ASRV_MAX_ATTEMPTS) parts.push(`<span class="as-chip as-chip-err" title="Le collector n'a pas pu récupérer les Timelines de cette date - cliquez sur « Données serveur indisponibles » pour relancer">⚠ Connexions : données serveur indisponibles</span>`);
+    else parts.push(c && c.byKey ? `<span class="as-chip as-chip-ok">⏱ Connexions : calcul serveur (iso)</span>` : `<span class="as-chip as-chip-warn" title="Calcul serveur en cours - aucun calcul local, les chiffres s'afficheront dès l'arrivée des données"><span class="as-srvwait-dot"></span> <span class="wait-spin" style="width:9px;height:9px;border-width:2px;vertical-align:middle;display:inline-block"></span></span>`);
   }
   if (plan && plan.shift) parts.push(`<span class="as-chip as-chip-muted">Colonnes décalées de ${plan.shift} détectées</span>`);
   el.innerHTML = parts.join('');
@@ -1827,7 +1828,7 @@ function paintKpis(recs, iso) {
   const absTotal = absj + absnj + missingLive;
   const absSub = `${absj} justif. · ${absnj} non justif.${missSub}`;
   // Un absent est un planifié : les absents (ABS_J/ABS_NJ) restent comptés dans les planifiés
-  // (carte Planifiés PROD sans mention des absences — elles ont leur propre carte)
+  // (carte Planifiés PROD sans mention des absences - elles ont leur propre carte)
   const prod = cnt('PROD') + absj + absnj;
   let html = `<div class="as-kpis">
     ${kpiCard('Effectif', eff, prof(iso) ? 'Profil Agent' : 'déduit du planning', '#175b69', null, false)}
@@ -1846,16 +1847,16 @@ function paintKpis(recs, iso) {
   const hasLive = planned.some(r => !['NA', 'NODATA', 'PENDING'].includes(r.conn.k));
   const isToday = iso === todayISO(tzName());
   /* Pendant l'attente du calcul serveur (ou de la réception des timelines du
-     jour) : skeletons animés sur les chiffres — JAMAIS de compteurs faux. */
+     jour) : skeletons animés sur les chiffres - JAMAIS de compteurs faux. */
   const tlWait = isToday && (!S.tl.ok || S.tl.map.size === 0);
   const srvWait = !isToday && !hasLive;
   const asrvErr = !isToday && srvWait && (() => { const c = ASRV.cache.get(iso); return c && c.failed && (c.attempts || 0) >= ASRV_MAX_ATTEMPTS ? (c.err || 'error') : null; })();
   if ((tlWait || srvWait) && planned.length) {
-    html += `<div class="as-h as-sec">Assiduité réelle vs planning <span class="as-sub">· ${asrvErr ? 'données serveur indisponibles' : (isToday ? 'timelines du jour en cours de réception' : 'calcul serveur en cours — aucun calcul local')}</span></div>
+    html += `<div class="as-h as-sec">Assiduité réelle vs planning <span class="as-sub">· ${asrvErr ? 'données serveur indisponibles' : (isToday ? 'timelines du jour en cours de réception' : 'calcul serveur en cours - aucun calcul local')}</span></div>
     <div class="as-kpis as-kpis-live">
       ${asrvErr
-        ? `<div class="as-kpi" style="--c:#be123c;grid-column:1/-1;cursor:pointer" data-act="asretry" title="Relancer la récupération serveur"><span class="as-kpi-l">⚠ Timelines indisponibles pour cette date</span><span class="as-kpi-v" style="font-size:14px">Le collector n'a pas pu récupérer les connexions du ${esc(longDate(iso))} <b style="color:var(--err-tx)">— cliquer ici pour relancer</b></span><span class="as-kpi-s">raison : ${esc(asrvErrLabel(asrvErr))} · nouveaux tentatifs automatiques suspendus après ~1 min</span></div>`
-        : '<div class="load-spin" style="grid-column:1/-1"><span class="wait-spin wait-spin-lg"></span>Calcul serveur en cours — les chiffres s\'afficheront à l\'arrivée des données</div>'}
+        ? `<div class="as-kpi" style="--c:#be123c;grid-column:1/-1;cursor:pointer" data-act="asretry" title="Relancer la récupération serveur"><span class="as-kpi-l">⚠ Timelines indisponibles pour cette date</span><span class="as-kpi-v" style="font-size:14px">Le collector n'a pas pu récupérer les connexions du ${esc(longDate(iso))} <b style="color:var(--err-tx)">- cliquer ici pour relancer</b></span><span class="as-kpi-s">raison : ${esc(asrvErrLabel(asrvErr))} · nouveaux tentatifs automatiques suspendus après ~1 min</span></div>`
+        : '<div class="load-spin" style="grid-column:1/-1"><span class="wait-spin wait-spin-lg"></span>Calcul serveur en cours - les chiffres s\'afficheront à l\'arrivée des données</div>'}
     </div>`;
   }
   if (!tlWait && !srvWait && (hasLive || isToday)) {
@@ -1871,8 +1872,8 @@ function paintKpis(recs, iso) {
       ${cardC('LATE', 'En retard', c('LATE'), delays.length ? `moy. ${fmtDelta(avgLate)} · max ${fmtDelta(Math.max(...delays))}` : 'connectés après la tolérance')}
       ${cardC('UPCOMING', 'À venir', c('UPCOMING'), 'shift pas encore commencé')}
       ${cardC('EARLYOUT', 'Déconnectés avant fin de shift', c('EARLYOUT'), 'départ anticipé constaté')}
-      <div class="as-kpi" style="--c:#175b69"><span class="as-kpi-l">Taux d'adhérence au planning</span><span class="as-kpi-v">${rate == null ? '—' : rate + '%'}</span><span class="as-kpi-s">${present}/${due} agents dont le shift a démarré</span></div>
-      <div class="as-kpi" style="--c:${CONN.MISSING.color}"><span class="as-kpi-l">Taux d'absentéisme</span><span class="as-kpi-v">${rate == null ? '—' : Math.round(c('MISSING') / due * 100) + '%'}</span><span class="as-kpi-s">${c('MISSING')}/${due} non connectés (shift démarré)</span></div>
+      <div class="as-kpi" style="--c:#175b69"><span class="as-kpi-l">Taux d'adhérence au planning</span><span class="as-kpi-v">${rate == null ? '-' : rate + '%'}</span><span class="as-kpi-s">${present}/${due} agents dont le shift a démarré</span></div>
+      <div class="as-kpi" style="--c:${CONN.MISSING.color}"><span class="as-kpi-l">Taux d'absentéisme</span><span class="as-kpi-v">${rate == null ? '-' : Math.round(c('MISSING') / due * 100) + '%'}</span><span class="as-kpi-s">${c('MISSING')}/${due} non connectés (shift démarré)</span></div>
     </div>`;
   }
   $('as-kpis').innerHTML = html;
@@ -1883,7 +1884,7 @@ const prof = (iso) => !!profilFor(monthKeyOf(iso));
 function lotOf(r) {
   const la = typeof listeActiveEntry === 'function' ? listeActiveEntry(r) : null;
   const c = la ? String(la.c || '').trim() : '';
-  return c || '—';
+  return c || '-';
 }
 function paintStaffing(recs, iso) {
   const el = $('as-staffing'); if (!el) return;
@@ -1894,10 +1895,10 @@ function paintStaffing(recs, iso) {
   const sc = ASRV.cache.get(iso);
   if (prod.some(r => r.conn.k === 'PENDING')) {
     const serr = sc && sc.failed && (sc.attempts || 0) >= ASRV_MAX_ATTEMPTS;
-    el.innerHTML = `<div class="as-h">État du staffing <span class="as-sub">· ${serr ? 'données serveur indisponibles' : 'calcul serveur en cours — aucun calcul local'}</span></div>
+    el.innerHTML = `<div class="as-h">État du staffing <span class="as-sub">· ${serr ? 'données serveur indisponibles' : 'calcul serveur en cours - aucun calcul local'}</span></div>
       ${serr
         ? `<div class="as-kpi" style="--c:#be123c;cursor:pointer;max-width:520px" data-act="asretry" title="Relancer la récupération serveur"><span class="as-kpi-l">⚠ Timelines indisponibles pour cette date</span><span class="as-kpi-v" style="font-size:14px"><b style="color:var(--err-tx)">Cliquer pour relancer la récupération serveur</b></span></div>`
-        : `<div class="load-spin" style="margin-top:10px"><span class="wait-spin wait-spin-lg"></span>Calcul serveur en cours — aucun calcul local</div>`}`;
+        : `<div class="load-spin" style="margin-top:10px"><span class="wait-spin wait-spin-lg"></span>Calcul serveur en cours - aucun calcul local</div>`}`;
     return;
   }
   const stat = (arr) => ({
@@ -1951,14 +1952,15 @@ function paintStaffing(recs, iso) {
 
 /* ── Modal détail staffing : agents derrière chaque case du tableau ── */
 let asModalBg = null;
-function openModalHtml(inner) {
+function openModalHtml(inner, wide) {
   if (!asModalBg) {
     asModalBg = document.createElement('div');
     asModalBg.id = 'as-modal'; asModalBg.className = 'as-modalbg';
     (document.body || $('as-root')).appendChild(asModalBg);
     asModalBg.addEventListener('click', (e) => { if (e.target === asModalBg) closeAsModal(); });
   }
-  asModalBg.innerHTML = `<div class="as-modalbox"><div style="display:flex;justify-content:flex-end;margin:-6px -6px 8px 0"><button class="as-btn" data-as-close title="Fermer">✕</button></div>${inner}</div>`;
+  const boxStyle = wide ? 'width:min(96vw,1500px);max-height:86vh;overflow:auto' : '';
+  asModalBg.innerHTML = `<div class="as-modalbox" style="${boxStyle}"><div style="display:flex;justify-content:flex-end;margin:-6px -6px 8px 0"><button class="as-btn" data-as-close title="Fermer">✕</button></div>${inner}</div>`;
   asModalBg.style.display = 'flex';
   const c = asModalBg.querySelector('[data-as-close]'); if (c) c.onclick = closeAsModal;
 }
@@ -1974,7 +1976,7 @@ function openStaffModal(key) {
   const lines = arr.map(r => {
     const C = CONN[r.conn.k] || CONN.NA;
     const first = r.conn.first != null ? new Date(r.conn.first).toLocaleTimeString('fr-FR', { timeZone: tz, hour: '2-digit', minute: '2-digit' }) : '';
-    return `<div class="as-mrow"><div class="as-mname"><b>${esc(r.name || r.nice)}</b> <span class="as-muted">WD ${esc(r.wd || '—')}${r.shiftS != null ? ` · shift ${fmtMin(r.shiftS)}→${fmtMin(r.shiftE)}` : ''}</span></div>
+    return `<div class="as-mrow"><div class="as-mname"><b>${esc(r.name || r.nice)}</b> <span class="as-muted">WD ${esc(r.wd || '-')}${r.shiftS != null ? ` · shift ${fmtMin(r.shiftS)}→${fmtMin(r.shiftE)}` : ''}</span></div>
       <span class="as-badge" style="background:${C.soft};color:${C.text};border-color:${C.color}66">${esc(C.label)}${r.conn.k === 'LATE' && r.conn.delta != null ? ` ${fmtDelta(r.conn.delta)}` : ''}${first ? ` · 1ère co ${first}` : ''}</span></div>`;
   }).join('');
   openModalHtml(`<div class="as-h" style="margin:0 0 10px">${esc(colLabel)} <span class="as-sub">· ${esc(lot)} · ${arr.length} agent${arr.length > 1 ? 's' : ''}</span></div>${lines || '<div class="as-muted">Aucun agent</div>'}`);
@@ -2008,7 +2010,7 @@ function paintFacets(recs) {
   mk('Tag OBS', 'obs', r => [r.obs]);
   mk('Tag COM', 'com', r => [r.com]);
   mk('Activité planifiée', 'act', r => r.segs.map(s => s.key), v => { const f = recs.flatMap(r => r.segs).find(s => s.key === v); return f ? f.act : v; });
-  mk('Projet', 'proj', r => [r.proj || '—']);
+  mk('Projet', 'proj', r => [r.proj || '-']);
   if (S.date === todayISO(tzName()) || (ASRV.cache.get(S.date) || {}).byKey) mk('Connexion vs planning', 'conn', r => ['NA', 'PENDING'].includes(r.conn.k) ? [] : [r.conn.k], v => CONN[v] ? CONN[v].label : v);
   el.innerHTML = groups.join('');
   const n = activeFilterCount(); $('as-fcount').textContent = n ? `${n} filtre${n > 1 ? 's' : ''} actif${n > 1 ? 's' : ''}` : 'Aucun filtre';
@@ -2067,7 +2069,7 @@ function sortList(list) {
 
 /* ── Vue TABLEAU ── */
 function segPills(r) {
-  if (!r.segs.length) return '<span class="as-muted">—</span>';
+  if (!r.segs.length) return '<span class="as-muted">-</span>';
   // regroupe les segments contigus de même activité
   const g = []; r.segs.forEach(s => { const l = g[g.length - 1]; if (l && l.key === s.key && l.e === s.s) l.e = s.e; else g.push(Object.assign({}, s)); });
   return g.map(s => { const F = FAMILIES[s.fam]; return `<span class="as-seg-pill" style="background:${F.soft};color:${F.text};border-color:${F.color}55" title="${esc(s.act)} → ${esc(s.obs)}/${esc(s.com)}">${esc(s.act)}${s.s != null ? ` <i>${fmtMin(s.s)}–${fmtMin(s.e)}</i>` : ''}</span>`; }).join('');
@@ -2075,17 +2077,17 @@ function segPills(r) {
 function connCell(r) {
   const c = r.conn, tz = tzName();
   const t = (ms) => new Date(ms).toLocaleTimeString('fr-FR', { timeZone: tz, hour: '2-digit', minute: '2-digit' });
-  const first = c.first != null ? t(c.first) : '—';
-  let ecart = '<span class="as-muted">—</span>';
+  const first = c.first != null ? t(c.first) : '-';
+  let ecart = '<span class="as-muted">-</span>';
   if (c.delta != null) ecart = `<b style="color:${c.delta > (+S.cfg.tol || 0) * 60 ? 'var(--err-tx)' : c.delta < 0 ? 'var(--info-tx)' : 'var(--ok-tx)'}">${fmtDelta(c.delta)}</b>`;
-  else if (c.k === 'PENDING') ecart = `<span class="as-srvwait" title="Calcul serveur en cours — aucun calcul local"><span class="as-srvwait-dot"></span><span class="wait-spin" style="width:9px;height:9px;border-width:2px;vertical-align:middle;display:inline-block"></span></span>`;
+  else if (c.k === 'PENDING') ecart = `<span class="as-srvwait" title="Calcul serveur en cours - aucun calcul local"><span class="as-srvwait-dot"></span><span class="wait-spin" style="width:9px;height:9px;border-width:2px;vertical-align:middle;display:inline-block"></span></span>`;
   else if (c.k === 'MISSING') ecart = `<b style="color:var(--err-tx)">${fmtDelta(c.late)}…</b>`;
   else if (c.k === 'UPCOMING') ecart = `<span class="as-muted">dans ${fmtDur(c.wait)}</span>`;
-  let live = '<span class="as-muted">—</span>';
+  let live = '<span class="as-muted">-</span>';
   if (c.live) live = c.live.off ? '<span class="as-dot off"></span>Hors ligne' : `<span class="as-dot on"></span>${esc(c.live.state)}`;
   /* Déconnexion : l'heure n'est affichée QUE pour un départ anticipé constaté
-     (déconnecté avant fin de shift) ; congé, absence, à l'heure… → — */
-  const out = (c.k === 'EARLYOUT' && c.last != null) ? `<b style="color:#a21caf" title="Déconnecté avant fin de shift">${t(c.last)}</b>` : '<span class="as-muted">—</span>';
+     (déconnecté avant fin de shift) ; congé, absence, à l'heure… → - */
+  const out = (c.k === 'EARLYOUT' && c.last != null) ? `<b style="color:#a21caf" title="Déconnecté avant fin de shift">${t(c.last)}</b>` : '<span class="as-muted">-</span>';
   return { first, ecart, live, out };
 }
 function paintTable(list, iso) {
@@ -2098,12 +2100,12 @@ function paintTable(list, iso) {
     const tag = (r.fam === 'PROD' && r.com === 'PROD') ? '' : `<div class="as-tags">${esc(r.obs)} <span>/</span> ${esc(r.com)}</div>`;
     return `<tr class="as-tr ${open ? 'open' : ''}" data-exp="${esc(key)}">
       <td class="as-n">${i + 1}</td>
-      <td><div class="as-name">${esc(r.name || '—')}${warn}</div><div class="as-sid">${esc(r.nice)}${r.wd ? ` · WD ${esc(r.wd)}` : ''}${r.proj ? ` · ${esc(r.proj)}` : ''}</div></td>
+      <td><div class="as-name">${esc(r.name || '-')}${warn}</div><div class="as-sid">${esc(r.nice)}${r.wd ? ` · WD ${esc(r.wd)}` : ''}${r.proj ? ` · ${esc(r.proj)}` : ''}</div></td>
       <td>${badge(r.fam)} ${flags}${tag}</td>
-      <td class="as-c"><b>${r.shiftS != null ? fmtMin(r.shiftS) : '—'}</b> <span class="as-muted">→</span> <b>${r.shiftE != null ? fmtMin(r.shiftE) : '—'}</b>${r.prodMin ? `<div class="as-sid">${fmtDur(r.prodMin)} PROD</div>` : ''}</td>
+      <td class="as-c"><b>${r.shiftS != null ? fmtMin(r.shiftS) : '-'}</b> <span class="as-muted">→</span> <b>${r.shiftE != null ? fmtMin(r.shiftE) : '-'}</b>${r.prodMin ? `<div class="as-sid">${fmtDur(r.prodMin)} PROD</div>` : ''}</td>
       <td class="as-segs">${segPills(r)}</td>
-      ${showConn ? `<td class="as-c">${r.conn.k === 'NA' ? '<span class="as-muted">—</span>' : cbadge(r.conn.k)}</td><td class="as-c">${c.first}</td><td class="as-c">${c.out}</td><td class="as-c">${c.ecart}</td><td class="as-c as-live">${c.live}</td>` : ''}
-    </tr>${open ? `<tr class="as-detail"><td></td><td colspan="${showConn ? 9 : 4}">${detailHtml(r)}</td></tr>` : ''}`;
+      ${showConn ? `<td class="as-c">${r.conn.k === 'NA' ? '<span class="as-muted">-</span>' : cbadge(r.conn.k)}</td><td class="as-c">${c.first}</td><td class="as-c">${c.out}</td><td class="as-c">${c.ecart}</td><td class="as-c as-live">${c.live}</td>` : ''}
+    </tr>`;
   }).join('');
   return `<div class="overflow-auto as-scroll"><table class="as-table"><thead><tr>
     <th class="as-n">#</th>${th('name', 'Agent')}${th('fam', 'Statut du jour')}${th('start', 'Shift', 'as-c')}<th>Activités planifiées</th>
@@ -2112,13 +2114,13 @@ function paintTable(list, iso) {
 }
 function detailHtml(r) {
   const t = tlLookupForRec(r), s = t ? t.sum : null;
-  const segs = r.segs.map(x => { const F = FAMILIES[x.fam]; return `<tr><td>${x.s != null ? fmtMin(x.s) + ' → ' + fmtMin(x.e) : '—'}</td><td>${esc(x.act)}</td><td>${badge(x.fam, x.obs)}</td><td>${esc(x.com)}</td></tr>`; }).join('');
+  const segs = r.segs.map(x => { const F = FAMILIES[x.fam]; return `<tr><td>${x.s != null ? fmtMin(x.s) + ' → ' + fmtMin(x.e) : '-'}</td><td>${esc(x.act)}</td><td>${badge(x.fam, x.obs)}</td><td>${esc(x.com)}</td></tr>`; }).join('');
   const live = (S.date === todayISO(tzName()) && s) ? `<div class="as-detail-live">⏱ Aujourd'hui (Vonage) : 1ʳᵉ connexion <b>${new Date(t.first).toLocaleTimeString('fr-FR', { timeZone: tzName(), hour: '2-digit', minute: '2-digit' })}</b> · Prêt ${fmtDur((s.ready_ms || 0) / 60000)} · Appel ${fmtDur((s.connected_ms || 0) / 60000)} · Wrap ${fmtDur((s.wrap_ms || 0) / 60000)} · Pause ${s.has_pause ? fmtDur((s.pause_ms || 0) / 60000) + ' (' + s.pause_count + 'x)' : 'aucune'}</div>` : '';
   /* Panneau RÉALISÉ (Timelines, calcul serveur /api/assiduite/compute) : mêmes
-     conventions que le panneau planning — ce que l'agent a réellement fait. */
+     conventions que le panneau planning - ce que l'agent a réellement fait. */
   const RC = { green: '#22c55e', amber: '#f59e0b', blue: '#3b82f6', violet: '#8b5cf6', cyan: '#06b6d4', rose: '#f43f5e', orange: '#f97316', gray: '#94a3b8', slate: '#64748b' };
   /* Libellés explicites comme la vue Timelines : 📞 appel entrant/sortant,
-     ✉️ traitement mails — via le medium (m) et la direction (dir) Vonage. */
+     ✉️ traitement mails - via le medium (m) et la direction (dir) Vonage. */
   const realLabel = (x) => {
     const m = x.m || '', l = x.l || '';
     if (m === 'Case-SF') return '✉️ En traitement mails';
@@ -2127,21 +2129,40 @@ function detailHtml(r) {
       if (x.dir === 'Outbound') return '📞 En appel sortant';
       return '📞 ' + (l || 'En appel');
     }
-    return l || (x.lo ? 'Déconnecté' : '—');
+    return l || (x.lo ? 'Déconnecté' : '-');
   };
   /* Heures réalisées en HH:MM:SS (HH:MM toléré) → durée en h:mm:ss */
   const secOf = (hm) => { const m = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(hm || ''); return m ? (+m[1]) * 3600 + (+m[2]) * 60 + (+(m[3] || 0)) : null; };
-  const fmtSecs = (s) => { if (s == null || isNaN(s)) return '—'; const a = Math.abs(Math.round(s)); return `${Math.floor(a / 3600)}:${pad(Math.floor((a % 3600) / 60))}:${pad(a % 60)}`; };
+  const fmtSecs = (s) => { if (s == null || isNaN(s)) return '-'; const a = Math.abs(Math.round(s)); return `${Math.floor(a / 3600)}:${pad(Math.floor((a % 3600) / 60))}:${pad(a % 60)}`; };
   const realRows = (r.real || []).map(x => {
     const a = secOf(x.s), b = secOf(x.e);
-    const dur = (a != null && b != null) ? fmtSecs(b >= a ? b - a : b + 86400 - a) : '—';
+    const dur = (a != null && b != null) ? fmtSecs(b >= a ? b - a : b + 86400 - a) : '-';
     return `<tr><td>${esc(x.s)} → ${esc(x.e)}</td><td><span style="display:inline-block;width:7px;height:7px;border-radius:2px;background:${RC[x.c] || '#94a3b8'};margin-right:5px"></span>${esc(realLabel(x))}${x.p ? ' <span class="as-muted">· pause</span>' : ''}</td><td class="as-c">${dur}</td></tr>`;
   }).join('');
   const sc = ASRV.cache.get(S.date);
-  const realBody = realRows || ((sc && !sc.rows && !sc.failed)
-    ? '<tr><td colspan="3" style="padding:8px 0"><span class="load-spin" style="justify-content:flex-start;padding:4px 0"><span class="wait-spin"></span>Réalisé (Timelines) en cours de récupération…</span></td></tr>'
-    : '<tr><td colspan="3" class="as-muted">Aucun réalisé (Timelines indisponibles pour cette date)</td></tr>');
-  return `<div class="as-detail-cols"><div class="as-detailbox"><table class="as-mini"><thead><tr><th>Créneau</th><th>Activité (planning)</th><th>Tag OBS</th><th>Tag COM</th></tr></thead><tbody>${segs || '<tr><td colspan="4" class="as-muted">Aucune activité planifiée</td></tr>'}</tbody></table></div><div class="as-detailbox"><table class="as-mini"><thead><tr><th>Créneau</th><th>Activité (réalisé)</th><th class="as-c">Durée</th></tr></thead><tbody>${realBody}</tbody></table></div></div>${live}`;
+  /* Réalisé découpé en COLONNES côte à côte (15 segments par colonne, en-tête
+     répété) : toute la timeline tient dans le modal en une seule vue, sans
+     scroll vertical. */
+  const CHUNK = 15;
+  const realCols = (() => {
+    if (!realRows) return '';
+    const chunks = [];
+    for (let i = 0; i < realRows.length; i += CHUNK) chunks.push(realRows.slice(i, i + CHUNK));
+    if (!chunks.length) return '';
+    return chunks.map((ch, ci) => `<div class="as-detailbox"><table class="as-mini"><thead><tr><th>Créneau</th><th>Activité (réalisé)${ci > 0 ? ' (suite)' : ''}</th><th class="as-c">Durée</th></tr></thead><tbody>${ch.join('')}</tbody></table></div>`).join('');
+  })();
+  const realBody = realCols || ((sc && !sc.rows && !sc.failed)
+    ? '<div class="as-detailbox"><table class="as-mini"><tbody><tr><td style="padding:8px 0"><span class="load-spin" style="justify-content:flex-start;padding:4px 0"><span class="wait-spin"></span>Réalisé (Timelines) en cours de récupération…</span></td></tr></tbody></table></div>'
+    : '<div class="as-detailbox"><table class="as-mini"><tbody><tr><td class="as-muted">Aucun réalisé (Timelines indisponibles pour cette date)</td></tr></tbody></table></div>');
+  return `<div class="as-detail-cols"><div class="as-detailbox"><table class="as-mini"><thead><tr><th>Créneau</th><th>Activité (planning)</th><th>Tag OBS</th><th>Tag COM</th></tr></thead><tbody>${segs || '<tr><td colspan="4" class="as-muted">Aucune activité planifiée</td></tr>'}</tbody></table></div>${realBody}</div>${live}`;
+}
+/* Modal détail agent : planning + réalisé (en colonnes) — bouton ✕ en haut à
+   droite, Échap ou clic hors panneau pour fermer (modal déjà clos via closeAsModal). */
+function openDetailModal(r) {
+  const tz = tzName();
+  const shift = r.shiftS != null ? `${fmtMin(r.shiftS)} → ${r.shiftE != null ? fmtMin(r.shiftE) : '?'}` : '-';
+  const head = `<div class="as-h" style="margin:0 0 10px">${esc(r.name || r.nice)} <span class="as-sub">· ${esc(r.nice)}${r.wd ? ` · WD ${esc(r.wd)}` : ''} · shift ${shift} · ${esc(S.date)}</span></div>`;
+  openModalHtml(head + detailHtml(r), true);
 }
 
 /* ── Vue GRILLE HORAIRE (Gantt) ── */
@@ -2224,7 +2245,7 @@ function paintGroups(list) {
   if (!fams.length) return `<div class="as-empty">Aucun agent pour ces filtres</div>`;
   return `<div class="as-groups">${fams.map(f => {
     const F = FAMILIES[f], arr = byFam[f];
-    const sub = {}; arr.forEach(r => { const k = f === 'PROD' ? (r.conn.k !== 'NA' ? CONN[r.conn.k].label : 'Planifiés') : (r.com || '—'); (sub[k] = sub[k] || []).push(r); });
+    const sub = {}; arr.forEach(r => { const k = f === 'PROD' ? (r.conn.k !== 'NA' ? CONN[r.conn.k].label : 'Planifiés') : (r.com || '-'); (sub[k] = sub[k] || []).push(r); });
     const keys = Object.keys(sub).sort((a, b) => sub[b].length - sub[a].length);
     return `<div class="as-gcard" style="border-top:3px solid ${F.color}"><div class="as-gch"><span style="color:${F.text}">${F.label}</span><b style="background:${F.soft};color:${F.text}">${arr.length}</b></div>
       ${keys.map(k => `<div class="as-gsub"><div class="as-gsubt">${esc(k)} <b>${sub[k].length}</b></div><div class="as-gnames">${sortList(sub[k]).map(r => `<span class="as-gn" title="${esc(r.nice)}${r.shiftS != null ? ' · ' + fmtMin(r.shiftS) + '→' + fmtMin(r.shiftE) : ''}${r.conn.delta != null ? ' · ' + fmtDelta(r.conn.delta) : ''}">${esc(r.name || r.nice)}${r.shiftS != null && f === 'PROD' ? ` <i>${fmtMin(r.shiftS)}</i>` : ''}${r.conn.k === 'LATE' ? ` <em>${fmtDelta(r.conn.delta)}</em>` : ''}</span>`).join('')}</div></div>`).join('')}</div>`;
@@ -2257,7 +2278,7 @@ function exportCSV() {
 /* ── Stabilisation du scroll : render() reconstruit main.innerHTML (tick 5 s,
    calculs serveur…) ce qui recrée les conteneurs .as-scroll et remonte en haut.
    On capture la position de TOUS les conteneurs scrollables du document (le
-   panel staffing #as-staffing est hors de #as-main — le limiter à main
+   panel staffing #as-staffing est hors de #as-main - le limiter à main
    réinitialisait son scroll à chaque tick) + la page, puis on restaure. */
 function captureScroll(root) {
   return { list: [...document.querySelectorAll('.as-scroll')].map(e => e.scrollTop), pageY: window.scrollY || 0 };
@@ -2282,12 +2303,12 @@ function render(light) {
     main.innerHTML = `<div class="as-empty fadein">
       <div style="font-size:26px"><span class="spin">↻</span></div>
       <b>${S.loading.has(mk) ? `Chargement du planning ${mk}…` : `Planning ${mk} en cours de récupération`}</b>
-      <div class="as-muted" style="margin-top:4px">Chargement automatique : les fichiers Horaire Agent / Profil Agent du mois sont récupérés par le collector et servis par le Worker — aucune action requise.</div>
+      <div class="as-muted" style="margin-top:4px">Chargement automatique : les fichiers Horaire Agent / Profil Agent du mois sont récupérés par le collector et servis par le Worker - aucune action requise.</div>
       <div style="max-width:640px;margin:12px auto 0;text-align:left">
         <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">
           <div class="load-spin" style="margin-top:12px"><span class="wait-spin wait-spin-lg"></span>Récupération du planning en cours…</div>
       </div>
-      ${src.error ? `<div class="as-muted" style="margin-top:6px; color:var(--err-tx)">⚠ ${esc(src.error)} — nouveau tentatif automatique dans quelques instants.</div>` : ''}
+      ${src.error ? `<div class="as-muted" style="margin-top:6px; color:var(--err-tx)">⚠ ${esc(src.error)} - nouveau tentatif automatique dans quelques instants.</div>` : ''}
     </div>`;
     $('as-count').textContent = '';
     return;

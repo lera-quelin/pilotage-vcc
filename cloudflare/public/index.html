@@ -257,7 +257,7 @@
   @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
   .spin { animation: spin 1s linear infinite; display: inline-block; }
   /* Pastille d'attente (données pas encore à jour) : CSS pur, ne dépend pas du
-     générateur Tailwind CDN — les classes animate-spin injectées dynamiquement
+     générateur Tailwind CDN - les classes animate-spin injectées dynamiquement
      via innerHTML n'étaient jamais générées → cercle figé */
   .wait-spin { display: inline-block; width: 9px; height: 9px; border: 2px solid #cbd5e1; border-top-color: #475569; border-radius: 9999px; animation: spin 0.9s linear infinite; flex: none; }
   .wait-spin-lg { width: 14px; height: 14px; border-top-color: #64748b; }
@@ -382,13 +382,13 @@
   .as-srvwait-dot{width:7px;height:7px;border-radius:50%;background:#f59e0b;animation:au-pulse 1.2s infinite}
   /* ── Flash QS : hauteurs de lignes uniformes sur tous les tableaux ──
      Les tableaux mélangeaient py-0.5/py-1 et des line-height différents
-     (lignes de 23 à 28 px) — hauteur normalisée à 28 px partout. */
+     (lignes de 23 à 28 px) - hauteur normalisée à 28 px partout. */
   #flash-volumes tbody td, #flash-deltas tbody td, #flash-saisie tbody td,
   #flash-kpis-creneaux tbody td, #flash-total-creneaux tbody td,
   #flash-dmt-creneaux tbody td, #flash-mail-creneaux tbody td {
     padding-top: 2px; padding-bottom: 2px; line-height: 1.5rem;
   }
-  /* ── Flash QS : paires de cartes — le tableau le plus court remplit sa carte ──
+  /* ── Flash QS : paires de cartes - le tableau le plus court remplit sa carte ──
      Les cartes d'une paire sont étirées à hauteur égale par la grille ; le tableau
      gauche (Deltas, Total appels) restait plus court que son voisin (ligne « Cible »
      en plus côté DMT) → vide en bas de carte. En flex + table height:100%, les lignes
@@ -708,10 +708,10 @@
   <!-- ═══ Onglet CHECK ASSIDUITÉ ═══ -->
   <div id="tab-assiduite" class="tab-panel hidden"><div id="as-root"></div></div>
 
-  <!-- ═══ Onglet AUDIT (module isolé — voir audit.js) ═══ -->
+  <!-- ═══ Onglet AUDIT (module isolé - voir audit.js) ═══ -->
   <div id="tab-audit" class="tab-panel hidden"><div id="audit-root"></div></div>
 
-  <!-- ═══ Onglet ANALYSE EFFISCIENCY (module isolé — voir effisciency.js) ═══ -->
+  <!-- ═══ Onglet ANALYSE EFFISCIENCY (module isolé - voir effisciency.js) ═══ -->
   <div id="tab-effisciency" class="tab-panel hidden"><div id="eff-root"></div></div>
 
   <!-- ═══ Onglet TIMELINES ═══ -->
@@ -801,7 +801,7 @@
       </p>
       <div id="modal-pills" class="flex flex-wrap gap-2 justify-center"></div>
       <div class="mt-4 pt-4 border-t border-slate-100">
-        <p class="text-[10px] font-bold text-slate-500 mb-2 uppercase tracking-wide">Skills individuelles — cliquez sur une skill pour la retirer</p>
+        <p class="text-[10px] font-bold text-slate-500 mb-2 uppercase tracking-wide">Skills individuelles - cliquez sur une skill pour la retirer</p>
         <div id="modal-skills" class="flex flex-wrap gap-1.5 mb-2 max-h-36 overflow-y-auto"></div>
         <div class="flex gap-1.5">
           <input id="modal-skill-input" list="modal-skill-list" placeholder="Ajouter une skill…"
@@ -996,7 +996,7 @@ function filteredAgents() {
   });
 }
 
-/* Lot de l'agent via la Liste Active (assiduite.js — tout est dans une IIFE,
+/* Lot de l'agent via la Liste Active (assiduite.js - tout est dans une IIFE,
    donc passé par window.ASSIDUITE, exposé en fin de ce script).
    resolveNiceId (nom Vonage → Nice ID) puis LISTE_ACTIVE_AGENTS[nice].c ;
    fallback listeActiveEntry (matching nom civil / nom de famille). */
@@ -1009,7 +1009,7 @@ function agentLotOf(a) {
     return la ? String(la.c || "").trim() : "";
   } catch (e) { return ""; }
 }
-/* Une couleur par lot (pas de rouge — réservé aux alertes).
+/* Une couleur par lot (pas de rouge - réservé aux alertes).
    LOT 3 - Acte et LOT 3 - Heure partagent la même couleur. */
 const LOT_COLORS = {
   "LOT 1":         ["#eef2ff", "#4338ca", "#c7d2fe"],
@@ -1489,12 +1489,12 @@ function render() {
       </td>
       <td class="px-3 py-1.5">
         ${isNaState(a.agentState)
-          ? `<span class="badge-sm text-[8px] font-bold px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-500 border border-slate-200 inline-flex items-center gap-1.5 shadow-sm" title="Données en attente — le portail Vonage n'a pas encore d'état à jour"><span class="wait-spin"></span>En attente…</span>`
+          ? `<span class="badge-sm text-[8px] font-bold px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-500 border border-slate-200 inline-flex items-center gap-1.5 shadow-sm" title="Données en attente - le portail Vonage n'a pas encore d'état à jour"><span class="wait-spin"></span>En attente…</span>`
           : `<span class="badge-sm text-[8px] font-bold px-1.5 py-0.5 rounded-md ${stateStyle.bg} border inline-flex items-center gap-1 shadow-sm"><span class="w-1 h-1 rounded-full ${stateStyle.dot}"></span>${a.agentState}</span><span class="duration-text text-[8px] text-slate-400 ml-1 font-medium">${a.agentStateDuration || ""}</span>`}
       </td>
       <td class="px-3 py-1.5">
         ${isNaState(a.presenceState)
-          ? `<span class="badge-sm text-[8px] font-bold px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-500 border border-slate-200 inline-flex items-center gap-1.5 shadow-sm" title="Données en attente — le portail Vonage n'a pas encore d'état à jour"><span class="wait-spin"></span>En attente…</span>`
+          ? `<span class="badge-sm text-[8px] font-bold px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-500 border border-slate-200 inline-flex items-center gap-1.5 shadow-sm" title="Données en attente - le portail Vonage n'a pas encore d'état à jour"><span class="wait-spin"></span>En attente…</span>`
           : `<span class="badge-sm text-[8px] font-bold px-1.5 py-0.5 rounded-md ${presenceStyle.bg} border inline-flex items-center gap-1 shadow-sm"><span class="w-1 h-1 rounded-full ${presenceStyle.dot}"></span>${a.presenceState}</span>`}
       </td>
       <td class="px-3 py-1.5 interaction-text text-[8px] font-medium text-slate-600">${a.interactionState || "-"}${interactionBadges(a) ? `<div class="mt-0.5 flex flex-wrap gap-1">${interactionBadges(a)}</div>` : ""}</td>
@@ -1661,7 +1661,7 @@ async function applyChanges() {
     });
     const data = await res.json();
     if (res.ok) { toast(`Mise à jour en cours…`, "info", 3000); closeModal(); }
-    else toast(`Erreur: ${data.error}${data.detail ? " — " + data.detail : ""}${data.head !== undefined ? ` [${data.len}o: ${data.head}]` : ""}`, "err", 8000);
+    else toast(`Erreur: ${data.error}${data.detail ? " - " + data.detail : ""}${data.head !== undefined ? ` [${data.len}o: ${data.head}]` : ""}`, "err", 8000);
   } catch (e) { toast(`Erreur réseau: ${e.message}`, "err"); }
 }
 
@@ -1707,7 +1707,7 @@ async function captureElement(el, filename) {
     canvas.toBlob(blob => {
       const item = new ClipboardItem({'image/png': blob});
       navigator.clipboard.write([item]).then(() => {
-        showToast('Capture copiée — collez dans Teams avec Ctrl+V');
+        showToast('Capture copiée - collez dans Teams avec Ctrl+V');
       }).catch(() => {
         // Fallback : téléchargement
         const a = document.createElement('a');
@@ -1721,7 +1721,7 @@ async function captureElement(el, filename) {
 }
 
 function copyTableToClipboard(tableEl) {
-  if (!tableEl) { showToast('Tableau vide — rien à copier pour le moment'); return; }
+  if (!tableEl) { showToast('Tableau vide - rien à copier pour le moment'); return; }
   // Expansion rowspan/colspan en grille : sans ça, les en-têtes fusionnés
   // (Créneau/Statut rowspan=2, CUMUL PREV/RECU/... colspan=N) se décalent au collage Excel.
   const grid = []; const used = new Set();
@@ -1744,7 +1744,7 @@ function copyTableToClipboard(tableEl) {
   const lines = grid.map(g => Array.from({ length: width }, (_, i) => (g[i] === undefined ? '' : g[i])).join('\t'));
   const tsv = lines.filter(l => l.trim()).join('\n');
   navigator.clipboard.writeText(tsv).then(() => {
-    showToast('Tableau copié — collez dans Excel avec Ctrl+V');
+    showToast('Tableau copié - collez dans Excel avec Ctrl+V');
   }).catch(() => {
     const ta = document.createElement('textarea');
     ta.value = tsv; document.body.appendChild(ta); ta.select();
@@ -1814,7 +1814,7 @@ async function loadTlArch(iso) {
     Object.entries((j && j.days) || {}).forEach(([k, v]) => { TL_ARCH.set(k, (v && v.agents) || []); TL_ARCH_PENDING.delete(k); });
     need.forEach(k => { if (!TL_ARCH.has(k)) { TL_ARCH_EMPTY.add(k); TL_ARCH_PENDING.delete(k); } });
   } catch (e) {
-    /* Échec de fetch : marqué comme ERREUR (≠ « aucune donnée archivée ») —
+    /* Échec de fetch : marqué comme ERREUR (≠ « aucune donnée archivée ») -
        l'affichage propose un réessai au lieu de tourner indéfiniment. */
     need.forEach(k => { TL_ARCH_PENDING.delete(k); TL_ARCH_ERROR.add(k); });
   }
@@ -1844,7 +1844,7 @@ function qsColor(v) { return v==null?'text-slate-400':v>=80?'text-emerald-600':v
 function zero(v) { return v===0?'<span class="text-slate-300">0</span>':v; }
 
 /* ─── Performance ─── */
-let PERF_HIST = null;   // date consultée en historique (string) — null = live
+let PERF_HIST = null;   // date consultée en historique (string) - null = live
 async function loadAgentPerf() {
   if (PERF_HIST) return;   // consultation historique : le live ne doit pas écraser l'affichage
   const el = document.getElementById('perf-table');
@@ -1891,7 +1891,7 @@ async function perfHistLoad() {
     PERF_HIST = date;
     renderAgentPerf(day);
     const upd = document.getElementById('perf-updated');
-    if (upd) upd.textContent = '🕘 Historique — lecture seule';
+    if (upd) upd.textContent = '🕘 Historique - lecture seule';
     perfHistPaint();
     toast('Performance du ' + date + ' (historique, lecture seule)', 'ok', 3000);
   } catch (e) { console.warn(e); toast('Historique perf indisponible : ' + e.message, 'warn', 4000); if (el) el.innerHTML = ''; }
@@ -1966,7 +1966,7 @@ function renderAgentPerf(data) {
       <div class="perfbar-track" style="flex:1 1 auto"><div class="perfbar-fill" style="width:${(a.tot / maxVol * 100).toFixed(1)}%"></div></div>
       <div style="flex:0 0 150px;display:flex;gap:14px;justify-content:flex-end;font-size:10.5px;font-weight:700">
         <span style="color:#3b82f6">📞 ${a.calls}</span><span style="color:#8b5cf6">✉ ${a.mails}</span>
-        <span style="color:var(--muted2);min-width:52px;text-align:right">QS ${a.qs == null ? '—' : a.qs + '%'}</span>
+        <span style="color:var(--muted2);min-width:52px;text-align:right">QS ${a.qs == null ? '-' : a.qs + '%'}</span>
       </div>
     </div>`;
   const volChart = topVol.length ? `<div class="chart-card" style="margin-bottom:12px">
@@ -2016,7 +2016,7 @@ async function loadTimelines(force = false) {
   // 🔥 Spinner pleine zone si aucune donnée · indicateur « Actualisation… » sinon
   if (!TL_DATA) {
     if (tabVisible) el.innerHTML = TL_SPINNER + (STATE.tl_unavailable
-      ? 'En attente du collector — aucune version complète des timelines disponible pour l\u2019instant (retry automatique en cours)…</div>'
+      ? 'En attente du collector - aucune version complète des timelines disponible pour l\u2019instant (retry automatique en cours)…</div>'
       : 'Chargement des timelines…</div>');
   }
   else setTlBusy(true);
@@ -2027,7 +2027,7 @@ async function loadTimelines(force = false) {
     if (data.error) { el.innerHTML = `<div class="text-[11px] text-rose-500 py-4">${data.error}</div>`; return; }
     if (!Array.isArray(data.agents) || !data.agents.length) {
       // version vide (collector en attente d'une fetch complète) : on garde l'affichage
-      // existant s'il y en a un, sinon spinner — jamais de « Aucune timeline » figé
+      // existant s'il y en a un, sinon spinner - jamais de « Aucune timeline » figé
       if (TL_DATA && Array.isArray(TL_DATA.agents) && TL_DATA.agents.length) { setTlBusy(true); return; }
       if (tabVisible) el.innerHTML = TL_SPINNER + 'Chargement des timelines…</div>';
       return;
@@ -2061,7 +2061,7 @@ const TL_COLORS = {
 function renderTimelines(data, banner) {
   const el = document.getElementById('tl-container');
   if (!el) return;
-  // Jour affiché : défaut aujourd'hui (fuseau du navigateur) — synchronisé AVANT tout
+  // Jour affiché : défaut aujourd'hui (fuseau du navigateur) - synchronisé AVANT tout
   // retour anticipé, sinon l'input restait vide (« jj/mm/aaaa ») tant qu'aucune donnée
   // n'était chargée (503 collector, journée sans timeline, archives en cours…)
   if (!TL_DATE) TL_DATE = new Date().toLocaleDateString('sv-SE');
@@ -2086,18 +2086,18 @@ function renderTimelines(data, banner) {
       /* Erreur de fetch ≠ pas de données : message explicite + réessai. */
       const errKeys = tlParisKeys(TL_DATE).filter(k => TL_ARCH_ERROR.has(k));
       if (errKeys.length && !tlArchBusy(TL_DATE)) {
-        el.innerHTML = `<div class="text-[11px] py-4 text-center" style="color:var(--err-tx,#be123c)">⚠ Erreur de récupération de l'historique pour le ${TL_DATE} — <button onclick="tlArchRetry('${TL_DATE}')" style="cursor:pointer;font-weight:800;font-size:11px;padding:2px 10px;border-radius:.5rem;border:1px solid var(--border);background:transparent;color:inherit">↻ Réessayer</button></div>`;
+        el.innerHTML = `<div class="text-[11px] py-4 text-center" style="color:var(--err-tx,#be123c)">⚠ Erreur de récupération de l'historique pour le ${TL_DATE} - <button onclick="tlArchRetry('${TL_DATE}')" style="cursor:pointer;font-weight:800;font-size:11px;padding:2px 10px;border-radius:.5rem;border:1px solid var(--border);background:transparent;color:inherit">↻ Réessayer</button></div>`;
         return;
       }
       if (tlArchBusy(TL_DATE)) {
         /* Fetch d'archive en cours (ou pas encore lancé) : on garde le spinner
-           jusqu'à ce que les données arrivent — jamais de « Aucun événement » figé. */
+           jusqu'à ce que les données arrivent - jamais de « Aucun événement » figé. */
         el.innerHTML = TL_SPINNER + 'Recherche dans l\u2019historique…</div>';
         loadTlArch(TL_DATE);
         return;
       }
       /* Fetch terminé, aucune donnée : message explicite (≠ erreur). */
-      el.innerHTML = `<div class="text-[11px] text-slate-400 py-4 text-center">Aucune timeline pour le ${TL_DATE} — historique consulté, aucune donnée archivée sur cette date</div>`;
+      el.innerHTML = `<div class="text-[11px] text-slate-400 py-4 text-center">Aucune timeline pour le ${TL_DATE} - historique consulté, aucune donnée archivée sur cette date</div>`;
       return;
     }
     el.innerHTML = `<div class="text-[11px] text-slate-400 py-4 text-center">Aucun événement pour le ${TL_DATE} · fenêtre live 3 jours</div>`;
@@ -2128,7 +2128,7 @@ function renderTimelines(data, banner) {
       const c = TL_COLORS[ev.c] || TL_COLORS.slate;
       const dur_s = Math.max(1, Math.round((ev.d||0)/1000));
       const w = Math.min(200, Math.max(2, dur_s / 10));  // 1px par 10s, max 200px
-      const title = `${fmtTime(ev.s)} — ${ev.l} (${fmtMs(ev.d)})`;
+      const title = `${fmtTime(ev.s)} - ${ev.l} (${fmtMs(ev.d)})`;
       return `<div class="${c.bg} rounded-sm inline-block flex-shrink-0" style="width:${w}px;height:14px" title="${ev.p?'⏸ ':''}${title}"></div>`;
     }).join('');
     // Tableau détaillé repliable
@@ -2177,7 +2177,7 @@ document.addEventListener('DOMContentLoaded', () => {
     refBtn.disabled = true; const t = refBtn.textContent; refBtn.textContent = '⏳ …';
     PERF_HIST = null; PERF_DATA = null; perfHistPaint();
     await loadAgentPerf();
-    if (!PERF_DATA) toast('Performance pas encore reçue du collector — nouveau tentatif automatique toutes les 15 s', 'warn', 5000);
+    if (!PERF_DATA) toast('Performance pas encore reçue du collector - nouveau tentatif automatique toutes les 15 s', 'warn', 5000);
     refBtn.disabled = false; refBtn.textContent = t;
   };
   const phLive = document.getElementById('perf-hist-live');
@@ -2217,7 +2217,7 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 let TL_FETCHING = false;   // déclaré tôt : showTab(location.hash) au chargement peut appeler fetchTimelinesLive avant la section canal dédié
-let TL_RETRY_UNTIL = 0;    // backoff 503 (pas de version disponible) : réessai 10 s, pas de martèlement 1/s — même raison de déclaration précoce
+let TL_RETRY_UNTIL = 0;    // backoff 503 (pas de version disponible) : réessai 10 s, pas de martèlement 1/s - même raison de déclaration précoce
 
 function showTab(name) {
   if (!document.getElementById("tab-" + name)) name = "agents";
@@ -2299,7 +2299,7 @@ async function fetchData(force = false) {
 }
 
 // ─── Timelines : canal dédié (GET /timelines, mémoire du DO). Le WS ne transporte
-// plus les timelines (1-3 Mo) — on fetch à la demande, 2 s, quand un onglet en dépend
+// plus les timelines (1-3 Mo) - on fetch à la demande, 2 s, quand un onglet en dépend
 // (Timelines ou Check assiduité) ; les onglets fermés ne consomment rien. ───
 // (TL_FETCHING déclaré plus haut : showTab au chargement peut passer ici avant)
 // (TL_RETRY_UNTIL déclaré plus haut : showTab au chargement peut passer ici avant)
@@ -2687,7 +2687,7 @@ function renderCompetencies() {
    ONGLET FLASH QS - layout Excel Batonnage + édition manuelle + Prévision
    ════════════════════════════════════════════════════════════════════ */
 let FLASH = null;
-let FLASH_HIST = null;   // date consultée en historique (string) — null = live
+let FLASH_HIST = null;   // date consultée en historique (string) - null = live
 let FLASH_HIST_LOADING = false;   // fetch d'archive en cours : les ticks ne doivent pas écraser les skeletons
 let FLASH_HIST_EMPTY = null;   // date demandée sans archive : état stable « aucun historique » (les ticks ne réaffichent pas le live)
 let PREV_DATA = null;          // données prévisions + capacitaire (onglet Prévision)
@@ -2930,7 +2930,7 @@ function renderFlashSaisie(f) {
         return `<td class="px-0.5 py-1 text-center text-[10px] font-bold" style="min-width:32px;color:var(--ink-cyan);background:var(--tint-sky)" title="Cumul prévision auto = ${val}">${val}</td>`;
       }).join('');
     }
-    // Cellules éditables (RECU, TRAITE, <60s) — valeur en dark blue si override manuel
+    // Cellules éditables (RECU, TRAITE, <60s) - valeur en dark blue si override manuel
     function cells(field, ringColor) {
       const fldMap = {offered:'cum_off', answered:'cum_ans', answered_lt60:'cum_lt60'};
       const cumKey = fldMap[field];
@@ -2973,7 +2973,7 @@ function renderFlashKpisCreneaux(f) {
 }
 
 // ═══ Tableau 7: MAILS TRAITÉS PAR CRENEAU (Case-SF, global) ═══
-// Source UNIQUE : le COLLECTOR (STATE.mail_hist, continu 24/7) — mêmes données
+// Source UNIQUE : le COLLECTOR (STATE.mail_hist, continu 24/7) - mêmes données
 // pour tous les utilisateurs ; plus aucun rendu via localStorage navigateur.
 function mailParisParts() {
   const p = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' }).formatToParts(new Date());
@@ -2981,7 +2981,7 @@ function mailParisParts() {
   return { day: `${g('year')}-${g('month')}-${g('day')}`, hour: parseInt(g('hour'), 10) || 0 };
 }
 function mailMergedBuckets(day) {
-  // Source UNIQUE : le COLLECTOR (continu 24/7) — mêmes données pour tous les
+  // Source UNIQUE : le COLLECTOR (continu 24/7) - mêmes données pour tous les
   // utilisateurs, comme le cumul appels. (L'ancienne fusion avec le localStorage
   // du navigateur donnait un historique différent selon la machine.)
   const mh = STATE.mail_hist || {};
@@ -3039,7 +3039,7 @@ function renderMailCreneaux() {
 
 // ─── Édition manuelle d'un cumul mail Case-SF (modal inline) ───
 function flashEditMailCumul(hour, field) {
-  if (FLASH_HIST) { toast('Consultation historique (' + FLASH_HIST + ') — saisie désactivée', 'warn', 3500); return; }
+  if (FLASH_HIST) { toast('Consultation historique (' + FLASH_HIST + ') - saisie désactivée', 'warn', 3500); return; }
   const labelMap = {recu: 'CUMUL REÇUS', trait: 'CUMUL TRAITÉS'};
   const label = labelMap[field] || field;
   const b = (mailMergedBuckets(mailParisParts().day) || {})[hour] || {};
@@ -3270,7 +3270,7 @@ function openExportModal(kind) {
   const modal = document.createElement('div');
   modal.className = 'fixed inset-0 bg-slate-900/60 flex items-center justify-center z-50';
   modal.innerHTML = `<div class="bg-white rounded-2xl shadow-2xl p-5 w-[420px] border-t-4" style="border-color:#10b981">
-    <div class="text-sm font-extrabold text-slate-900">⬇ Export — ${titles[kind] || kind}</div>
+    <div class="text-sm font-extrabold text-slate-900">⬇ Export - ${titles[kind] || kind}</div>
     <div class="text-[10px] text-slate-500 mt-1">${notes[kind] || ''}</div>
     <div class="flex gap-2 mt-3 items-end">
       <label class="flex-1 text-[10px] font-bold text-slate-500">Période
@@ -3434,7 +3434,7 @@ function renderFlashDMTCreneaux(f) {
 // ─── Édition manuelle d'un cumul (modal inline) ───
 let _lastManualBackup = null;
 function flashEditCumul(creneauIdx, comp, field) {
-  if (FLASH_HIST) { toast('Consultation historique (' + FLASH_HIST + ') — saisie désactivée', 'warn', 3500); return; }
+  if (FLASH_HIST) { toast('Consultation historique (' + FLASH_HIST + ') - saisie désactivée', 'warn', 3500); return; }
   const labelMap = {offered: 'CUMUL REÇUS', answered: 'CUMUL TRAITÉS', answered_lt60: 'CUMUL TRAITÉS <60s'};
   const label = labelMap[field] || field;
   const creneau = FLASH?.creneaux?.[creneauIdx];
@@ -3506,7 +3506,7 @@ function bindClearManualButton() {
 function renderFlashQS() {
   if (!FLASH) return;
   const f = flashHistNorm(FLASH);
-  /* Un seul contrôle de date : le sélecteur (flash-hist-date) — il affiche
+  /* Un seul contrôle de date : le sélecteur (flash-hist-date) - il affiche
      toujours la date des données affichées (aujourd'hui en live par défaut). */
   const fhDate = document.getElementById('flash-hist-date');
   if (fhDate && f.date_paris) fhDate.value = f.date_paris;
@@ -3586,7 +3586,7 @@ function bindResetAllButton() {
     const modal = document.createElement('div');
     modal.className = 'fixed inset-0 bg-slate-900/60 flex items-center justify-center z-50';
     modal.innerHTML = `<div class="bg-white rounded-2xl shadow-2xl p-5 w-96 border-t-4 border-red-600">
-      <div class="text-sm font-extrabold text-red-700 mb-2">♻️ RESET COMPLET — Confirmation</div>
+      <div class="text-sm font-extrabold text-red-700 mb-2">♻️ RESET COMPLET - Confirmation</div>
       <div class="text-[11px] text-slate-700 mb-3 space-y-1">
         <div>Cette action efface <b>définitivement</b> :</div>
         <div>• <b>Snapshots</b> (cumuls par créneau sauvegardés)</div>
@@ -3627,8 +3627,8 @@ function bindResetAllButton() {
             if (allZero) resetDone = true;
           }
         }
-        if (resetDone) toast('✅ Reset complet effectué — les cumuls vont se reconstruire', 'ok', 5000);
-        else toast('Reset en cours — rechargez la page dans 1 min', 'warn', 6000);
+        if (resetDone) toast('✅ Reset complet effectué - les cumuls vont se reconstruire', 'ok', 5000);
+        else toast('Reset en cours - rechargez la page dans 1 min', 'warn', 6000);
       } catch(e) { console.warn(e); toast('Erreur reset: ' + e.message, 'err', 5000); }
       resetBtn.disabled = false; resetBtn.textContent = '♻️ Reset cumuls';
     };
@@ -3739,8 +3739,8 @@ setInterval(alertsTick, 3000);
 
 </script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="assiduite.js?v=34"></script>
-<script src="audit.js?v=4"></script>
-<script src="effisciency.js?v=1"></script>
+<script src="assiduite.js?v=35"></script>
+<script src="audit.js?v=7"></script>
+<script src="effisciency.js?v=4"></script>
 </body>
 </html>

@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   ONGLET « Analyse effisciency » — module isolé (aucune logique existante modifiée)
+   ONGLET « Analyse effisciency » - module isolé (aucune logique existante modifiée)
 
    7 taux WFM + KPIs de contexte, calculés à 100 % serveur :
    GET /api/effisciency/compute?date=YYYY-MM-DD&days=N
@@ -42,7 +42,7 @@
   const pctTxt = (v) => (v == null || !isFinite(v)) ? "N/A" : (v * 100).toFixed(1).replace(".", ",") + " %";
   const ptsTxt = (v) => { const s = (Math.abs(v) * 100).toFixed(1).replace(".", ","); return (v >= 0 ? "+" : "−") + s + " pts"; };
   const fmtDur = (ms) => {
-    if (ms == null || !isFinite(ms) || ms < 0) return "—";
+    if (ms == null || !isFinite(ms) || ms < 0) return "-";
     const s = Math.round(ms / 1000), p = (n) => String(n).padStart(2, "0");
     return `${p(Math.floor(s / 3600))}:${p(Math.floor(s / 60) % 60)}:${p(s % 60)}`;
   };
@@ -180,12 +180,14 @@
   function skeleton() {
     const periodOpts = [
       ["today", "Aujourd'hui"], ["yesterday", "Hier"], ["d7", "7 derniers jours"],
-      ["week", "Cette semaine"], ["month", "Ce mois"], ["custom", "Date précise"]
+      ["week", "Cette semaine"], ["month", "Ce mois"], ["custom", "Date précise"],
+      ["range", "Personnalisé (du - au)"]
     ];
     return `
 <div class="eff-toolbar">
   <label for="eff-period">Période</label>
   <select id="eff-period" class="eff-inp">${periodOpts.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>
+  <input id="eff-from" class="eff-inp" type="date" style="display:none" title="Début de période" />
   <input id="eff-date" class="eff-inp" type="date" value="${esc(S.date || todayISO())}" />
   <input id="eff-search" class="eff-inp" type="search" placeholder="Rechercher un agent…" style="min-width:180px" />
   <button id="eff-reset" class="eff-btn" type="button">Reset</button>
@@ -196,7 +198,7 @@
 <div id="eff-ctx" class="eff-ctx"></div>
 <div id="eff-diagblock" class="eff-panel" style="margin-bottom:12px"></div>
 <div class="eff-grid">
-  <div class="eff-panel" id="eff-gauges"><h3>Jauges — global période</h3><div class="hint">Efficiency · Occupation · Absentéisme</div><div id="eff-g" class="eff-chart"></div></div>
+  <div class="eff-panel" id="eff-gauges"><h3>Jauges - global période</h3><div class="hint">Efficiency · Occupation · Absentéisme</div><div id="eff-g" class="eff-chart"></div></div>
   <div class="eff-panel" id="eff-donutp"><h3>Répartition des temps hors traitement</h3><div class="hint">Café · Réunion · Coaching · Brief · Panne · Déjeuner · Autres</div><div id="eff-donut" class="eff-chart"></div></div>
   <div class="eff-panel" id="eff-barp"><h3>Comparatif par agent</h3><div class="hint">Efficiency vs Occupation (tri décroissant)</div><div id="eff-bar" class="eff-chart"></div></div>
   <div class="eff-panel" id="eff-areap"><h3>Évolution dans le temps</h3><div class="hint">Efficiency / Occupation par jour</div><div id="eff-area" class="eff-chart"></div></div>
@@ -213,8 +215,8 @@
   }
 
   /* ── Fetch serveur ── */
-  async function fetchCompute() {
-    const p = new URLSearchParams({ date: S.date, days: String(S.days) });
+  async function fetchCompute(opts) {
+    const p = new URLSearchParams({ date: (opts && opts.date) || S.date, days: String((opts && opts.days) || S.days) });
     const r = await fetch(`/api/effisciency/compute?${p}`, { headers: { Accept: "application/json" } });
     let j = null;
     try { j = await r.json(); } catch (e) { /* corps non JSON */ }
@@ -227,11 +229,11 @@
   }
 
   const ERR_LABELS = {
-    no_planning_parsed: "Base de planning indisponible (vcc_planning_parsed) — réessayez plus tard.",
+    no_planning_parsed: "Base de planning indisponible (vcc_planning_parsed) - réessayez plus tard.",
     bad_date: "Date invalide.",
-    http_503: "Serveur de calcul indisponible — réessayez plus tard.",
+    http_503: "Serveur de calcul indisponible - réessayez plus tard.",
     http_404: "Aucune donnée pour cette période.",
-    network: "Réseau indisponible — impossible de joindre le serveur de calcul."
+    network: "Réseau indisponible - impossible de joindre le serveur de calcul."
   };
 
   async function load() {
@@ -273,7 +275,7 @@
       clearCharts();
       $("#eff-kpis").innerHTML = ""; $("#eff-ctx").innerHTML = ""; $("#eff-diagblock").innerHTML = ""; $("#eff-table").innerHTML = "";
       const errs = j.series.filter(d => d && d.error).map(d => frDate(d.date));
-      if (bn) bn.innerHTML = `<div class="eff-banner empty">ℹ Aucune donnée Timelines pour ${errs.length ? esc(errs.join(", ")) : "cette période"} — les données ne sont pas (encore) dans la base.</div>`;
+      if (bn) bn.innerHTML = `<div class="eff-banner empty">ℹ Aucune donnée Timelines pour ${errs.length ? esc(errs.join(", ")) : "cette période"} - les données ne sont pas (encore) dans la base.</div>`;
       return;
     }
     if (bn) bn.innerHTML = "";
@@ -298,7 +300,7 @@
     const t = g.taux || {};
     $("#eff-kpis").innerHTML = KPI_META.map((m) => {
       const v = t[m.key];
-      let sub = "—";
+      let sub = "-";
       if (m.key === "occupation" || m.key === "efficiency") sub = `${fmtDur(g.traitementMs)} / ${fmtDur(m.key === "occupation" ? g.logNetMs : g.prodDispoMs)}`;
       else if (m.key === "conge") sub = `${fmtDur(g.congeMs)} / ${fmtDur(g.plannedMs)}`;
       else if (m.key === "pauseCafe") sub = `${fmtDur(g.cafeMs)} / ${fmtDur(g.logNetMs)}`;
@@ -404,7 +406,7 @@
         <td><span class="eff-diag" style="background:${d.color}">${d.label}</span></td>
       </tr>`;
     }
-    if (!rows.length) html += `<tr><td colspan="16" style="text-align:center;color:#94A3B8;padding:18px">Aucun agent — ${S.search ? "recherche sans résultat" : "aucune donnée pour la période"}</td></tr>`;
+    if (!rows.length) html += `<tr><td colspan="16" style="text-align:center;color:#94A3B8;padding:18px">Aucun agent - ${S.search ? "recherche sans résultat" : "aucune donnée pour la période"}</td></tr>`;
     html += `</tbody></table>`;
     $("#eff-table").innerHTML = html;
     $("#eff-table").querySelectorAll("th[data-k]").forEach((el) => {
@@ -433,7 +435,7 @@
     const ok = await loadApex();
     if (!ok) {
       const p = $("#eff-gauges");
-      if (p) p.insertAdjacentHTML("beforeend", `<div class="hint" style="color:#B91C1C">Graphiques indisponibles (CDN ApexCharts inaccessible) — les KPIs et le tableau restent calculés serveur.</div>`);
+      if (p) p.insertAdjacentHTML("beforeend", `<div class="hint" style="color:#B91C1C">Graphiques indisponibles (CDN ApexCharts inaccessible) - les KPIs et le tableau restent calculés serveur.</div>`);
       return;
     }
     clearCharts();
@@ -503,11 +505,25 @@
       S.charts.bar.render();
     } else gb.innerHTML = `<div class="hint">Aucun agent avec du temps logué sur la période.</div>`;
 
-    /* Évolution temporelle (≥ 2 jours) */
+    /* Évolution temporelle (≥ 2 jours) : si la fenêtre sélectionnée ne compte
+       aucun jour exploitable de plus, on demande au serveur une fenêtre de
+       7 jours se terminant à la date affichée (calcul 100 % serveur, aucun
+       calcul local) pour que la courbe affiche des données. */
     const ga = document.getElementById("eff-area");
     ga.innerHTML = "";
-    const days = j.series.filter(d => d && d.global && !d.error);
+    let days = j.series.filter(d => d && d.global && !d.error);
+    let trendNote = "";
+    if (days.length < 2) {
+      try {
+        const j7 = await fetchCompute({ days: 7 });
+        const days7 = (j7.series || []).filter(d => d && d.global && !d.error);
+        if (days7.length > days.length) { days = days7; trendNote = " (fenêtre de 7 jours se terminant le " + frDate(S.date) + ")"; }
+      } catch (e) { /* fenêtre principale conservée */ }
+    }
     if (days.length >= 2) {
+      const pan = document.getElementById("eff-areap");
+      const hint = pan && pan.querySelector(".hint");
+      if (hint) hint.textContent = "Efficiency / Occupation par jour" + trendNote;
       const perDay = days.map(d => {
         const tg = d.global.taux || {};
         return { date: d.date, eff: val(tg.efficiency), occ: val(tg.occupation) };
@@ -548,7 +564,7 @@
           { name: "Départ anticipé", data: absRows.map(r => ms2min(r.earlyMs)) },
           { name: "Absence totale", data: absRows.map(r => ms2min(r.absent ? r.plannedMs : 0)) }
         ],
-        xaxis: { categories: absRows.map(r => r.name), labels: { formatter: (v) => v + " min" } },
+        xaxis: { categories: absRows.map(r => r.name), tickAmount: 5, labels: { formatter: (v) => Math.round(Number(v) || 0), hideOverlappingLabels: true, style: { fontSize: "11px" } } },
         colors: [C.amber, C.violet, "#F97316", C.red],
         tooltip: { y: { formatter: (v) => v + " min" } },
         legend: { position: "bottom", fontSize: "11px" }
@@ -560,11 +576,20 @@
   /* ── Périodes ── */
   function applyPeriod() {
     const today = todayISO();
+    const fi = $("#eff-from");
+    if (fi) fi.style.display = S.period === "range" ? "" : "none";
     if (S.period === "today") { S.date = today; S.days = 1; }
     else if (S.period === "yesterday") { S.date = addDays(today, -1); S.days = 1; }
     else if (S.period === "d7") { S.date = today; S.days = 7; }
     else if (S.period === "week") { S.date = addDays(mondayOf(today), 6); S.days = 7; }
     else if (S.period === "month") { const d = new Date(today + "T00:00:00Z"); S.date = today; S.days = d.getUTCDate(); }
+    else if (S.period === "range") {
+      let from = (fi && fi.value) || addDays(today, -6);
+      let to = ($("#eff-date").value || today);
+      if (from > to) { const t = from; from = to; to = t; }
+      const len = Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1;
+      S.date = to; S.days = Math.max(1, Math.min(31, len));
+    }
     else { S.date = $("#eff-date").value || today; S.days = 1; }
     const di = $("#eff-date");
     if (di) di.value = S.date;
@@ -583,11 +608,13 @@
     $("#eff-period").value = "today";
     $("#eff-period").addEventListener("change", () => { S.period = $("#eff-period").value; applyPeriod(); load(); });
     $("#eff-date").addEventListener("change", () => {
+      if (S.period === "range") { applyPeriod(); load(); return; }
       S.period = "custom";
       $("#eff-period").value = "custom";
       S.date = $("#eff-date").value || todayISO();
       load();
     });
+    $("#eff-from").addEventListener("change", () => { if (S.period === "range") { applyPeriod(); load(); } });
     let searchTimer = null;
     $("#eff-search").addEventListener("input", () => {
       clearTimeout(searchTimer);
@@ -596,6 +623,7 @@
     $("#eff-reset").addEventListener("click", () => {
       S.period = "today"; S.date = todayISO(); S.days = 1; S.search = ""; S.selAgent = null; S.sortKey = "efficiency"; S.sortDir = -1;
       $("#eff-period").value = "today"; $("#eff-date").value = S.date; $("#eff-search").value = "";
+      const fi = $("#eff-from"); if (fi) { fi.value = ""; fi.style.display = "none"; }
       load();
     });
     load();

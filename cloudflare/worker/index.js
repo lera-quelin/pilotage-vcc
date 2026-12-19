@@ -1,4 +1,4 @@
-// Cloudflare Worker — État live + files + stockage portés par le Durable Object StateHub
+// Cloudflare Worker - État live + files + stockage portés par le Durable Object StateHub
 const KV_KEY = "vcc_state";
 const CMDS_KEY = "vcc_cmds";      // file des commandes skills du dashboard
 const OPS_KEY = "vcc_flash_ops";  // file des ops Flash QS / réglages
@@ -38,12 +38,12 @@ function auSubseq(a, b) { let i = 0; for (const ch of b) { if (ch === a[i]) i++;
 function auDayAbs(iso, minutes) { const [y, m, d] = iso.split("-").map(Number); return Date.UTC(y, m - 1, d) - AUDIT_TZ_OFFSET_MS + minutes * 60000; }
 function auTodayISO() { return new Date(Date.now() + AUDIT_TZ_OFFSET_MS).toISOString().slice(0, 10); }
 function auAddDays(iso, n) { const t = new Date(Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10) + n)); return t.toISOString().slice(0, 10); }
-function auFmtTime(abs) { return (abs == null || isNaN(abs)) ? "—" : new Date(abs).toLocaleTimeString("fr-FR", { timeZone: AUDIT_TZ, hour: "2-digit", minute: "2-digit", second: "2-digit" }); }
-function auFmtDur(ms) { if (ms == null || isNaN(ms) || ms < 0) return "—"; const s = Math.round(ms / 1000); const p = (n) => String(n).padStart(2, "0"); return `${p(Math.floor(s / 3600))}:${p(Math.floor(s / 60) % 60)}:${p(s % 60)}`; }
+function auFmtTime(abs) { return (abs == null || isNaN(abs)) ? "-" : new Date(abs).toLocaleTimeString("fr-FR", { timeZone: AUDIT_TZ, hour: "2-digit", minute: "2-digit", second: "2-digit" }); }
+function auFmtDur(ms) { if (ms == null || isNaN(ms) || ms < 0) return "-"; const s = Math.round(ms / 1000); const p = (n) => String(n).padStart(2, "0"); return `${p(Math.floor(s / 3600))}:${p(Math.floor(s / 60) % 60)}:${p(s % 60)}`; }
 function auIsOffline(s) { const t = String(s || "").toLowerCase(); return t.includes("éconnexion") || t.includes("deconnexion") || t.includes("logged out") || t.includes("logout") || t === "offline"; }
 function auStateFirstname(name) { const s = String(name || ""); const m = s.match(/^(.+?)\s+WEB_PST42_\d+/); return m ? m[1].trim() : s.split(/\s+/)[0]; }
 /* Prénom d'un nom PROFIL/Liste Active : 'Andolalaina, KantoNom' → 'KantoNom'
-   (port de profilFirstname côté client — le fallback prénom de auTlEntryFor
+   (port de profilFirstname côté client - le fallback prénom de auTlEntryFor
    doit prendre le prénom APRÈS la virgule, pas le nom de famille). */
 function auProfilFirstname(name) { const s = String(name || ""); return s.includes(",") ? s.split(",", 2)[1].trim() : s.split(/\s+/)[0]; }
 function auIsLunchEv(ev) { return AUDIT_LUNCH_RE.test(String((ev && ev.l) || "")); }
@@ -88,14 +88,14 @@ function auBuildLAIndex(liste) {
       byCivil[auNormName(v.n)] = nice; const t = auToks(v.n); if (t[0]) byLast[t[0].length >= 4 ? t[0] : t.join("")] = nice;
       /* Index par token de nom civil unique (parité avec le fallback « prénom nu »
          de la table du client) : un token ne matche que s'il désigne UNE seule
-         personne de la Liste Active — sinon ignoré (aucun risque de confusion). */
+         personne de la Liste Active - sinon ignoré (aucun risque de confusion). */
       for (const tok of t) { const k = auNormName(tok); if (!k || k.length < 3) continue; if (byFirst[k] === undefined) byFirst[k] = nice; else if (byFirst[k] !== nice) byFirst[k] = null; }
     }
     if (v && v.l) {
       byLog[String(v.l).trim().toLowerCase()] = nice;
       /* Index par ID de session Vonage (WEB_PST42_xxx) : stable même quand le
          prénom du log diffère du login attendu (parité avec la table de matching
-         du client — ex. « FANOMEZANA WEB_PST42_030 » → LA « Lalatiana WEB_PST42_030 »). */
+         du client - ex. « FANOMEZANA WEB_PST42_030 » → LA « Lalatiana WEB_PST42_030 »). */
       const m = String(v.l).match(/web_pst(\d+)_(\d+)/i);
       if (m && !byPst[m[1] + "_" + m[2]]) byPst[m[1] + "_" + m[2]] = nice;
     }
@@ -179,7 +179,7 @@ function auFirstLast(entry, d0, d1) {
   return { first: ivs[0][0], last: Math.max(...ivs.map(x => x[1])) };
 }
 /* Segments réalisés d'un agent pour une journée (Timelines) : événements du jour
-   regroupés par activité contiguë (PROD, pause, déconnexion…) — alimente le
+   regroupés par activité contiguë (PROD, pause, déconnexion…) - alimente le
    panneau « réalisé » de l'onglet Assiduité (calcul serveur, affichage iso). */
 function auRealSegs(entry, d0, d1, max) {
   if (!entry) return [];
@@ -193,7 +193,7 @@ function auRealSegs(entry, d0, d1, max) {
   }
   evs.sort((x, y) => x[0] - y[0]);
   /* LoggedOut hors temps travaillés (avant la 1re activité du jour / après la
-     dernière) non affiché — même règle que la vue Timelines : un agent qui
+     dernière) non affiché - même règle que la vue Timelines : un agent qui
      n'est pas encore connecté à 00:00 n'est pas « déconnecté » à afficher. */
   const work = evs.filter(x => !x[2].lo);
   if (!work.length) return [];
@@ -232,7 +232,7 @@ function auProdEndAbs(rec, iso) {
   const prodEnds = (rec.segs || []).filter(s => s.fam === "PROD" && s.e != null).map(s => auDayAbs(iso, s.e));
   return prodEnds.length ? Math.max(...prodEnds) : (rec.shiftE != null ? auDayAbs(iso, rec.shiftE) : null);
 }
-/* Statut de connexion (port connStatus) — horloge serveur, tolérance 0 fixe */
+/* Statut de connexion (port connStatus) - horloge serveur, tolérance 0 fixe */
 function auConnStatus(r, iso, idx, LA, now, liveStateOf) {
   if (!r.planned || r.shiftS == null) return { k: "NA" };
   const startAbs = auDayAbs(iso, r.shiftS);
@@ -257,8 +257,8 @@ function auConnStatus(r, iso, idx, LA, now, liveStateOf) {
   if (now <= startAbs) return { k: "DUE", startAbs, endAbs };
   return { k: "MISSING", startAbs, endAbs, late: Math.round((now - startAbs) / 1000), over: now > endAbs };
 }
-/* Détections (port audit.js — mêmes uid que les décisions déjà persistées) */
-/* Anomalies planning/effectif (sous-onglet 1) — calculées depuis la base (planning parsé + Liste Active) */
+/* Détections (port audit.js - mêmes uid que les décisions déjà persistées) */
+/* Anomalies planning/effectif (sous-onglet 1) - calculées depuis la base (planning parsé + Liste Active) */
 function auPlanAnomalies(parsed, iso) {
   const month = (parsed.months || {})[auMonthKeyOf(iso)];
   const dm = (month && month.byDate && month.byDate[iso]) || [];
@@ -271,11 +271,11 @@ function auPlanAnomalies(parsed, iso) {
   const pushRow = (nice, wd, name) => { if (!covered.has(nice)) noPlan.push({ uid: `plan-noplan|${iso}|${nice}`, agent: name, nice, wd: wd || "" }); covered.add(nice); };
   for (const [nice, p] of Object.entries(prof)) { const la = LA.liste[nice] ? Object.assign({ nice }, LA.liste[nice]) : null; if (!la) continue; pushRow(la.nice, p.wd || la.w, la.n); }
   const hasProfil = Object.keys(prof).length > 0;
-  const notInProfil = hasProfil ? recs.filter(r => r.laNice && !r.inProfil).map(r => ({ uid: `plan-noprofil|${iso}|${r.laNice}`, agent: r.name, nice: r.laNice, shift: r.shiftS != null ? `${auFmtTime(auDayAbs(iso, r.shiftS))} → ${auFmtTime(auDayAbs(iso, r.shiftE))}` : "—" })) : [];
+  const notInProfil = hasProfil ? recs.filter(r => r.laNice && !r.inProfil).map(r => ({ uid: `plan-noprofil|${iso}|${r.laNice}`, agent: r.name, nice: r.laNice, shift: r.shiftS != null ? `${auFmtTime(auDayAbs(iso, r.shiftS))} → ${auFmtTime(auDayAbs(iso, r.shiftE))}` : "-" })) : [];
   const groups = new Map();
   for (const r of recs) { const k = r.laNice || r.nice; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
   const dup = [];
-  for (const [k, arr] of groups) if (arr.length > 1) dup.push({ uid: `plan-dup|${iso}|${k}`, agent: arr[0].name, nice: k, n: arr.length, shifts: arr.map(r => r.shiftS != null ? `${auFmtTime(auDayAbs(iso, r.shiftS))}→${auFmtTime(auDayAbs(iso, r.shiftE))}` : "—").join(" + ") });
+  for (const [k, arr] of groups) if (arr.length > 1) dup.push({ uid: `plan-dup|${iso}|${k}`, agent: arr[0].name, nice: k, n: arr.length, shifts: arr.map(r => r.shiftS != null ? `${auFmtTime(auDayAbs(iso, r.shiftS))}→${auFmtTime(auDayAbs(iso, r.shiftE))}` : "-").join(" + ") });
   const overlap = [], ampli = [];
   for (const r of recs) {
     const segs = (r.segs || []).filter(s => s.s != null && s.e != null).sort((a, b) => a.s - b.s);
@@ -318,7 +318,7 @@ function auAssiduiteRows(parsed, iso, agents, now, liveStateOf, src, tlErr) {
     const la = LA.liste[nice] ? Object.assign({ nice }, LA.liste[nice]) : null;
     if (!la || used.has(la.nice)) continue;
     used.add(la.nice);
-    rows.push({ nice, laNice: la.nice, name: la.n, wd: p.wd || la.w || "", proj: null, fam: "NOPLAN", flags: [], obs: "—", com: "—", shiftS: null, shiftE: null, prodMin: 0, planned: false, inProfil: true, conn: { k: "NA" }, real: realOf({ nice, laNice: la.nice, name: la.n, wd: p.wd || la.w || "" }) });
+    rows.push({ nice, laNice: la.nice, name: la.n, wd: p.wd || la.w || "", proj: null, fam: "NOPLAN", flags: [], obs: "-", com: "-", shiftS: null, shiftE: null, prodMin: 0, planned: false, inProfil: true, conn: { k: "NA" }, real: realOf({ nice, laNice: la.nice, name: la.n, wd: p.wd || la.w || "" }) });
   }
   return rows;
 }
@@ -368,7 +368,7 @@ function auComputeDetections(parsed, iso, agents, now, liveAgentsRaw) {
       const s = Date.parse(ev.s); if (isNaN(s)) continue;
       /* Événements de la SEULE journée affichée : l'entrée Timelines live peut
          encore contenir les événements des jours précédents (après redémarrage
-         du collector ou bascule de minuit) — sans ce filtre, des dépassements
+         du collector ou bascule de minuit) - sans ce filtre, des dépassements
          d'hier apparaissent sur une date qui n'a pas encore commencé. */
       if (s < dayS || s >= dayE) continue;
       const d = ev.d || 0;
@@ -378,7 +378,7 @@ function auComputeDetections(parsed, iso, agents, now, liveAgentsRaw) {
         const item = { uid: `lunch|${iso}|${r.laNice || r.nice}|${s}`, date: iso, agent: r.name, nice: r.laNice || r.nice, kind: "lunch", pauseStart: auFmtTime(s), pauseDur: auFmtDur(e - s), start: auFmtTime(s + AUDIT_LUNCH_STD_MS), end: auFmtTime(e), durMs: Math.max(0, e - s - AUDIT_LUNCH_STD_MS) };
         /* Dépassement < 1 minute = toléré : bascule automatique dans le
            sous-onglet 6 (Retards & dépassements tolérés), sans coche ni saisie
-           Nice — il ne figure plus dans la checklist des retards à confirmer. */
+           Nice - il ne figure plus dans la checklist des retards à confirmer. */
         if (item.durMs < 60000) lunchTolere.push(item); else lunch.push(item);
       }
     }
@@ -408,7 +408,7 @@ function auComputeDetections(parsed, iso, agents, now, liveAgentsRaw) {
         const s = Date.parse(ev.s); if (isNaN(s) || s < dayS || s >= dayE) continue;
         if (ev.p) pause += (ev.d || 0); else work += (ev.d || 0);
       }
-      if (work > AUDIT_NOPAUSE_WORK_MS && pause === 0) nopause.push({ uid: `nopause|${iso}|${r.laNice || r.nice}`, date: iso, agent: r.name, nice: r.laNice || r.nice, kind: "nopause", work: auFmtDur(work), shift: r.shiftS != null ? auFmtTime(tzAbs(iso, r.shiftS)) : "—" });
+      if (work > AUDIT_NOPAUSE_WORK_MS && pause === 0) nopause.push({ uid: `nopause|${iso}|${r.laNice || r.nice}`, date: iso, agent: r.name, nice: r.laNice || r.nice, kind: "nopause", work: auFmtDur(work), shift: r.shiftS != null ? auFmtTime(tzAbs(iso, r.shiftS)) : "-" });
     }
   }
   return { lates, gaps, absences, early, lunch, lunchTolere, coffee, nopause, plan: auPlanAnomalies(parsed, iso) };
@@ -424,8 +424,14 @@ async function auRecurrences(env, parsed, iso, days) {
   const window = []; for (let i = days - 1; i >= 0; i--) window.push(auAddDays(iso, -i));
   let liveAgents = null;
   try { const r = await hubFetch(env, "/tl_live"); if (r.ok) { const j = await r.json(); if (Array.isArray(j.agents) && j.agents.length) liveAgents = j.agents; } } catch (e) { /* indisponible */ }
+  /* Archives par lots de 10 dates : au-delà, on ne dépend pas d'une limite
+     éventuelle du DO et chaque lot est indépendant (une erreur ne prive pas
+     toute la fenêtre). */
   let archDays = {};
-  try { const r = await hubFetch(env, "/arch?dates=" + encodeURIComponent(window.join(","))); if (r.ok) { const j = await r.json(); archDays = (j && j.days) || {}; } } catch (e) { /* indisponible */ }
+  for (let i = 0; i < window.length; i += 10) {
+    const lot = window.slice(i, i + 10);
+    try { const r = await hubFetch(env, "/arch?dates=" + encodeURIComponent(lot.join(","))); if (r.ok) { const j = await r.json(); Object.assign(archDays, (j && j.days) || {}); } } catch (e) { /* indisponible */ }
+  }
   const lunchAgg = new Map(), coffeeAgg = new Map(), manqAgg = new Map();
   const bump = (map, it, d, durMs) => {
     const k = String(it.nice || it.agent || "");
@@ -452,7 +458,17 @@ async function auRecurrences(env, parsed, iso, days) {
         const s = Date.parse(ev.s); if (isNaN(s) || s < d0 || s >= d1) continue;
         const lab = String(ev.l || ""), m = String(ev.m || "");
         const isMail = /case|mail/i.test(m);
-        if (lab === "Non répondu" || ev.c === "rose") { if (isMail) nrM++; else nrA++; }
+        /* Deux statuts bruts distincts dans les données Vonage pour les
+           interactions manquées (catégorie Unexpected) : « Rejected » (rejeté)
+           et « Not accepted » - le collector transporte le statut brut (rn/rs/rr,
+           champ raison). « Rejetés » = Rejected uniquement ; tout le reste
+           (Not accepted, NoAnswer…) compte en « Non répondu ». Sans statut brut
+           (archives anciennes), repli sur le libellé historique. */
+        const raw = [ev.rn, ev.rs, ev.rr].map(x => String(x || "")).join(" ");
+        const hasRaw = ev.rn != null || ev.rs != null || ev.rr != null;
+        const isRejected = /rejet|reject/i.test(hasRaw ? raw : lab);
+        if (isRejected) { if (isMail) rejM++; else rejA++; }
+        else if (lab === "Non répondu" || ev.c === "rose") { if (isMail) nrM++; else nrA++; }
         else if (/rejet|reject/i.test(lab)) { if (isMail) rejM++; else rejA++; }
       }
       if (!nrA && !nrM && !rejA && !rejM) continue;
@@ -481,7 +497,7 @@ async function auRecurrences(env, parsed, iso, days) {
    - Taux d'absentéisme  = (Dépassement Déjeuner + Retards + Départ anticipé OU
                             Absence totale si absent toute la journée) / Heures planifiées
    NB : aucune catégorie structurée « Réunion / Brief / Coaching / Panne » n'existe
-   dans les Timelines — seuls les libellés libres des pauses Away les portent
+   dans les Timelines - seuls les libellés libres des pauses Away les portent
    éventuellement. Classification par libellé, fallback « autres retraits ». */
 const EFF_RE = {
   coaching: /coaching/i,
@@ -634,7 +650,7 @@ export default {
         return json({ error: "unauthorized" }, 401, CORS);
       }
       // ⚠️ On passe la requête ORIGINALE au DO : une requête d'upgrade WebSocket
-      // ne peut pas être copiée (new Request) — le handshake cassait, ce qui
+      // ne peut pas être copiée (new Request) - le handshake cassait, ce qui
       // polluait les connexions Edge (ERR_CONNECTION_CLOSED, bodies vides → "bad json").
       try {
         return await env.STATE_HUB.get(env.STATE_HUB.idFromName("hub")).fetch(request);
@@ -645,7 +661,7 @@ export default {
 
     // ─── Timelines live : canal dédié HORS WebSocket ───
     // POST /timelines (collector) : le DO garde les timelines en mémoire (diffusées
-    // jamais via WS — 1-3 Mo à chaque push étaient le principal poids du canal).
+    // jamais via WS - 1-3 Mo à chaque push étaient le principal poids du canal).
     // GET /timelines (dashboard) : lecture à la demande, depuis la mémoire du DO.
     if (path === "/timelines" && request.method === "POST") {
       if (request.headers.get("X-API-Key") !== env.PUSH_API_KEY) {
@@ -694,7 +710,7 @@ export default {
     // ─── GET /tl_arch?dates=2026-12-11,2026-12-12 (Dashboard : archives Timelines) ───
     if (path === "/tl_arch" && request.method === "GET") {
       const dates = (url.searchParams.get("dates") || "")
-        .split(",").map(s => s.trim()).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).slice(0, 5);
+        .split(",").map(s => s.trim()).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).slice(0, 31);
       const days = {};
       try {
         const r = await hubFetch(env, "/arch?dates=" + encodeURIComponent(dates.join(",")));
@@ -872,7 +888,7 @@ export default {
     }
 
     // ─── Module Audit : calcul serveur des détections (affichage iso entre utilisateurs) ───
-    // GET /api/audit/compute?date=YYYY-MM-DD — lit la base (planning parsé
+    // GET /api/audit/compute?date=YYYY-MM-DD - lit la base (planning parsé
     // vcc_planning_parsed + Timelines du DO : live D-2→J ou archives) et renvoie
     // les checklists calculées (mêmes uid que les décisions /api/audit).
     if (path === "/api/audit/compute" && request.method === "GET") {
@@ -905,7 +921,7 @@ export default {
       }
       if (agents && !isLive) {
         /* Source live ou archive : si aucun événement n'existe pour la journée
-           affichée, ce n'est pas une absence générale — les données ne sont pas
+           affichée, ce n'est pas une absence générale - les données ne sont pas
            (encore) disponibles. */
         const idx = auTlIndex(agents, auBuildLAIndex((parsed.liste_active || [])));
         if (!auTlHasDay(idx, auDayAbs(d, 0), auDayAbs(d, 1440))) agents = null;
@@ -919,7 +935,7 @@ export default {
       return json({ date: d, tz: AUDIT_TZ, src, computed_at: Date.now(), ...result }, 200, CORS);
     }
 
-    // GET /api/audit/recurrences?date=YYYY-MM-DD&days=7 — sous-onglets 7 et 8 :
+    // GET /api/audit/recurrences?date=YYYY-MM-DD&days=7 - sous-onglets 7 et 8 :
     // récurrences des dépassements de pauses (déjeuner / café) et des statuts
     // « Non répondu » / « Rejeté » par agent, agrégées serveur sur N jours
     // (fenêtre se terminant à la date affichée). Calculs 100 % serveur.
@@ -927,7 +943,7 @@ export default {
       const d = url.searchParams.get("date") || auTodayISO();
       if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return json({ error: "bad_date" }, 400, CORS);
       let days = parseInt(url.searchParams.get("days") || "7", 10);
-      if (!Number.isFinite(days) || days < 1) days = 7; if (days > 14) days = 14;
+      if (!Number.isFinite(days) || days < 1) days = 7; if (days > 31) days = 31;
       let parsed = null;
       try { const r = await hubFetch(env, "/kv?key=vcc_planning_parsed"); if (r.ok) parsed = await r.json(); } catch (e) { /* repli KV */ }
       if (!parsed) { try { const raw = await env.STATE_KV.get("vcc_planning_parsed", "text"); if (raw) parsed = JSON.parse(raw); } catch (e) { parsed = null; } }
@@ -939,7 +955,7 @@ export default {
     }
 
     // ─── Onglet Assiduité : statuts de connexion calculés serveur (affichage iso) ───
-    // GET /api/assiduite/compute?date=YYYY-MM-DD — même moteur que /api/audit/compute
+    // GET /api/assiduite/compute?date=YYYY-MM-DD - même moteur que /api/audit/compute
     // mais renvoie les lignes complètes avec leur statut de connexion. Le temps
     // réel n'est pas affecté : les Timelines restent poussées/poussées en continu
     // par le collector et lues dans le DO au moment de la requête.
@@ -972,7 +988,7 @@ export default {
       }
       if (agents && !isLive) {
         /* Source live ou archive : aucun événement pour la journée affichée =
-           données pas (encore) récupérées — 404 pour que le dashboard réessaie,
+           données pas (encore) récupérées - 404 pour que le dashboard réessaie,
            JAMAIS une grille « tout le monde absent » avec le badge vert. */
         const idx = auTlIndex(agents, auBuildLAIndex((parsed.liste_active || [])));
         if (!auTlHasDay(idx, auDayAbs(d, 0), auDayAbs(d, 1440))) agents = null;
@@ -987,7 +1003,7 @@ export default {
     }
 
     // ─── Onglet Analyse effisciency : 7 taux WFM calculés serveur (affichage iso) ───
-    // GET /api/effisciency/compute?date=YYYY-MM-DD&days=N — N jours terminés à `date`.
+    // GET /api/effisciency/compute?date=YYYY-MM-DD&days=N - N jours terminés à `date`.
     // Même moteur Timelines que /api/audit/compute : live D-2→J, repli archives
     // multi-dates puis KV ; jamais de calcul local côté dashboard.
     if (path === "/api/effisciency/compute" && request.method === "GET") {
@@ -1010,10 +1026,11 @@ export default {
       }
       const archDates = dates.filter(x => !isLiveDate(x));
       let archDays = {};
-      if (archDates.length) {
+      for (let i = 0; i < archDates.length; i += 10) {
+        const lot = archDates.slice(i, i + 10);
         try {
-          const r = await hubFetch(env, "/arch?dates=" + encodeURIComponent(archDates.join(",")));
-          if (r.ok) { const j = await r.json(); archDays = j.days || {}; }
+          const r = await hubFetch(env, "/arch?dates=" + encodeURIComponent(lot.join(",")));
+          if (r.ok) { const j = await r.json(); Object.assign(archDays, (j && j.days) || {}); }
         } catch (e) { /* repli KV ci-dessous */ }
       }
       for (const x of archDates) {
@@ -1131,7 +1148,7 @@ export default {
       } catch (e) {
         return json({ error: "hub_error", detail: String(e).slice(0, 120) }, 500, CORS);
       }
-      // Copie KV de repli (lue par /pull quand le DO est indisponible) — elle
+      // Copie KV de repli (lue par /pull quand le DO est indisponible) - elle
       // n'était jamais écrite : après une perte du storage DO, les réglages
       // d'automatisation revenaient aux défauts au lieu d'être durables.
       try { await env.STATE_KV.put("vcc_automation_cfg", JSON.stringify(body)); } catch (e) { /* repli KV indisponible */ }
@@ -1174,7 +1191,7 @@ export default {
       return json({ ok: true, cleared_count: 0 }, 200, CORS);
     }
 
-    // POST /flash_qs/reset_all : RESET COMPLET — efface snapshots + cumuls + manuel + cache KV
+    // POST /flash_qs/reset_all : RESET COMPLET - efface snapshots + cumuls + manuel + cache KV
     // Utilisé pour repartir à zéro quand les données d'hier persistent dans le dashboard
     if (path === "/flash_qs/reset_all" && request.method === "POST") {
       await hubOp(env, { op: "reset_all" });
@@ -1249,7 +1266,7 @@ export class StateHub {
     // découvre dans la réponse de son /push (sans requête supplémentaire) et
     // passe les fetch Vonage en back-to-back tant que la demande est vivante.
     this.tlNeededUntil = 0;
-    this.tlWantDate = "";   // jour affiché par le dashboard (GET /tl_live?date=) — fetch à la demande
+    this.tlWantDate = "";   // jour affiché par le dashboard (GET /tl_live?date=) - fetch à la demande
     // Garde anti-double-collector : si deux instances de collector.py poussent en
     // alternance, elles s'écrasent mutuellement (clignotement des données). Le DO
     // détecte deux instance_id distincts vivants et expose collector_conflict.
@@ -1380,7 +1397,7 @@ export class StateHub {
   }
   _broadcast(raw) {
     // 🔥 Les dashboards reçoivent l'état ; le collector n'est réveillé QUE par
-    // /notify (commande/op écrite) — pas à chaque push, sinon /pull tourne à 2 s.
+    // /notify (commande/op écrite) - pas à chaque push, sinon /pull tourne à 2 s.
     for (const ws of this.state.getWebSockets("dash")) { try { ws.send(raw); } catch (e) {} }
   }
   _broadcastAudit(raw) {
@@ -1413,7 +1430,7 @@ export class StateHub {
           }
         } catch (e) { /* payload non JSON : ignoré */ }
         this.raw = raw;
-        // Push partiel (état agents rapide, X-Partial: 1) : diffusé mais PAS persisté —
+        // Push partiel (état agents rapide, X-Partial: 1) : diffusé mais PAS persisté -
         // la sauvegarde SQLite doit rester un push complet (flash_qs_internal inclus).
         if (request.headers.get("X-Partial") !== "1") {
           try { this.state.waitUntil(this._persist(raw)); } catch (e) { await this._persist(raw); }
@@ -1477,7 +1494,7 @@ export class StateHub {
       return json(out, 200, CORS);
     }
     // ─── Stockage SQLite du DO (remplace les écritures KV) ───
-    // POST /kv {key, value} — clés autorisées : vcc_planning, vcc_planning_parsed, tl_arch:<date>
+    // POST /kv {key, value} - clés autorisées : vcc_planning, vcc_planning_parsed, tl_arch:<date>
     if (url.pathname === "/kv" && request.method === "POST") {
       const b = await request.json().catch(() => null);
       if (!b || !b.key || typeof b.value !== "string") return json({ error: "bad body" }, 400, CORS);
@@ -1530,7 +1547,7 @@ export class StateHub {
       return json({ ok: true }, 200, CORS);
     }
     // ─── Archives quotidiennes Flash QS / Perf (export multi-dates) ───
-    // POST /dayarch {kind, date, data} — upsert (le collector réécrit la journée en cours)
+    // POST /dayarch {kind, date, data} - upsert (le collector réécrit la journée en cours)
     if (url.pathname === "/dayarch" && request.method === "POST") {
       const b = await request.json().catch(() => null);
       if (!b || !["flash", "perf"].includes(b.kind || "") || !/^\d{4}-\d{2}-\d{2}$/.test(b.date || "")) return json({ error: "bad body" }, 400, CORS);
@@ -1571,7 +1588,7 @@ export class StateHub {
     // GET /arch?dates=a,b : archives Timelines réassemblées {days: {date: {date, agents}}}
     if (url.pathname === "/arch" && request.method === "GET") {
       const dates = (url.searchParams.get("dates") || "")
-        .split(",").map(s => s.trim()).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).slice(0, 5);
+        .split(",").map(s => s.trim()).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).slice(0, 31);
       if (!this._ensureTable()) return json({ error: "sql_unavailable" }, 500, CORS);
       const days = {};
       for (const d of dates) {
@@ -1668,7 +1685,7 @@ export class StateHub {
       const pair = new WebSocketPair();
       const role = url.searchParams.get("role") === "collector" ? "collector" : "dash";
       // Canal optionnel "audit" (module Audit) : tag dédié, aucune diffusion de
-      // l'état complet — les clients existants (sans channel) ne changent pas.
+      // l'état complet - les clients existants (sans channel) ne changent pas.
       const channel = url.searchParams.get("channel") === "audit" ? "audit" : null;
       this.state.acceptWebSocket(pair[1], channel ? ["audit"] : [role]);
       if (role === "dash" && !channel && this.raw) { try { pair[1].send(this.raw); } catch (e) {} }
