@@ -1971,6 +1971,9 @@ def _tl_events_for(items, today_prefix=None):
         label = (name or cat) if typ == "Presence" else ({"Ringing":"Sonnerie","Connected":"En appel","Wrap":"Wrap-up","Unexpected":"Non répondu"}.get(cat, cat) if typ == "Interaction" else (cat or typ))
         color = "gray" if is_lo else "amber" if is_pause else "green" if is_work else "blue" if cat=="Connected" else "violet" if cat=="Wrap" else "cyan" if cat=="Ringing" else "rose" if cat=="Unexpected" else "orange" if is_conn else "slate"
         ev = {"s":it.get("start") or "","l":label,"d":int(dur),"p":is_pause,"w":is_work,"lo":is_lo,"c":color,"m":(it.get("interaction") or {}).get("medium"),"dir":(it.get("interaction") or {}).get("direction")}
+        if typ == "Interaction":
+            q = _queue_comp_of(it.get("interaction") or {})
+            if q: ev["q"] = q
         if cat == "Unexpected":
             # Statut brut de l'interaction manquée : « Rejected » (rejeté par le
             # correspondant / CallRejected) vs « Not accepted » (agent) — le
@@ -2094,7 +2097,8 @@ def _queue_comp_of(inter) -> str | None:
     comp = _QUEUE_COMP_NS.get(nq)
     if comp: return comp
     for word, c in (("drive", "DRIVE"), ("sav", "SAV"), ("c2e", "HYPER"),
-                    ("afr", "AFR"), ("hyper", "HYPER"), ("sam", "SAV")):
+                    ("afr", "AFR"), ("hyper", "HYPER"), ("sam", "SAV"),
+                    ("bcn", "MAIL"), ("mail", "MAIL"), ("barcelone", "MAIL")):
         if re.search(rf"\b{word}\b", nq): return c
     return None
 

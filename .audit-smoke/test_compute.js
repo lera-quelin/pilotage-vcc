@@ -88,7 +88,8 @@ const LA = {
   '3062146': { n: 'ABDALLAH Kadafi', w: '102573444', l: 'Kadafi WEB_PST42_148', c: 'LOT UNIQUE' },
   '3062115': { n: 'ANRIANOMENISOA Norette Alida', w: '102617423', l: 'Alida WEB_PST42_177', c: 'LOT UNIQUE' },
   '3062095': { n: 'RAZAFINDRAFARA Marie Olivia', w: '102615559', l: 'Olivia WEB_PST42_179', c: 'LOT UNIQUE' },
-  '3031509': { n: 'RAZAFIMINO Lalaina Faliana', w: '102544852', l: 'Lalaina WEB_PST42_254', c: 'LOT 1 & LOT 2' }
+  '3031509': { n: 'RAZAFIMINO Lalaina Faliana', w: '102544852', l: 'Lalaina WEB_PST42_254', c: 'LOT 1 & LOT 2' },
+  '3069999': { n: 'TEST Tolera', w: '102999999', l: 'Tolera WEB_PST42_999', c: 'LOT UNIQUE' }
 };
 const mkRec = (nice, name) => ({
   nice, name, proj: 'Auchan', date: iso, shiftS: 480, shiftE: 1020,
@@ -99,7 +100,7 @@ const parsed = {
   month: mk,
   months: {
     [mk]: {
-      byDate: { [iso]: [mkRec('3062146', 'ABDALLAH Kadafi'), mkRec('3062115', 'ANRIANOMENISOA Norette Alida'), mkRec('3062095', 'RAZAFINDRAFARA Marie Olivia'), mkRec('3031509', 'RAZAFIMINO Lalaina Faliana')] },
+      byDate: { [iso]: [mkRec('3062146', 'ABDALLAH Kadafi'), mkRec('3062115', 'ANRIANOMENISOA Norette Alida'), mkRec('3062095', 'RAZAFINDRAFARA Marie Olivia'), mkRec('3031509', 'RAZAFIMINO Lalaina Faliana'), mkRec('3069999', 'TEST Tolera')] },
       profils: Object.fromEntries(Object.entries(LA).map(([nice, v]) => [nice, { wd: v.w, name: v.n }]))
     }
   },
@@ -116,7 +117,8 @@ const agents = [
     { s: isoOf(abs(480)), d: 4 * 3600e3, l: 'Voice 1' },
     { s: isoOf(abs(720)), d: 90 * 60000, l: 'Lunch' },
     { s: isoOf(abs(810)), d: 3.5 * 3600e3, l: 'Voice 1' }
-  ] }
+  ] },
+  { agentId: '102999999', name: 'Tolera WEB_PST42_999', timeline: [{ s: isoOf(abs(480) + 45000), d: 2 * 3600e3 - 45000, l: 'Voice 1' }, { s: isoOf(abs(600)), d: 10 * 60000, l: 'Break', p: true }, { s: isoOf(abs(610)), d: 6 * 3600e3 - 10 * 60000, l: 'Voice 1' }] }
 ];
 
 (async () => {
@@ -148,6 +150,8 @@ const agents = [
   check('compute → champ tz = Antananarivo', j.tz === 'Indian/Antananarivo', String(j.tz));
   check('A. Retard 15 min pour Kadafi (uid iso)', j.lates.length === 1 && j.lates[0].uid === `late|${iso}|3062146` && j.lates[0].durSec === 900, JSON.stringify(j.lates));
   check('A. Colonnes Début/Fin Shift présentes', j.lates[0].debutShift === '08:00:00' && j.lates[0].finShift === '17:00:00', JSON.stringify(j.lates[0]));
+  check('A. Retard 45 s de Tolera → bascule AUTO en latesTolere (hors checklist)', j.latesTolere && j.latesTolere.length === 1 && j.latesTolere[0].uid === `late|${iso}|3069999` && j.latesTolere[0].durSec === 45, JSON.stringify(j.latesTolere));
+  check('A. latesTolere : Tolera absent de la checklist des retards', !j.lates.some(x => x.nice === '3069999'), JSON.stringify(j.lates));
   check('C. Absence détectée pour Alida', j.absences.length === 1 && j.absences[0].uid === `abs|${iso}|3062115`, JSON.stringify(j.absences));
   check('D. Départ anticipé pour Olivia (15:00 vs 17:00)', j.early.length === 1 && j.early[0].uid === `early|${iso}|3062095` && j.early[0].endReel === '15:00:00' && j.early[0].durMs === 2 * 3600e3, JSON.stringify(j.early));
   check('Pause A. Déjeuner 90 min → dépassement 30 min pour Lalaina', j.lunch.length === 1 && j.lunch[0].uid.startsWith(`lunch|${iso}|3031509`) && j.lunch[0].durMs === 30 * 60000, JSON.stringify(j.lunch));

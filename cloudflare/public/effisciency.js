@@ -39,7 +39,7 @@
   /* ── Helpers ── */
   const $ = (sel) => document.querySelector(sel);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const pctTxt = (v) => (v == null || !isFinite(v)) ? "N/A" : (v * 100).toFixed(1).replace(".", ",") + " %";
+  const pctTxt = (v) => (v == null || !isFinite(v)) ? "" : (v * 100).toFixed(1).replace(".", ",") + " %";
   const ptsTxt = (v) => { const s = (Math.abs(v) * 100).toFixed(1).replace(".", ","); return (v >= 0 ? "+" : "−") + s + " pts"; };
   const fmtDur = (ms) => {
     if (ms == null || !isFinite(ms) || ms < 0) return "-";
@@ -57,6 +57,7 @@
     const rows = ok.flatMap(d => d.rows || []);
     const g = ok.map(d => d.global);
     const sum = (k) => g.reduce((a, x) => a + (x[k] || 0), 0);
+    const sumQ = (k) => { const m = {}; for (const d of ok) for (const r of (d.rows || [])) for (const [q, n] of Object.entries(r[k] || {})) m[q] = (m[q] || 0) + n; return m; };
     const pc = (num, den) => (den > 0 ? num / den : null);
     const talkMs = sum("talkMs"), wrapMs = sum("wrapMs"), nConnected = sum("nConnected");
     return {
@@ -80,7 +81,9 @@
         retraitAutre: pc(sum("reunionMs") + sum("coachingMs") + sum("briefMs"), sum("logNetMs")),
         retraitGlobal: pc(sum("reunionMs") + sum("coachingMs") + sum("briefMs") + sum("cafeMs"), sum("logNetMs")),
         absenteisme: pc(sum("absMs"), sum("plannedMs"))
-      }
+      },
+      traitesPhone: sumQ("traitesPhone"),
+      traitesMail: sumQ("traitesMail")
     };
   }
   const readyPctOf = (r) => (r.logNetMs > 0 ? r.readyMs / r.logNetMs : null);
@@ -124,6 +127,7 @@
 .eff-root { --eff-border:${C.border}; font-family:Inter,"Segoe UI",system-ui,sans-serif; background:${C.bg}; border-radius:16px; padding:14px; min-height:400px; position:relative; }
 .eff-root, .eff-root * { box-sizing:border-box; }
 .eff-num { font-variant-numeric: tabular-nums; }
+.eff-q { font-variant-numeric: tabular-nums; color:#334155; font-size:11px; }
 .eff-toolbar { display:flex; flex-wrap:wrap; gap:10px; align-items:center; background:#fff; border:1px solid var(--eff-border); border-radius:14px; padding:10px 14px; margin-bottom:12px; }
 .eff-toolbar label { font-size:12px; font-weight:600; color:#475569; margin-right:4px; }
 .eff-inp { border:1px solid var(--eff-border); border-radius:10px; padding:7px 10px; font-size:13px; background:#fff; color:${C.ink}; font-variant-numeric:tabular-nums; }
@@ -328,7 +332,7 @@
       const c = cells[i];
       let val, sub = "";
       if (m.fmt === "pct") { val = pctTxt(c.v); sub = c.k === "adherence" ? "présence dans le shift planifié" : c.k === "acw" ? "wrap / (talk + wrap)" : "Ready / H_log_net"; }
-      else { val = c.v != null ? fmtDur(c.v) : "N/A"; sub = "Temps de traitement / nb contacts"; }
+      else { val = c.v != null ? fmtDur(c.v) : ""; sub = "Temps de traitement / nb contacts"; }
       return `<div class="eff-card"><div class="t">${m.label}</div><div class="v eff-num">${val}</div><div class="sub">${sub}</div></div>`;
     }).join("");
   }
@@ -368,7 +372,9 @@
     const k = S.sortKey, dir = S.sortDir;
     rows.sort((a, b) => {
       let va, vb;
-      if (TAUX_COLS.some(c => c.k === k)) { va = a.taux ? a.taux[k] : null; vb = b.taux ? b.taux[k] : null; }
+      if (k === "_traitesPhone") { va = qSum(a.traitesPhone); vb = qSum(b.traitesPhone); }
+      else if (k === "_traitesMail") { va = qSum(a.traitesMail); vb = qSum(b.traitesMail); }
+      else if (TAUX_COLS.some(c => c.k === k)) { va = a.taux ? a.taux[k] : null; vb = b.taux ? b.taux[k] : null; }
       else { va = a[k]; vb = b[k]; }
       if (va == null && vb == null) return 0;
       if (va == null) return 1;
@@ -379,16 +385,18 @@
     return rows;
   }
   function tauxCell(v, color) {
-    if (v == null || !isFinite(v)) return `<span class="eff-num" style="color:#94A3B8">N/A</span>`;
+    if (v == null || !isFinite(v)) return "";
     const w = Math.max(0, Math.min(100, v * 100));
     return `<span class="eff-num">${(v * 100).toFixed(1).replace(".", ",")}%</span><span class="eff-bar"><i style="width:${w}%;background:${color}"></i></span>`;
   }
+  const qSum = (q) => Object.entries(q || {}).reduce((a, [, n]) => a + n, 0);
+  const qTxt = (q) => Object.entries(q || {}).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k === "AUTRE" ? "Autre" : k} ${n}`).join(" · ");
   function renderTable() {
     const rows = sortedRows();
     const th = (k, l) => `<th data-k="${k}">${l}${S.sortKey === k ? (S.sortDir < 0 ? " ▼" : " ▲") : ""}</th>`;
     let html = `<table class="eff-table"><thead><tr>
       ${th("name", "Agent")}${th("_date", "Date")}${th("plannedMs", "Planifié")}${th("logNetMs", "H_log_net")}${th("prodDispoMs", "H_prod_dispo")}${th("traitementMs", "Traitement")}
-      ${TAUX_COLS.map(c => th(c.k, c.l)).join("")}${th("dmtSec", "DMT (s)")}${th("acwPct", "ACW %")}${th("_diag", "Diagnostic")}
+      ${TAUX_COLS.map(c => th(c.k, c.l)).join("")}${th("dmtSec", "DMT (s)")}${th("acwPct", "ACW %")}${th("_traitesPhone", "Traités Phone")}${th("_traitesMail", "Traités Mails")}${th("_diag", "Diagnostic")}
     </tr></thead><tbody>`;
     for (const r of rows) {
       const d = diagnosticOf(r);
@@ -401,12 +409,14 @@
         <td>${fmtDur(r.plannedMs)}</td><td>${fmtDur(r.logNetMs)}</td><td>${fmtDur(r.prodDispoMs)}</td><td>${fmtDur(r.traitementMs)}</td>
         <td>${tauxCell(t.occupation, C.primary)}</td><td>${tauxCell(t.efficiency, C.green)}</td><td>${tauxCell(t.conge, C.cyan)}</td>
         <td>${tauxCell(t.pauseCafe, C.amber)}</td><td>${tauxCell(t.retraitAutre, C.violet)}</td><td>${tauxCell(t.retraitGlobal, "#6366F1")}</td><td>${tauxCell(t.absenteisme, C.red)}</td>
-        <td>${dmt != null ? `<span class="eff-num">${dmt}</span>` : '<span style="color:#94A3B8">N/A</span>'}</td>
-        <td>${acw != null ? `<span class="eff-num">${(acw * 100).toFixed(1).replace(".", ",")}%</span>` : '<span style="color:#94A3B8">N/A</span>'}</td>
+        <td>${dmt != null ? `<span class="eff-num">${dmt}</span>` : ''}</td>
+        <td>${acw != null ? `<span class="eff-num">${(acw * 100).toFixed(1).replace(".", ",")}%</span>` : ''}</td>
+        <td class="eff-q">${esc(qTxt(r.traitesPhone))}</td>
+        <td class="eff-q">${esc(qTxt(r.traitesMail))}</td>
         <td><span class="eff-diag" style="background:${d.color}">${d.label}</span></td>
       </tr>`;
     }
-    if (!rows.length) html += `<tr><td colspan="16" style="text-align:center;color:#94A3B8;padding:18px">Aucun agent - ${S.search ? "recherche sans résultat" : "aucune donnée pour la période"}</td></tr>`;
+    if (!rows.length) html += `<tr><td colspan="18" style="text-align:center;color:#94A3B8;padding:18px">Aucun agent - ${S.search ? "recherche sans résultat" : "aucune donnée pour la période"}</td></tr>`;
     html += `</tbody></table>`;
     $("#eff-table").innerHTML = html;
     $("#eff-table").querySelectorAll("th[data-k]").forEach((el) => {
@@ -506,7 +516,7 @@
         xaxis: { categories: top.map(r => r.name), tickAmount: 5, labels: { formatter: (v) => v + " %" } },
         colors: [C.green, C.primary],
         fill: { opacity: 0.9 },
-        tooltip: { y: { formatter: (v) => (v == null ? "N/A" : String(v).replace(".", ",") + " %") } },
+        tooltip: { y: { formatter: (v) => (v == null ? "" : String(v).replace(".", ",") + " %") } },
         legend: { position: "top" }
       }));
       S.charts.bar.render();
@@ -546,7 +556,7 @@
         colors: [C.green, C.primary],
         stroke: { curve: "smooth", width: 2.5 },
         fill: { type: "gradient", gradient: { shadeIntensity: 0.4, opacityFrom: 0.35, opacityTo: 0.03 } },
-        tooltip: { y: { formatter: (v) => (v == null ? "N/A" : String(v).replace(".", ",") + " %") } },
+        tooltip: { y: { formatter: (v) => (v == null ? "" : String(v).replace(".", ",") + " %") } },
         legend: { position: "top" }
       }));
       S.charts.area.render();

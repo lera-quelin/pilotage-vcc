@@ -327,11 +327,18 @@ function auComputeDetections(parsed, iso, agents, now, liveAgentsRaw) {
   const idx = auTlIndex(agents, LA);
   const recs = auAuditRecs(parsed, iso).map(r => Object.assign(r, { conn: auConnStatus(r, iso, idx, LA, now, liveAgentsRaw) }));
   const tzAbs = (iso, m) => auDayAbs(iso, m);
-  const lates = recs.filter(r => r.planned && r.conn && r.conn.k === "LATE").map(r => ({
+  const lates = [], latesTolere = [];
+  for (const r of recs.filter(x => x.planned && x.conn && x.conn.k === "LATE")) {
+    const item = {
     uid: `late|${iso}|${r.laNice || r.nice}`, date: iso, agent: r.name, nice: r.laNice || r.nice, kind: "late",
     shiftS: r.shiftS, shiftE: r.shiftE, debutShift: auFmtTime(tzAbs(iso, r.shiftS)), finShift: auFmtTime(tzAbs(iso, r.shiftE)),
     start: auFmtTime(tzAbs(iso, r.shiftS)), end: auFmtTime(r.conn.first), durSec: r.conn.delta
-  }));
+    };
+    /* Retard < 1 minute = toléré : bascule automatique dans le sous-onglet 6
+       (Retards & dépassements tolérés), sans coche ni saisie Nice - même règle
+       que les dépassements de pause déjeuner < 1 minute. */
+    if (item.durSec != null && item.durSec < 60) latesTolere.push(item); else lates.push(item);
+  }
   const gaps = [];
   for (const r of recs) {
     if (!r.planned || r.shiftS == null) continue;
@@ -411,7 +418,7 @@ function auComputeDetections(parsed, iso, agents, now, liveAgentsRaw) {
       if (work > AUDIT_NOPAUSE_WORK_MS && pause === 0) nopause.push({ uid: `nopause|${iso}|${r.laNice || r.nice}`, date: iso, agent: r.name, nice: r.laNice || r.nice, kind: "nopause", work: auFmtDur(work), shift: r.shiftS != null ? auFmtTime(tzAbs(iso, r.shiftS)) : "-" });
     }
   }
-  return { lates, gaps, absences, early, lunch, lunchTolere, coffee, nopause, plan: auPlanAnomalies(parsed, iso) };
+  return { lates, latesTolere, gaps, absences, early, lunch, lunchTolere, coffee, nopause, plan: auPlanAnomalies(parsed, iso) };
 }
 /* ─── Récurrences (sous-onglets 7 et 8) : agrégat serveur sur N jours ───
    Pour chaque date de la fenêtre [date-days+1 .. date] : détections déjeuner /
@@ -520,14 +527,18 @@ function auEffRows(parsed, iso, agents, now, liveStateOf) {
   const rows = auAuditRecs(parsed, iso).map(r => {
     const conn = auConnStatus(r, iso, idx, LA, now, liveStateOf);
     const entry = auTlEntryFor(r, idx, LA);
-    const b = { logged: 0, logout: 0, lunch: 0, cafe: 0, reunion: 0, brief: 0, coaching: 0, panne: 0, formation: 0, autres: 0, connexion: 0, ready: 0, talk: 0, wrap: 0, ringing: 0, unexpected: 0, nConnected: 0, nUnexpected: 0, lunchOver: 0 };
+    const b = { logged: 0, logout: 0, lunch: 0, cafe: 0, reunion: 0, brief: 0, coaching: 0, panne: 0, formation: 0, autres: 0, connexion: 0, ready: 0, talk: 0, wrap: 0, ringing: 0, unexpected: 0, nConnected: 0, nUnexpected: 0, lunchOver: 0, qPhone: {}, qMail: {} };
     if (entry) {
       const evs = [];
       for (const e of (entry.evs || []).concat(entry.loEvs || [])) {
         const s = Date.parse(e.s || "");
         if (isNaN(s)) continue;
         const a = Math.max(s, dayS), z = Math.min(s + (e.d || 0), dayE);
-        if (z - a < 30000) continue;
+        /* Les interactions (talk/wrap/sonnerie/non-répondu) sont toujours
+           comptées, même < 30 s : le filtre 30 s ne doit s'appliquer qu'aux
+           autres buckets, sinon les courts appels et les wrap-ups sont perdus
+           (DMT et ACW faussées). */
+        if (z - a < 30000 && !["blue", "violet", "cyan", "rose"].includes(e.c || "")) continue;
         evs.push([a, z, e]);
       }
       evs.sort((x, y) => x[0] - y[0]);
@@ -547,7 +558,13 @@ function auEffRows(parsed, iso, agents, now, liveStateOf) {
         if (String(e.l || "") === "Connexion") { b.connexion += d; continue; }
         if (e.w) { b.ready += d; continue; }
         const c = e.c || "";
-        if (c === "blue") { b.talk += d; b.nConnected++; continue; }
+        if (c === "blue") {
+          b.talk += d; b.nConnected++;
+          const isMail = (e.m || "") === "Case-SF";
+          const q = e.q || (isMail ? "MAIL" : "AUTRE");
+          if (isMail) b.qMail[q] = (b.qMail[q] || 0) + 1; else b.qPhone[q] = (b.qPhone[q] || 0) + 1;
+          continue;
+        }
         if (c === "violet") { b.wrap += d; continue; }
         if (c === "cyan") { b.ringing += d; continue; }
         if (c === "rose") { b.unexpected += d; b.nUnexpected++; continue; }
@@ -596,7 +613,7 @@ function auEffRows(parsed, iso, agents, now, liveStateOf) {
       readyMs: b.ready, talkMs: b.talk, wrapMs: b.wrap, ringingMs: b.ringing,
       unexpectedMs: b.unexpected, nConnected: b.nConnected, nUnexpected: b.nUnexpected,
       traitementMs, logNetMs, prodDispoMs, adherenceMs,
-      absent, connK: conn ? conn.k : "NA", retardMs, earlyMs, absMs, taux
+      absent, connK: conn ? conn.k : "NA", retardMs, earlyMs, absMs, taux, traitesPhone: b.qPhone, traitesMail: b.qMail
     };
   });
   return rows;
