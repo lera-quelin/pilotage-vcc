@@ -2264,7 +2264,8 @@ function applyState(s) {
     if (m) m.textContent = STATE.mode;
     paintLive();
     render();
-    renderMailCreneaux();
+    /* Date Flash QS consultée (historique ou sans archive) : le tick ne réaffiche pas le live dans le tableau mails */
+    if (typeof FLASH_HIST === 'undefined' || (!FLASH_HIST && !FLASH_HIST_EMPTY)) renderMailCreneaux();
 }
 
 async function fetchData(force = false) {
@@ -2672,6 +2673,7 @@ function renderCompetencies() {
 let FLASH = null;
 let FLASH_HIST = null;   // date consultée en historique (string) — null = live
 let FLASH_HIST_LOADING = false;   // fetch d'archive en cours : les ticks ne doivent pas écraser les skeletons
+let FLASH_HIST_EMPTY = null;   // date demandée sans archive : état stable « aucun historique » (les ticks ne réaffichent pas le live)
 let PREV_DATA = null;          // données prévisions + capacitaire (onglet Prévision)
 let PREV_EDIT = { mode: false, previsions: {}, capacitaire: {} };
 
@@ -2679,7 +2681,7 @@ const FLASH_COLORS = { HYPER:"#10b981", AFR:"#f97316", DRIVE:"#ef4444", SAV:"#8b
 
 async function flashQsLoad() {
   try {
-    if (FLASH_HIST || FLASH_HIST_LOADING) return;   // consultation historique : le live ne doit pas écraser l'affichage
+    if (FLASH_HIST || FLASH_HIST_LOADING || FLASH_HIST_EMPTY) return;   // consultation historique / date sans archive : le live ne doit pas écraser l'affichage
     if (!STATE.flash_qs) return;
     FLASH = STATE.flash_qs;   // poussé par collector.py via le Worker (/state)
     renderFlashQS();
@@ -2692,6 +2694,7 @@ async function flashHistLoad() {
   const date = inp && inp.value;
   if (!date) { toast('Choisissez une date à consulter', 'warn', 3000); return; }
   if (date === (FLASH_HIST || null) && FLASH && !FLASH_HIST_LOADING) return;   // déjà affiché
+  FLASH_HIST_EMPTY = null;
   FLASH_HIST_LOADING = true;
   const skel = document.getElementById('flash-kpis');
   if (skel) { skel.innerHTML = '<div class="load-spin"><span class="wait-spin wait-spin-lg"></span>Chargement de l\'historique…</div>'; }
@@ -2707,6 +2710,10 @@ async function flashHistLoad() {
       const noMsg = `<div class="text-[11px] text-slate-400 py-4 text-center">Aucun historique archivé pour le ${esc(date)}</div>`;
       if (skel) skel.innerHTML = noMsg;
       tables.forEach(id => { const t = document.getElementById(id); if (t) t.innerHTML = noMsg; });
+      /* État mémorisé : les ticks (2 s) ne réaffichent pas le live tant que
+         l'utilisateur n'a pas changé de date ou cliqué « Retour au live ». */
+      FLASH_HIST_EMPTY = date;
+      flashHistPaint();
       return;
     }
     FLASH_HIST = date;
@@ -2719,14 +2726,16 @@ async function flashHistLoad() {
 }
 function flashHistBack() {
   FLASH_HIST = null;
+  FLASH_HIST_EMPTY = null;
   if (STATE.flash_qs) FLASH = STATE.flash_qs;
   renderFlashQS();
   flashHistPaint();
 }
 function flashHistPaint() {
   const live = document.getElementById('flash-hist-live');
-  if (live) live.classList.toggle('hidden', !FLASH_HIST);
-  ['flash-clear-manual', 'flash-reset-all', 'flash-undo-clear', 'flash-reload'].forEach(id => { const x = document.getElementById(id); if (x) x.disabled = !!FLASH_HIST; });
+  const out = !!(FLASH_HIST || FLASH_HIST_EMPTY);
+  if (live) live.classList.toggle('hidden', !out);
+  ['flash-clear-manual', 'flash-reset-all', 'flash-undo-clear', 'flash-reload'].forEach(id => { const x = document.getElementById(id); if (x) x.disabled = out; });
 }
 
 async function prevLoad() {
@@ -2943,6 +2952,12 @@ function renderMailCreneaux() {
   /* Fetch d'archive en cours : les skeletons restent affichés, les ticks
      (toutes les 2 s) ne doivent pas les écraser par les données live. */
   if (FLASH_HIST_LOADING) return;
+  /* Date demandée sans archive : même message que les autres tableaux,
+     les ticks ne réaffichent pas les créneaux live. */
+  if (FLASH_HIST_EMPTY) {
+    el.innerHTML = `<div class="text-[11px] text-slate-400 py-4 text-center">Aucun historique archivé pour le ${esc(FLASH_HIST_EMPTY)}</div>`;
+    return;
+  }
   /* Synchronisé avec la date affichée : en consultation historique, les cumuls
      viennent du snapshot archivé du jour (FLASH.mail_hist poussé par le
      collector) ; en live, du flux temps réel STATE.mail_hist. */
@@ -2973,7 +2988,7 @@ function renderMailCreneaux() {
     if (recu != null) { lastRecu = recu; lastTrait = trait ?? lastTrait; lastBacklog = b.backlog; }
     pRecu = recu != null ? recu : pRecu; pTrait = trait != null ? trait : pTrait;
   }
-  el.innerHTML = `<table class="w-full" style="border-collapse:collapse;min-width:560px"><thead><tr><th colspan="3" class="px-2 py-1 text-center text-[10px] font-extrabold uppercase text-white" style="background:#f97316">DETAIL MAIL AU CUMUL</th><th colspan="2" class="px-2 py-1 text-center text-[10px] font-extrabold uppercase text-white" style="background:#f97316">DETAIL DELTA MAIL</th></tr><tr><th class="px-2 py-1 text-left text-[9px] font-extrabold uppercase text-white" style="background:#dc2626">Créneau PT</th><th class="px-2 py-1 text-center text-[9px] font-extrabold uppercase text-white" style="background:#dc2626">Backlog</th><th class="px-2 py-1 text-center text-[9px] font-extrabold uppercase text-white" style="background:#dc2626">Recu</th><th class="px-2 py-1 text-center text-[9px] font-extrabold uppercase text-white" style="background:#dc2626">Traite</th><th class="px-2 py-1 text-center text-[9px] font-extrabold uppercase text-white" style="background:#dc2626">Recus</th><th class="px-2 py-1 text-center text-[9px] font-extrabold uppercase text-white" style="background:#dc2626">Traite</th></tr></thead><tbody>${rows.join('')}</tbody><tfoot><tr class="bg-slate-200 border-t-2 border-slate-400 font-extrabold"><td class="px-2 py-1.5 text-[10px] font-black text-slate-900">GLOBAL</td><td class="px-2 py-1.5 text-center text-[11px] font-black text-slate-900">${lastBacklog ?? '-'}</td><td class="px-2 py-1.5 text-center text-[11px] font-black text-slate-900">${lastRecu}</td><td class="px-2 py-1.5 text-center text-[11px] font-black text-slate-900">${lastTrait}</td><td class="px-2 py-1.5 text-center text-[11px] font-black text-slate-900">${lastRecu}</td><td class="px-2 py-1.5 text-center text-[11px] font-black text-slate-900">${lastTrait}</td></tr></tfoot></table>`;
+  el.innerHTML = `<table class="w-full" style="border-collapse:collapse;min-width:560px"><thead><tr><th class="px-2 py-1 text-center text-[10px] font-extrabold uppercase text-white" style="background:#f97316"></th><th colspan="3" class="px-2 py-1 text-center text-[10px] font-extrabold uppercase text-white" style="background:#f97316">DETAIL MAIL AU CUMUL</th><th colspan="2" class="px-2 py-1 text-center text-[10px] font-extrabold uppercase text-white" style="background:#f97316">DETAIL DELTA MAIL</th></tr><tr><th class="px-2 py-1 text-left text-[9px] font-extrabold uppercase text-white" style="background:#dc2626">Créneau PT</th><th class="px-2 py-1 text-center text-[9px] font-extrabold uppercase text-white" style="background:#dc2626">Backlog</th><th class="px-2 py-1 text-center text-[9px] font-extrabold uppercase text-white" style="background:#dc2626">Recu</th><th class="px-2 py-1 text-center text-[9px] font-extrabold uppercase text-white" style="background:#dc2626">Traite</th><th class="px-2 py-1 text-center text-[9px] font-extrabold uppercase text-white" style="background:#dc2626">Recus</th><th class="px-2 py-1 text-center text-[9px] font-extrabold uppercase text-white" style="background:#dc2626">Traite</th></tr></thead><tbody>${rows.join('')}</tbody><tfoot><tr class="bg-slate-200 border-t-2 border-slate-400 font-extrabold"><td class="px-2 py-1.5 text-[10px] font-black text-slate-900">GLOBAL</td><td class="px-2 py-1.5 text-center text-[11px] font-black text-slate-900">${lastBacklog ?? '-'}</td><td class="px-2 py-1.5 text-center text-[11px] font-black text-slate-900">${lastRecu}</td><td class="px-2 py-1.5 text-center text-[11px] font-black text-slate-900">${lastTrait}</td><td class="px-2 py-1.5 text-center text-[11px] font-black text-slate-900">${lastRecu}</td><td class="px-2 py-1.5 text-center text-[11px] font-black text-slate-900">${lastTrait}</td></tr></tfoot></table>`;
 }
 
 // ─── Édition manuelle d'un cumul mail Case-SF (modal inline) ───
