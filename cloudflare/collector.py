@@ -3289,15 +3289,20 @@ async def cmd_ws_loop():
 async def main():
     """Boucle externe : si la frame est irrécupérable, on ferme tout et on repart du login."""
     global MAX_RUNTIME_S
+    force = "--force" in sys.argv or os.environ.get("COLLECT_FORCE") == "1"
     ws, we = _collect_window_paris()
     n = datetime.now(PARIS_TZ)
-    if n < ws or n >= we:
-        log.info("⏰ Hors fenêtre de collecte %s Paris (il est %s) — collector arrêté",
+    if ws <= n < we:
+        MAX_RUNTIME_S = max(60, min(MAX_RUNTIME_S, int((we - n).total_seconds())))
+        log.info("⏰ Fenêtre de collecte %s → %s Paris — arrêt automatique dans %d min",
+                 ws.strftime("%H:%M"), we.strftime("%H:%M"), MAX_RUNTIME_S // 60)
+    elif force:
+        log.info("⏰ Hors fenêtre %s (il est %s) — démarrage manuel forcé, arrêt après %d min",
+                 COLLECT_WINDOW_PARIS, n.strftime("%H:%M"), MAX_RUNTIME_S // 60)
+    else:
+        log.info("⏰ Hors fenêtre de collecte %s Paris (il est %s) — collector arrêté (démarrez avec --force pour ignorer)",
                  COLLECT_WINDOW_PARIS, n.strftime("%H:%M"))
         return
-    MAX_RUNTIME_S = max(60, min(MAX_RUNTIME_S, int((we - n).total_seconds())))
-    log.info("⏰ Fenêtre de collecte %s → %s Paris — arrêt automatique dans %d min",
-             ws.strftime("%H:%M"), we.strftime("%H:%M"), MAX_RUNTIME_S // 60)
     start_time = time.time(); restarts = 0
     ws_task = asyncio.create_task(cmd_ws_loop())
     asyncio.create_task(_backfill_mail_hist_retry())

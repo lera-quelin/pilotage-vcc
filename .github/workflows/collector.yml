@@ -19,6 +19,11 @@ jobs:
       - name: Garde-fou — fenêtre 06:00-22:00 Paris + collector déjà vivant
         id: guard
         run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "🖐 Démarrage manuel — garde-fous (fenêtre + verrou) ignorés."
+            exit 0
+          fi
           H=$(TZ=Europe/Paris date +%H%M)
           if [ "$H" -lt 0600 ] || [ "$H" -ge 2200 ]; then
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -68,4 +73,5 @@ jobs:
           TICK_INTERVAL: '1'
           MAX_RUNTIME_S: '17700'
           COLLECT_WINDOW_PARIS: '06:00-22:00'
+          COLLECT_FORCE: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
         run: python cloudflare/collector.py
