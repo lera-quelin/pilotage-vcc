@@ -369,11 +369,16 @@
   .chart-legend i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:4px}
   .perfbar-track{height:9px;border-radius:99px;background:var(--soft3);overflow:hidden;min-width:120px}
   .perfbar-fill{height:100%;border-radius:99px;background:linear-gradient(90deg,var(--accent),#2dd4bf);transition:width .6s cubic-bezier(.4,0,.2,1)}
-  /* ── Animations de transition (skeletons + fade-in) ── */
+  /* ── Animations de transition (cercles qui tournent + fade-in) ──
+     Les anciens skeletons « blocs blancs » sont remplacés par des spinner
+     circulaires (.wait-spin), lisibles en thème clair comme sombre. */
   @keyframes shimmer{0%{background-position:-400px 0}100%{background-position:400px 0}}
   .skel{background:linear-gradient(90deg,#e8edf5 25%,#f6f8fc 50%,#e8edf5 75%);background-size:800px 100%;animation:shimmer 1.2s infinite linear;border-radius:6px;height:14px;min-width:60px}
   .skel-row{height:22px;margin:6px 0}
   .skel-kpi{height:64px;border-radius:.75rem;margin:4px}
+  html[data-theme="dark"] .skel{background:linear-gradient(90deg,#1e293b 25%,#293548 50%,#1e293b 75%);background-size:800px 100%}
+  .load-spin{display:flex;align-items:center;justify-content:center;gap:.55rem;padding:16px 8px;color:var(--muted,#64748b);font-size:11.5px;font-weight:700}
+  html[data-theme="dark"] .wait-spin{border-color:#334155;border-top-color:#94a3b8}
   @keyframes fadein{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
   .fadein{animation:fadein .25s ease}
   @keyframes au-pulse{0%,100%{opacity:1}50%{opacity:.35}}
@@ -1756,6 +1761,7 @@ const TL_SPINNER = '<div class="flex items-center justify-center gap-2 py-6 text
 const TL_ARCH = new Map();        // jour Paris → agents[] (historique au-delà de la fenêtre live)
 const TL_ARCH_EMPTY = new Set();  // jours Paris consultés sans archive disponible
 const TL_ARCH_PENDING = new Set();
+const TL_ARCH_ERROR = new Set();  // jours Paris dont la récupération d'archive a ÉCHOUÉ (≠ « pas de données »)
 const TL_EXPANDED = new Set();    // détails Timelines dépliés (préservés entre les re-rendus)
 
 function toggleTlDetail(h) {
@@ -1784,15 +1790,25 @@ function tlArchBusy(iso) {
 async function loadTlArch(iso) {
   const need = tlMissingArch(iso);
   if (!need.length) { if (TL_DATA) renderTimelines(TL_DATA); return; }
-  need.forEach(k => TL_ARCH_PENDING.add(k));
+  need.forEach(k => { TL_ARCH_PENDING.add(k); TL_ARCH_ERROR.delete(k); });
   try {
     const res = await fetch(API_BASE + '/tl_arch?dates=' + encodeURIComponent(need.join(',')));
+    if (!res.ok) throw new Error('HTTP ' + res.status);
     const j = await res.json();
     Object.entries((j && j.days) || {}).forEach(([k, v]) => { TL_ARCH.set(k, (v && v.agents) || []); TL_ARCH_PENDING.delete(k); });
     need.forEach(k => { if (!TL_ARCH.has(k)) { TL_ARCH_EMPTY.add(k); TL_ARCH_PENDING.delete(k); } });
-  } catch (e) { need.forEach(k => TL_ARCH_PENDING.delete(k)); }
+  } catch (e) {
+    /* Échec de fetch : marqué comme ERREUR (≠ « aucune donnée archivée ») —
+       l'affichage propose un réessai au lieu de tourner indéfiniment. */
+    need.forEach(k => { TL_ARCH_PENDING.delete(k); TL_ARCH_ERROR.add(k); });
+  }
   if (TL_DATA) renderTimelines(TL_DATA);
 }
+/* Relance manuelle après une erreur de récupération d'archive */
+window.tlArchRetry = (iso) => {
+  tlParisKeys(iso).forEach(k => { TL_ARCH_ERROR.delete(k); TL_ARCH_EMPTY.delete(k); TL_ARCH.delete(k); });
+  if (TL_DATA) renderTimelines(TL_DATA);
+};
 let TL_TIMER = null;
 
 function fmtMs(ms) {
@@ -1818,7 +1834,7 @@ async function loadAgentPerf() {
   const el = document.getElementById('perf-table');
   if (!el) return;
   // 🔥 Ne pas effacer si on a déjà des données (évite la disparition au refresh)
-  if (!PERF_DATA) el.innerHTML = '<div style="padding:12px">' + '<div class="skel skel-row"></div>'.repeat(8) + '</div>';
+  if (!PERF_DATA) el.innerHTML = '<div class="load-spin"><span class="wait-spin wait-spin-lg"></span>Chargement…</div>';
   try {
     if (!STATE.agent_perf) return;
     const data = STATE.agent_perf;   // poussé par collector.py via le Worker (/state)
@@ -1846,7 +1862,7 @@ async function perfHistLoad() {
   if (!date) { toast('Choisissez une date à consulter', 'warn', 3000); return; }
   const el = document.getElementById('perf-table');
   try {
-    if (el) el.innerHTML = '<div style="padding:12px">' + '<div class="skel skel-row"></div>'.repeat(8) + '</div>';
+    if (el) el.innerHTML = '<div class="load-spin"><span class="wait-spin wait-spin-lg"></span>Chargement…</div>';
     const res = await fetch(API_BASE + '/day_arch?kind=perf&dates=' + encodeURIComponent(date), { cache: 'no-store' });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const j = await res.json();
@@ -2050,14 +2066,25 @@ function renderTimelines(data, banner) {
   const skipped = agentsAll.length - agents.length;
   if (!agents.length) {
     const todayStr = new Date().toLocaleDateString('sv-SE');
-    if (TL_DATE < todayStr && tlArchBusy(TL_DATE)) {
-      /* Fetch d'archive en cours (ou pas encore lancé) : on garde le spinner
-         jusqu'à ce que les données arrivent — jamais de « Aucun événement » figé. */
-      el.innerHTML = TL_SPINNER + 'Recherche dans l\u2019historique…</div>';
-      loadTlArch(TL_DATE);
+    if (TL_DATE < todayStr) {
+      /* Erreur de fetch ≠ pas de données : message explicite + réessai. */
+      const errKeys = tlParisKeys(TL_DATE).filter(k => TL_ARCH_ERROR.has(k));
+      if (errKeys.length && !tlArchBusy(TL_DATE)) {
+        el.innerHTML = `<div class="text-[11px] py-4 text-center" style="color:var(--err-tx,#be123c)">⚠ Erreur de récupération de l'historique pour le ${TL_DATE} — <button onclick="tlArchRetry('${TL_DATE}')" style="cursor:pointer;font-weight:800;font-size:11px;padding:2px 10px;border-radius:.5rem;border:1px solid var(--border);background:transparent;color:inherit">↻ Réessayer</button></div>`;
+        return;
+      }
+      if (tlArchBusy(TL_DATE)) {
+        /* Fetch d'archive en cours (ou pas encore lancé) : on garde le spinner
+           jusqu'à ce que les données arrivent — jamais de « Aucun événement » figé. */
+        el.innerHTML = TL_SPINNER + 'Recherche dans l\u2019historique…</div>';
+        loadTlArch(TL_DATE);
+        return;
+      }
+      /* Fetch terminé, aucune donnée : message explicite (≠ erreur). */
+      el.innerHTML = `<div class="text-[11px] text-slate-400 py-4 text-center">Aucune timeline pour le ${TL_DATE} — historique consulté, aucune donnée archivée sur cette date</div>`;
       return;
     }
-    el.innerHTML = `<div class="text-[11px] text-slate-400 py-4 text-center">Aucun événement pour le ${TL_DATE} · fenêtre live 3 jours · historique 60 jours consulté</div>`;
+    el.innerHTML = `<div class="text-[11px] text-slate-400 py-4 text-center">Aucun événement pour le ${TL_DATE} · fenêtre live 3 jours</div>`;
     return;
   }
   el.innerHTML = (banner || '') + agents.map(({ a, tl }) => {
@@ -2159,7 +2186,7 @@ document.addEventListener('DOMContentLoaded', () => {
     subRank.classList.add('text-blue-600','border-blue-600'); subRank.classList.remove('text-slate-500','border-transparent');
     subTab.classList.remove('text-blue-600','border-blue-600'); subTab.classList.add('text-slate-500','border-transparent');
     elRanking.classList.remove('hidden'); elTable.classList.add('hidden');
-    if (!PERF_DATA) elRanking.innerHTML = '<div style="padding:12px">' + '<div class="skel skel-row"></div>'.repeat(8) + '</div>';
+    if (!PERF_DATA) elRanking.innerHTML = '<div class="load-spin"><span class="wait-spin wait-spin-lg"></span>Chargement…</div>';
   };
   const perfTab = document.querySelector('[data-tab="perf"]');
   if (perfTab) perfTab.addEventListener('click', () => {
@@ -2667,9 +2694,9 @@ async function flashHistLoad() {
   if (date === (FLASH_HIST || null) && FLASH && !FLASH_HIST_LOADING) return;   // déjà affiché
   FLASH_HIST_LOADING = true;
   const skel = document.getElementById('flash-kpis');
-  if (skel) { skel.innerHTML = '<div class="skel skel-kpi"></div>'.repeat(4); }
+  if (skel) { skel.innerHTML = '<div class="load-spin"><span class="wait-spin wait-spin-lg"></span>Chargement de l\'historique…</div>'; }
   const tables = ['flash-volumes', 'flash-deltas', 'flash-saisie', 'flash-kpis-creneaux', 'flash-total-creneaux', 'flash-dmt', 'flash-dmt-creneaux', 'flash-mail-creneaux'];
-  tables.forEach(id => { const t = document.getElementById(id); if (t) t.innerHTML = '<div style="padding:8px">' + '<div class="skel skel-row"></div>'.repeat(5) + '</div>'; });
+  tables.forEach(id => { const t = document.getElementById(id); if (t) t.innerHTML = '<div class="load-spin"><span class="wait-spin wait-spin-lg"></span>Chargement de l\'historique…</div>'; });
   try {
     const res = await fetch(API_BASE + '/day_arch?kind=flash&dates=' + encodeURIComponent(date), { cache: 'no-store' });
     if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -3648,7 +3675,7 @@ setInterval(alertsTick, 3000);
 
 </script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="assiduite.js?v=33"></script>
-<script src="audit.js?v=3"></script>
+<script src="assiduite.js?v=34"></script>
+<script src="audit.js?v=4"></script>
 </body>
 </html>
