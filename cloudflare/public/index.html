@@ -2502,6 +2502,8 @@ function applyState(s) {
     if (s.flash_prev_capa) STATE.flash_prev_capa = s.flash_prev_capa;
     if (s.mail_hist) STATE.mail_hist = s.mail_hist;   // historisation Case-SF par créneau, faite côté collector (continu 24/7)
     if (s.agent_perf) STATE.agent_perf = s.agent_perf;
+    if (Array.isArray(s.presence_defs) && s.presence_defs.length) STATE.presence_defs = s.presence_defs;   // catalogue Vonage (push complet uniquement)
+    if (s.presence_defs_debug) STATE.presence_defs_debug = s.presence_defs_debug;
     if (s.agent_timelines) {
       const changed = !STATE.agent_timelines || STATE.agent_timelines.server_ts !== s.agent_timelines.server_ts;
       STATE.agent_timelines = s.agent_timelines;
