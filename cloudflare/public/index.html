@@ -2219,6 +2219,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
   function perfCompTables(host, dayRows, dateTxt) {
+    const acwFmt = (sec) => `${sec} (${String(Math.floor(sec / 3600)).padStart(2, '0')}:${String(Math.floor((sec % 3600) / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')})`;
     const byAgent = new Map();
     for (const r of dayRows) {
       let a = byAgent.get(r.nice);
@@ -2271,7 +2272,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
       /* Cartouche 3 : matrice par agent, Phone puis Mail, par compétence */
       const dmtG = totAll > 0 ? Math.round(agents.reduce((s, a) => s + a.talk + a.wrap, 0) / 1000 / totAll) : null;
-      const acwG = (() => { const t = agents.reduce((s, a) => s + a.talk, 0), w = agents.reduce((s, a) => s + a.wrap, 0); return (t + w) > 0 ? (w / (t + w) * 100).toFixed(1).replace('.', ',') + '%' : ''; })();
+      const acwG = totAll > 0 ? Math.round(agents.reduce((s, a) => s + a.wrap, 0) / 1000 / totAll) : null;
       html += `<div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-4">
         <h3 class="text-[12px] font-extrabold text-slate-900 mb-2">Traités par agent et par compétence · ${dateTxt}</h3>
         <div class="overflow-x-auto"><table class="w-full text-left text-[11px]">
@@ -2282,21 +2283,21 @@ document.addEventListener('DOMContentLoaded', () => {
             <th class="${th} text-center" colspan="${comps.length}">Traités Mails</th>
             <th class="${th} text-center" rowspan="2">Total</th>
             <th class="${th} text-center" rowspan="2">DMT (s)</th>
-            <th class="${th} text-center" rowspan="2">ACW %</th>
+            <th class="${th} text-center" rowspan="2">ACW (s)</th>
           </tr>
           <tr class="border-b border-slate-200">${comps.map(q => `<th class="${th}">${compLbl(q)}</th>`).join('')}${comps.map(q => `<th class="${th}">${compLbl(q)}</th>`).join('')}</tr>
         </thead><tbody>`;
       for (const a of agents) {
         const tot = a.nP + a.nM;
         const dmt = tot > 0 ? Math.round((a.talk + a.wrap) / 1000 / tot) : null;
-        const acw = (a.talk + a.wrap) > 0 ? (a.wrap / (a.talk + a.wrap) * 100).toFixed(1).replace('.', ',') + '%' : '';
+        const acw = tot > 0 ? Math.round(a.wrap / 1000 / tot) : null;
         html += `<tr class="border-b border-slate-100 hover:bg-slate-50">
           <td class="${th} font-bold text-slate-800">${a.name}</td>
           ${comps.map(q => `<td class="${th} tabular-nums text-slate-700">${nTxt(a.phones[q] || 0)}</td>`).join('')}
           ${comps.map(q => `<td class="${th} tabular-nums text-slate-700">${nTxt(a.mails[q] || 0)}</td>`).join('')}
           <td class="${th} tabular-nums font-extrabold text-slate-900">${tot || ''}</td>
           <td class="${th} tabular-nums">${dmt != null ? dmt : ''}</td>
-          <td class="${th} tabular-nums">${acw}</td>
+          <td class="${th} tabular-nums">${acw != null ? acwFmt(acw) : ''}</td>
         </tr>`;
       }
       html += `<tr class="border-t-2 border-slate-300 bg-slate-50 font-bold">
@@ -2305,7 +2306,7 @@ document.addEventListener('DOMContentLoaded', () => {
           ${comps.map(q => `<td class="${th} tabular-nums">${nTxt(totMail[q] || 0)}</td>`).join('')}
           <td class="${th} tabular-nums font-extrabold">${totAll || ''}</td>
           <td class="${th} tabular-nums">${dmtG != null ? dmtG : ''}</td>
-          <td class="${th} tabular-nums">${acwG}</td>
+          <td class="${th} tabular-nums">${acwG != null ? acwFmt(acwG) : ''}</td>
         </tr>`;
       html += '</tbody></table></div></div>';
     } else {
@@ -3900,6 +3901,6 @@ setInterval(alertsTick, 3000);
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="assiduite.js?v=37"></script>
 <script src="audit.js?v=8"></script>
-<script src="effisciency.js?v=10"></script>
+<script src="effisciency.js?v=11"></script>
 </body>
 </html>
