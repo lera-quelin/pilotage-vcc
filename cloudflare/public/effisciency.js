@@ -88,8 +88,7 @@
         }
         return due > 0 ? present / due : null;
       })(),
-      /* Absentéisme = même définition binaire que Check assiduité (MISSING /
-         shifts démarrés), iso avec l'onglet Assiduité. */
+      /* Compteurs binaires pour la carte « non connectés » de l'onglet Assiduité. */
       dueShifts: (() => { let n = 0; for (const d of ok) for (const r of (d.rows || [])) if (["ONTIME", "LATE", "MISSING", "EARLYOUT"].includes(r.connK)) n++; return n; })(),
       missingShifts: (() => { let n = 0; for (const d of ok) for (const r of (d.rows || [])) if (r.connK === "MISSING") n++; return n; })(),
       dmtSec: nTraites > 0 ? Math.round((inTalkMs + inWrapMs) / 1000 / nTraites) : null,
@@ -102,7 +101,7 @@
         pauseCafe: pc(sum("cafeMs"), sum("logNetMs")),
         retraitAutre: pc(sum("reunionMs") + sum("coachingMs") + sum("briefMs"), sum("logNetMs")),
         retraitGlobal: pc(sum("reunionMs") + sum("coachingMs") + sum("briefMs") + sum("cafeMs"), sum("logNetMs")),
-        absenteisme: (() => { let due = 0, miss = 0; for (const d of ok) for (const r of (d.rows || [])) { if (!["ONTIME", "LATE", "MISSING", "EARLYOUT"].includes(r.connK)) continue; due++; if (r.connK === "MISSING") miss++; } return due > 0 ? miss / due : null; })()
+        absenteisme: pc(sum("absMs"), sum("plannedMs"))
       },
       traitesPhone: sumQ("traitesPhone"),
       traitesMail: sumQ("traitesMail"),
@@ -500,7 +499,7 @@
       else if (m.key === "pauseCafe") sub = `${fmtDur(g.cafeMs)} / ${fmtDur(g.logNetMs)}`;
       else if (m.key === "retraitAutre") sub = `${fmtDur(g.reunionMs + g.coachingMs + g.briefMs)} / ${fmtDur(g.logNetMs)}`;
       else if (m.key === "retraitGlobal") sub = `${fmtDur(g.reunionMs + g.coachingMs + g.briefMs + g.cafeMs)} / ${fmtDur(g.logNetMs)}`;
-      else if (m.key === "absenteisme") sub = (g.dueShifts != null && g.dueShifts > 0) ? `${g.missingShifts}/${g.dueShifts} non connectés (shift démarré - définition Check assiduité)` : `${fmtDur(g.absMs)} / ${fmtDur(g.plannedMs)}`;
+      else if (m.key === "absenteisme") sub = `${fmtDur(g.absMs)} / ${fmtDur(g.plannedMs)}`;
       const col = v == null ? C.slate : m.color;
       return `<div class="eff-card">
         <div class="t"><svg viewBox="0 0 24 24" fill="none" stroke="${col}" stroke-width="2" stroke-linecap="round"><path d="${m.icon}"/></svg>${m.label}</div>

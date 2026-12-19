@@ -191,7 +191,8 @@ const MIN = 60000;
   /* 4. Global de journée : sommes + taux recalculés serveur */
   const g = day.global || {};
   check('Global : 4 agents, 1 absent', g.agents === 4 && g.absents === 1, JSON.stringify({ a: g.agents, abs: g.absents }));
-  check('Global absenteisme = binaire Check assiduité (1 MISSING / 4 shifts démarrés)', g.taux && Math.abs(g.taux.absenteisme - 1 / 4) < 1e-9 && g.dueShifts === 4 && g.missingShifts === 1, JSON.stringify({ t: g.taux && g.taux.absenteisme, due: g.dueShifts, miss: g.missingShifts }));
+  check('Global absenteisme = (retards 15 + déjeuner 30 + départ 120 + absence totale B 540)/2160', g.taux && Math.abs(g.taux.absenteisme - 705 / 2160) < 1e-9, g.taux && String(g.taux.absenteisme));
+  check('Global compteurs binaires (1 MISSING / 4 shifts démarrés)', g.dueShifts === 4 && g.missingShifts === 1, JSON.stringify({ due: g.dueShifts, miss: g.missingShifts }));
   check('Global adherencePct présent', g.adherencePct != null && g.adherencePct > 0 && g.adherencePct <= 1, String(g.adherencePct));
 
   /* 5. days=2 : journée sans Timelines → erreur explicite, pas de grille vide */

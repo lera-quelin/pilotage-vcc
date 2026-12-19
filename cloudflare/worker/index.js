@@ -664,10 +664,10 @@ function auEffGlobal(rows) {
     for (const n of Object.values(r.traitesMail || {})) nTraites += n || 0;
   }
   const pc = (num, den) => (den > 0 ? num / den : null);
-  /* Absentéisme global = même définition binaire que Check assiduité :
-     agents non connectés (MISSING) / agents dont le shift a démarré
-     (ONTIME+LATE+MISSING+EARLYOUT). Le rapport de durées absMs/plannedMs
-     donnait un taux différent de l'onglet Assiduité. */
+  /* Absentéisme global = Heures d'absences / Heures planifiées (retards +
+     dépassements déjeuner + départs anticipés + absence totale). Compteur
+     binaire également exposé (dueShifts/missingShifts) pour la carte
+     « non connectés » de l'onglet Assiduité. */
   const dueShifts = rows.filter(r => ["ONTIME", "LATE", "MISSING", "EARLYOUT"].includes(r.connK)).length;
   const missingShifts = rows.filter(r => r.connK === "MISSING").length;
   return {
@@ -687,7 +687,7 @@ function auEffGlobal(rows) {
       pauseCafe: pc(cafeMs, logNetMs),
       retraitAutre: pc(reunionMs + coachingMs + briefMs, logNetMs),
       retraitGlobal: pc(reunionMs + coachingMs + briefMs + cafeMs, logNetMs),
-      absenteisme: dueShifts > 0 ? missingShifts / dueShifts : null
+      absenteisme: pc(absMs, plannedMs)
     }
   };
 }
@@ -1061,7 +1061,10 @@ export default {
         try { const r = await hubFetch(env, "/state"); if (r.ok) { const st = await r.json(); const ags = Array.isArray(st.agents) ? st.agents : []; const LA = auBuildLAIndex(parsed.liste_active); liveStateOf = (rec) => { const laNice = rec.laNice || rec.nice; let a = ags.find(x => String(x.agentNumber) === String(laNice)); if (!a) { for (const ag of ags) { const res = auResolveNiceId(ag.name, LA); if (res && String(res) === String(laNice)) { a = ag; break; } } } if (!a) { const s = String(rec.name || ""); const pf = s.includes(",") ? s.split(",")[1].trim() : s.split(/\s+/)[0]; const fn = auNormName(pf); if (fn) a = ags.find(x => auNormName(auStateFirstname(x.name || "")) === fn); } return a ? { state: a.agentState || "", off: auIsOffline(a.agentState) } : null; }; } } catch (e) { /* état live indisponible */ }
       }
       const rows = auAssiduiteRows(parsed, d, agents, Date.now(), liveStateOf, src, tlErr);
-      return json({ date: d, tz: AUDIT_TZ, src, computed_at: Date.now(), rows }, 200, CORS);
+      /* Taux d'absentéisme en temps (Heures absences / Heures planifiées),
+         même moteur que /api/effisciency/compute - affiché iso sur les deux onglets. */
+      const kpi = auEffGlobal(auEffRows(parsed, d, agents, Date.now(), d === today ? liveStateOf : null));
+      return json({ date: d, tz: AUDIT_TZ, src, computed_at: Date.now(), rows, kpi: { absMs: kpi.absMs, plannedMs: kpi.plannedMs, absencePct: kpi.taux.absenteisme, dueShifts: kpi.dueShifts, missingShifts: kpi.missingShifts } }, 200, CORS);
     }
 
     // ─── Onglet Analyse effisciency : 7 taux WFM calculés serveur (affichage iso) ───

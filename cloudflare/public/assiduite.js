@@ -1548,7 +1548,7 @@ function fetchAssiduiteCompute(iso, force) {
       if (j && j.date === iso && Array.isArray(j.rows) && (j.src || j.date === todayISO(tzName()))) {
         const byKey = new Map();
         j.rows.forEach(row => { if (row && row.conn) { byKey.set(String(row.laNice || row.nice), row); byKey.set(String(row.nice), row); } });
-        ASRV.cache.set(iso, { rows: j.rows, byKey, failed: false, attempts: 0 });
+        ASRV.cache.set(iso, { rows: j.rows, byKey, kpi: j.kpi || null, failed: false, attempts: 0 });
       } else ASRV.cache.set(iso, { rows: null, byKey: null, failed: true, attempts: ((prev && prev.attempts) || 0) + 1, err: (j && j.error) || 'no_data' });
       paintSrv();
       if (iso === S.date) render();
@@ -1864,6 +1864,16 @@ function paintKpis(recs, iso) {
     const due = planned.filter(r => ['ONTIME', 'LATE', 'MISSING', 'EARLYOUT'].includes(r.conn.k)).length;
     const present = c('ONTIME') + c('LATE') + c('EARLYOUT');
     const rate = due ? Math.round(present / due * 100) : null;
+    /* Taux d'absentéisme = Heures absences / Heures planifiées (calcul serveur,
+       même moteur que l'onglet Analyse efficiency) ; repli binaire pendant
+       l'attente du calcul. */
+    const kpiAbs = (ASRV.cache.get(iso) || {}).kpi;
+    const hms = (ms) => { if (ms == null || !isFinite(ms) || ms < 0) return '-'; const t = Math.round(ms / 1000); return Math.floor(t / 3600) + ':' + pad(Math.floor((t % 3600) / 60)) + ':' + pad(t % 60); };
+    const absPct = kpiAbs && kpiAbs.absencePct != null ? (kpiAbs.absencePct * 100).toFixed(1).replace('.', ',') + ' %' : null;
+    const absMain = absPct != null ? absPct : (rate == null ? '-' : Math.round(c('MISSING') / due * 100) + '%');
+    const absSub = absPct != null
+      ? `${hms(kpiAbs.absMs)} absences / ${hms(kpiAbs.plannedMs)} planifiées · ${c('MISSING')}/${due} non connectés (shift démarré)`
+      : `${c('MISSING')}/${due} non connectés (shift démarré)`;
     const delays = planned.filter(r => r.conn.k === 'LATE').map(r => r.conn.delta);
     const avgLate = delays.length ? Math.round(delays.reduce((a, b) => a + b, 0) / delays.length) : 0;
     const cardC = (k, label, v, sub) => `<button class="as-kpi ${S.filters.conn.has(k) ? 'active' : ''}" data-facet="conn" data-val="${k}" style="--c:${CONN[k].color}"><span class="as-kpi-l">${label}</span><span class="as-kpi-v">${v}</span><span class="as-kpi-s">${sub || ''}</span></button>`;
@@ -1874,7 +1884,7 @@ function paintKpis(recs, iso) {
       ${cardC('UPCOMING', 'À venir', c('UPCOMING'), 'shift pas encore commencé')}
       ${cardC('EARLYOUT', 'Déconnectés avant fin de shift', c('EARLYOUT'), 'départ anticipé constaté')}
       <div class="as-kpi" style="--c:#175b69"><span class="as-kpi-l">Taux d'adhérence au planning</span><span class="as-kpi-v">${rate == null ? '-' : rate + '%'}</span><span class="as-kpi-s">${present}/${due} agents dont le shift a démarré</span></div>
-      <div class="as-kpi" style="--c:${CONN.MISSING.color}"><span class="as-kpi-l">Taux d'absentéisme</span><span class="as-kpi-v">${rate == null ? '-' : Math.round(c('MISSING') / due * 100) + '%'}</span><span class="as-kpi-s">${c('MISSING')}/${due} non connectés (shift démarré)</span></div>
+      <div class="as-kpi" style="--c:${CONN.MISSING.color}"><span class="as-kpi-l">Taux d'absentéisme</span><span class="as-kpi-v">${absMain}</span><span class="as-kpi-s">${absSub}</span></div>
     </div>`;
   }
   $('as-kpis').innerHTML = html;
