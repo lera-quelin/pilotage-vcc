@@ -889,6 +889,13 @@ const STATE_PRIORITY = {
 
 function statusPriority(s) { return STATE_PRIORITY[s] ?? 50; }
 function isOffline(s) { const t = (s || "").toLowerCase(); return t.includes("éconnexion") || t.includes("deconnexion") || t.includes("logged out") || t.includes("logout") || t === "offline"; }
+/* Déconnexion réelle au niveau agent : état d'agent OU présence (source API).
+   Un agent parti depuis des mois peut n'avoir qu'une durée (« 1mo 3w ») dans la
+   cellule état - sans ce test, il contourne « Masquer les déconnectés ». */
+function isAgentOffline(a) {
+  if (isOffline(a && a.agentState)) return true;
+  return !!(a && (a.presenceCategory === "LoggedOut" || a.presenceState === "Logged Out"));
+}
 function getStateStyle(s) { return STATE_STYLES[s] || { bg: "bg-slate-100 text-slate-700 border-slate-200", dot: "bg-slate-400" }; }
 function isNaState(s) { return (s || "").toUpperCase().includes("N/A"); }   // scrapé tel quel quand les widgets Vonage sont en retard
 /* Style de la présence par catégorie Vonage (Ready / Away / Extended Away / Logged Out) :
@@ -1003,7 +1010,7 @@ function filteredAgents() {
   const hideOffline = document.getElementById("hide-offline")?.checked;
   return STATE.agents.filter(a => {
     const s = a.agentState || "Unknown";
-    if (isOffline(s) && hideOffline && activeFilters.size === 0) return false;
+    if (isAgentOffline(a) && hideOffline && activeFilters.size === 0) return false;
     if (activeFilters.size === 0) return true;
     return activeFilters.has(s);
   }).sort((a, b) => {
@@ -1076,6 +1083,7 @@ function reserveByCompetency() {
   comps.forEach(c => { res[c] = { total: 0, by: {} }; });
   const unique = new Set();
   for (const a of STATE.agents) {
+    if (isAgentOffline(a)) continue;                     // déconnectés : jamais mobilisables
     if (!isReservable(a.agentState)) continue;
     const st = a.agentState || "Unknown";
     unique.add(a.name);
@@ -1243,7 +1251,7 @@ function render() {
     ? (Number(gm.currentlyWaiting) || 0)
     : STATE.queues.reduce((s,q) => s + (q.currentlyWaiting||0), 0);
   const kpisGeneral = [
-    { label:"Agents", value: STATE.agents.filter(a => !isOffline(a.agentState)).length, tone:"slate" },
+    { label:"Agents", value: STATE.agents.filter(a => !isAgentOffline(a)).length, tone:"slate" },
     { label:"Idle",   value: avail, tone:"emerald" },
     { label:"Busy",   value: busy, tone:"rose" },
     { label:"Backlog mail", value: wait, tone:"violet" },
@@ -1494,7 +1502,7 @@ function render() {
 
     const stateStyle = getStateStyle(a.agentState);
     const presenceStyle = getPresenceStyle(a);
-    const rowClass = isOffline(a.agentState) ? "opacity-40" : "";
+    const rowClass = isAgentOffline(a) ? "opacity-40" : "";
     
     return `<tr class="border-b border-slate-100 hover:bg-sky-50/50 transition ${rowClass}" onclick="openModal(${idx})">
       <td class="px-3 py-1.5 font-extrabold text-slate-900">
@@ -2789,7 +2797,7 @@ function renderCompetencies() {
     if (treatTotal) treatTotal.innerHTML = '';
     return;
   }
-  const liveAgents = STATE.agents.filter(a => !isOffline(a.agentState));
+  const liveAgents = STATE.agents.filter(a => !isAgentOffline(a));
   const totalEl = document.getElementById('comps-total-agents');
   if (totalEl) totalEl.textContent = `${liveAgents.length} agent(s) connect\u00e9(s)`;
 
