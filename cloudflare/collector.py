@@ -2137,6 +2137,49 @@ async def _repair_dmt_yesterday(items) -> None:
     finally:
         _DMT_REPAIR["running"] = False
 
+# ─── Backfill one-shot : cumuls mails Case-SF du 18/12 fournis manuellement par le
+# superviseur (l'archive de la journée est restée vide : mail_hist absent du
+# snapshot). Jamais d'écrasement : si des mails existent déjà dans l'archive, no-op.
+_MAIL_BACKFILL_DATE = "2026-12-18"
+_MAIL_BACKFILL_DATA = {
+    8: (37, 158, 101), 9: (55, 160, 103), 10: (73, 168, 110), 11: (78, 198, 140),
+    12: (82, 219, 161), 13: (86, 244, 185), 14: (82, 230, 230), 15: (65, 320, 260),
+    16: (53, 370, 310), 17: (74, 382, 321), 18: (92, 406, 345), 19: (82, 444, 383),
+    20: (46, 501, 440),
+}
+_MAIL_BACKFILL_FLAG = HERE / "flash_mail_backfill_done.json"
+
+async def _backfill_mail_hist_once() -> bool:
+    try:
+        if _MAIL_BACKFILL_FLAG.exists(): return True
+        async with httpx.AsyncClient(timeout=15) as c:
+            r = await c.get(f"{WORKER_URL}/day_arch", params={"kind": "flash", "dates": _MAIL_BACKFILL_DATE})
+            day = ((r.json() or {}).get("days") or {}).get(_MAIL_BACKFILL_DATE) if r.status_code == 200 else None
+        if not isinstance(day, dict) or not isinstance(day.get("creneaux"), list):
+            return False   # pas d'archive flash ce jour : retenté au prochain démarrage
+        mh = day.get("mail_hist") if isinstance(day.get("mail_hist"), dict) else {}
+        if (mh.get("buckets") or {}):
+            _MAIL_BACKFILL_FLAG.write_text(json.dumps({"date": _MAIL_BACKFILL_DATE, "skipped": "deja_rempli"}))
+            log.info("[MAIL-BACKFILL] %s : mails déjà présents dans l'archive, insertion ignorée", _MAIL_BACKFILL_DATE)
+            return True
+        day["mail_hist"] = {"day": _MAIL_BACKFILL_DATE,
+                            "buckets": {str(h): {"backlog": b, "recu": rc, "trait": tr} for h, (b, rc, tr) in _MAIL_BACKFILL_DATA.items()}}
+        ok = await push_day_arch("flash", _MAIL_BACKFILL_DATE, day)
+        if ok:
+            _MAIL_BACKFILL_FLAG.write_text(json.dumps({"date": _MAIL_BACKFILL_DATE, "inserted": True}))
+            log.info("[MAIL-BACKFILL] %s : %d créneaux mails insérés dans l'archive", _MAIL_BACKFILL_DATE, len(_MAIL_BACKFILL_DATA))
+            return True
+        log.warning("[MAIL-BACKFILL] %s : push KO (retenté)", _MAIL_BACKFILL_DATE)
+        return False
+    except Exception as e:
+        log.warning("[MAIL-BACKFILL] KO: %s", str(e)[:120])
+        return False
+
+async def _backfill_mail_hist_retry() -> None:
+    for _ in range(10):
+        if await _backfill_mail_hist_once(): return
+        await asyncio.sleep(60)
+
 async def fetch_timelines(page, force=False):
     """Identique pilot.py /agent_timelines : chronologies de TOUS les agents du dashboard.
     Filtre LoggedOut sauf entre périodes de travail · pauses (Away ≠ Connexion) en jaune.
@@ -3213,6 +3256,7 @@ async def main():
     """Boucle externe : si la frame est irrécupérable, on ferme tout et on repart du login."""
     start_time = time.time(); restarts = 0
     ws_task = asyncio.create_task(cmd_ws_loop())
+    asyncio.create_task(_backfill_mail_hist_retry())
     while time.time() - start_time < MAX_RUNTIME_S:
         try:
             await run_session(start_time, restore=(restarts == 0))
