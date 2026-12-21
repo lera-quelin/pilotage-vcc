@@ -204,13 +204,34 @@ function auRealSegs(entry, d0, d1, max) {
   if (!work.length) return [];
   const fw = Math.min(...work.map(x => x[0])), lw = Math.max(...work.map(x => x[1]));
   for (let i = evs.length - 1; i >= 0; i--) { const x = evs[i]; if (x[2].lo && !(x[0] < lw && x[1] > fw)) evs.splice(i, 1); }
+  /* Chronologie SÉQUENTIELLE (jamais de chevauchement) : Vonage envoie l'état de fond
+     (« Ready », « Connexion », pause…) ET les contacts (appels, mails, wrap-up) comme
+     événements simultanés - un « Ready » de 13:00 à 14:03 recouvre donc tous les appels
+     de la période. Balayage : à chaque instant on ne garde qu'UNE activité, par priorité
+     contact (appel / mail / wrap-up) > état de fond > déconnexion ; à priorité égale,
+     la plus récemment démarrée. Les trous < 10 s entre deux activités sont ignorés. */
+  const prio = (e) => e.lo ? 0 : ((e.m || /appel|call|wrap|mail|chat|traitement|case/i.test(e.l || "")) ? 3 : 1);
+  const cuts = [...new Set(evs.flatMap(x => [x[0], x[1]]))].sort((x, y) => x - y);
+  const pieces = [];
+  let active = [], nxt = 0;
+  for (let k = 0; k < cuts.length - 1; k++) {
+    const t0 = cuts[k], t1 = cuts[k + 1];
+    while (nxt < evs.length && evs[nxt][0] <= t0) active.push(evs[nxt++]);
+    active = active.filter(x => x[1] > t0);
+    if (!active.length) continue;
+    let best = active[0];
+    for (const x of active) { const px = prio(x[2]), pb = prio(best[2]); if (px > pb || (px === pb && x[0] > best[0])) best = x; }
+    const last = pieces[pieces.length - 1];
+    if (last && last.ev === best && last.b === t0) last.b = t1; else pieces.push({ a: t0, b: t1, ev: best });
+  }
   const out = [];
-  for (const [a, b, e] of evs) {
-    const p = out[out.length - 1];
+  for (const { a, b, ev } of pieces) {
+    if (b - a < 10000) continue;
+    const e = ev[2], p = out[out.length - 1];
     const l = e.l || (e.lo ? "Déconnecté" : "");
     if (p && p.l === l && p.lo === !!e.lo && (p.m || "") === (e.m || "") && (p.dir || "") === (e.dir || "") && a - p._e <= 120000) { p._e = b; continue; }
     out.push({ _e: b, l, p: !!e.p, lo: !!e.lo, c: e.c || "", m: e.m || "", dir: e.dir || "", s: a });
-    if (out.length >= (max || 120)) break;
+    if (out.length >= (max || 300)) break;
   }
   return out.map(x => ({ s: auFmtTime(x.s), e: auFmtTime(x._e), l: x.l, p: x.p, lo: x.lo, c: x.c, m: x.m, dir: x.dir }));
 }
