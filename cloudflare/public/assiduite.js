@@ -1342,6 +1342,29 @@ function profilFirstname(name) {
    'KantoNom' → 'kantonom', 'ANICIA BRIGITTE' → 'aniciciabrigitte' */
 const normName = (s) => norm(s).replace(/\s+/g, '');
 
+/* Garde anti-collision prénom (parité avec la garde serveur byFirst) : un
+   prénom porté par plusieurs personnes de la Liste Active (ex. deux « Lucie »)
+   ne doit jamais servir de clé de fallback Timelines/état live - l'une héritait
+   des événements et de l'état de l'autre (EARLYOUT fantôme). Inconnu = refusé,
+   même règle que le serveur. */
+const laFirstNameAmbiguous = (() => {
+  let cache = null;
+  return (fn) => {
+    if (!fn) return true;
+    if (!cache) {
+      cache = new Map();
+      for (const v of Object.values(LISTE_ACTIVE_AGENTS || {})) {
+        for (const tok of laToks(String((v && v.n) || ''))) {
+          if (tok.length < 3) continue;
+          cache.set(tok, (cache.get(tok) || 0) + 1);
+        }
+      }
+    }
+    const c = cache.get(fn);
+    return c == null || c > 1;
+  };
+})();
+
 function syncTimelines() {
   const T = (typeof STATE !== 'undefined') ? STATE.agent_timelines : null;
   // Correction : le collector pousse api_error (pas error). On l'accepte comme
@@ -1381,7 +1404,7 @@ function syncTimelines() {
       if (wd && !wdMap.has(String(wd))) wdMap.set(String(wd), entry);
       // Index tertiaire : prénom normalisé (ex. "emma") pour fallback
       const fn = normName(stateFirstname(a.name || ''));
-      if (fn && !nameMap.has(fn)) nameMap.set(fn, entry);
+      if (fn && !laFirstNameAmbiguous(fn) && !nameMap.has(fn)) nameMap.set(fn, entry);
     }
   }
   S.tl.map = map;
@@ -1409,7 +1432,7 @@ function tlLookupForRec(rec) {
     if (S.tl.wdMap && S.tl.wdMap.has(la)) return S.tl.wdMap.get(la);
   }
   const fn = normName(profilFirstname(rec.name || ''));
-  if (fn && S.tl.nameMap && S.tl.nameMap.has(fn)) return S.tl.nameMap.get(fn);
+  if (fn && !laFirstNameAmbiguous(fn) && S.tl.nameMap && S.tl.nameMap.has(fn)) return S.tl.nameMap.get(fn);
   return null;
 }
 
@@ -1431,7 +1454,7 @@ function liveState(nice) {
     // Fallback ultime par prénom normalisé
     if (!a && arguments[1]) {
       const fn = normName(profilFirstname(arguments[1]));
-      if (fn) a = (STATE.agents || []).find(x => normName(stateFirstname(x.name || '')) === fn);
+      if (fn && !laFirstNameAmbiguous(fn)) a = (STATE.agents || []).find(x => normName(stateFirstname(x.name || '')) === fn);
     }
   if (!a) return null;
   return { state: a.agentState || '', off: typeof isOffline === 'function' ? isOffline(a.agentState) : false };
@@ -2063,7 +2086,7 @@ function paintCover(list, iso) {
   const actual = slots.map(m => {
     const mid = toAbs(iso, m + 15, tz);
     if (!showAct || mid > now) return null;
-    let n = 0; S.tl.map.forEach((t, id) => { if (list.some(r => String(r.wd || r.nice) === id || (r.name && normName(profilFirstname(r.name)) === normName(stateFirstname(t.name || '')))) && t.ivs.some(iv => iv[0] <= mid && iv[1] > mid)) n++; });
+    let n = 0; for (const r of list) { const t = tlLookupForRec(r); if (t && t.ivs.some(iv => iv[0] <= mid && iv[1] > mid)) n++; }
     return n;
   });
   const max = Math.max(1, ...planned, ...actual.filter(x => x != null));
