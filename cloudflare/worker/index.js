@@ -145,8 +145,13 @@ function auTlIndex(agents, LA) {
     byId.set(String(a.agentId), entry);
     const wd = auResolveNiceId(a.name, LA);
     if (wd && !byWd.has(String(wd))) byWd.set(String(wd), entry);
+    /* Repli par prénom : indexé seulement si le prénom désigne UNE seule
+       personne de la Liste Active (byFirst[k] = null si le token est ambigu).
+       Deux agents partageant le même prénom (deux « Lucie ») ne doivent jamais
+       se partager la même Timelines : l'une héritait des événements de l'autre
+       (EARLYOUT fantôme alors qu'elle n'était pas connectée). */
     const fn = auNormName(auStateFirstname(a.name || ""));
-    if (fn && !byFn.has(fn)) byFn.set(fn, entry);
+    if (fn && LA.byFirst && LA.byFirst[fn] !== null && LA.byFirst[fn] !== undefined && !byFn.has(fn)) byFn.set(fn, entry);
   }
   return { byId, byWd, byFn };
 }
@@ -231,6 +236,20 @@ function auAuditRecs(parsed, iso) {
 function auProdEndAbs(rec, iso) {
   const prodEnds = (rec.segs || []).filter(s => s.fam === "PROD" && s.e != null).map(s => auDayAbs(iso, s.e));
   return prodEnds.length ? Math.max(...prodEnds) : (rec.shiftE != null ? auDayAbs(iso, rec.shiftE) : null);
+}
+/* liveStateOf : état live d'une ligne planning depuis /state (comptes Vonage).
+   Appariement : agentNumber = Nice ID, sinon nom Vonage résolu dans la Liste
+   Active, sinon prénom - ce dernier refusé si ambigu dans la Liste Active
+   (byFirst[k] = null) : deux agents partageant le même prénom ne doivent jamais
+   hériter de l'état live l'un de l'autre. */
+function auLiveStateOfFn(ags, LA) {
+  return (rec) => {
+    const laNice = rec.laNice || rec.nice;
+    let a = ags.find(x => String(x.agentNumber) === String(laNice));
+    if (!a) { for (const ag of ags) { const res = auResolveNiceId(ag.name, LA); if (res && String(res) === String(laNice)) { a = ag; break; } } }
+    if (!a) { const s = String(rec.name || ""); const pf = s.includes(",") ? s.split(",")[1].trim() : s.split(/\s+/)[0]; const fn = auNormName(pf); if (fn && LA.byFirst && LA.byFirst[fn] !== null && LA.byFirst[fn] !== undefined) a = ags.find(x => auNormName(auStateFirstname(x.name || "")) === fn); }
+    return a ? { state: a.agentState || "", off: auIsOffline(a.agentState) } : null;
+  };
 }
 /* Statut de connexion (port connStatus) - horloge serveur, tolérance 0 fixe */
 function auConnStatus(r, iso, idx, LA, now, liveStateOf) {
@@ -1014,7 +1033,7 @@ export default {
       if (!agents) return json({ error: "no_timelines_for_date", date: d, live_window: isLive }, 404, CORS);
       let liveStateOf = null;
       if (src === "live") {
-        try { const r = await hubFetch(env, "/state"); if (r.ok) { const st = await r.json(); const ags = Array.isArray(st.agents) ? st.agents : []; const LA = auBuildLAIndex(parsed.liste_active); liveStateOf = (rec) => { const laNice = rec.laNice || rec.nice; let a = ags.find(x => String(x.agentNumber) === String(laNice)); if (!a) { for (const ag of ags) { const res = auResolveNiceId(ag.name, LA); if (res && String(res) === String(laNice)) { a = ag; break; } } } if (!a) { const s = String(rec.name || ""); const pf = s.includes(",") ? s.split(",")[1].trim() : s.split(/\s+/)[0]; const fn = auNormName(pf); if (fn) a = ags.find(x => auNormName(auStateFirstname(x.name || "")) === fn); } return a ? { state: a.agentState || "", off: auIsOffline(a.agentState) } : null; }; } } catch (e) { /* état live indisponible : EARLYOUT sans ce raffinement */ }
+        try { const r = await hubFetch(env, "/state"); if (r.ok) { const st = await r.json(); const ags = Array.isArray(st.agents) ? st.agents : []; const LA = auBuildLAIndex(parsed.liste_active); liveStateOf = auLiveStateOfFn(ags, LA); } } catch (e) { /* état live indisponible : EARLYOUT sans ce raffinement */ }
       }
       const result = auComputeDetections(parsed, d, agents, Date.now(), liveStateOf);
       return json({ date: d, tz: AUDIT_TZ, src, computed_at: Date.now(), ...result }, 200, CORS);
@@ -1081,7 +1100,7 @@ export default {
       if (!agents) return json({ error: "no_timelines_for_date", date: d, live_window: isLive }, 404, CORS);
       let liveStateOf = null;
       if (d === today) {
-        try { const r = await hubFetch(env, "/state"); if (r.ok) { const st = await r.json(); const ags = Array.isArray(st.agents) ? st.agents : []; const LA = auBuildLAIndex(parsed.liste_active); liveStateOf = (rec) => { const laNice = rec.laNice || rec.nice; let a = ags.find(x => String(x.agentNumber) === String(laNice)); if (!a) { for (const ag of ags) { const res = auResolveNiceId(ag.name, LA); if (res && String(res) === String(laNice)) { a = ag; break; } } } if (!a) { const s = String(rec.name || ""); const pf = s.includes(",") ? s.split(",")[1].trim() : s.split(/\s+/)[0]; const fn = auNormName(pf); if (fn) a = ags.find(x => auNormName(auStateFirstname(x.name || "")) === fn); } return a ? { state: a.agentState || "", off: auIsOffline(a.agentState) } : null; }; } } catch (e) { /* état live indisponible */ }
+        try { const r = await hubFetch(env, "/state"); if (r.ok) { const st = await r.json(); const ags = Array.isArray(st.agents) ? st.agents : []; const LA = auBuildLAIndex(parsed.liste_active); liveStateOf = auLiveStateOfFn(ags, LA); } } catch (e) { /* état live indisponible */ }
       }
       const rows = auAssiduiteRows(parsed, d, agents, Date.now(), liveStateOf, src, tlErr);
       /* Taux d'absentéisme en temps (Heures absences / Heures planifiées),
@@ -1127,7 +1146,7 @@ export default {
       }
       let liveStateOf = null;
       if (liveAgents && dates.includes(today)) {
-        try { const r = await hubFetch(env, "/state"); if (r.ok) { const st = await r.json(); const ags = Array.isArray(st.agents) ? st.agents : []; const LA = auBuildLAIndex(parsed.liste_active); liveStateOf = (rec) => { const laNice = rec.laNice || rec.nice; let a = ags.find(x => String(x.agentNumber) === String(laNice)); if (!a) { for (const ag of ags) { const res = auResolveNiceId(ag.name, LA); if (res && String(res) === String(laNice)) { a = ag; break; } } } if (!a) { const s = String(rec.name || ""); const pf = s.includes(",") ? s.split(",")[1].trim() : s.split(/\s+/)[0]; const fn = auNormName(pf); if (fn) a = ags.find(x => auNormName(auStateFirstname(x.name || "")) === fn); } return a ? { state: a.agentState || "", off: auIsOffline(a.agentState) } : null; }; } } catch (e) { /* état live indisponible */ }
+        try { const r = await hubFetch(env, "/state"); if (r.ok) { const st = await r.json(); const ags = Array.isArray(st.agents) ? st.agents : []; const LA = auBuildLAIndex(parsed.liste_active); liveStateOf = auLiveStateOfFn(ags, LA); } } catch (e) { /* état live indisponible */ }
       }
       const series = [];
       for (const x of dates) {
