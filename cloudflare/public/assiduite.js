@@ -2086,7 +2086,7 @@ function paintCover(list, iso) {
   const actual = slots.map(m => {
     const mid = toAbs(iso, m + 15, tz);
     if (!showAct || mid > now) return null;
-    let n = 0; S.tl.map.forEach((t, id) => { if (list.some(r => String(r.wd || r.nice) === id || (r.name && normName(profilFirstname(r.name)) === normName(stateFirstname(t.name || '')))) && t.ivs.some(iv => iv[0] <= mid && iv[1] > mid)) n++; });
+    let n = 0; for (const r of list) { const t = tlLookupForRec(r); if (t && t.ivs.some(iv => iv[0] <= mid && iv[1] > mid)) n++; }
     return n;
   });
   const max = Math.max(1, ...planned, ...actual.filter(x => x != null));
