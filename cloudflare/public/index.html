@@ -1935,6 +1935,22 @@ function fmtTime(iso) {
   try { return new Date(iso).toLocaleTimeString('fr-FR', {hour:'2-digit',minute:'2-digit'}); }
   catch(e) { return iso; }
 }
+/* Heure exacte de début d'activité en HH:MM:SS (onglet Timelines). */
+function fmtTimeSec(iso) {
+  if (!iso) return '-';
+  try { return new Date(iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }); }
+  catch (e) { return iso; }
+}
+/* Durée exacte : les durées Vonage sont en millisecondes. fmtMs tronque (0,4 s → « 0s », 1,9 s → « 1s »,
+   « 1h 20m » sans secondes) : ici une décimale sous 10 s et les secondes toujours affichées. */
+function fmtDurExact(ms) {
+  if (ms == null || isNaN(ms) || ms < 0) return '-';
+  if (ms < 10000) return (Math.round(ms / 100) / 10).toString().replace('.', ',') + 's';
+  const s = Math.round(ms / 1000), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+  if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m ${String(r).padStart(2, '0')}s`;
+  if (m > 0) return `${m}m ${String(r).padStart(2, '0')}s`;
+  return `${r}s`;
+}
 function qsColor(v) { return v==null?'text-slate-400':v>=80?'text-emerald-600':v>=60?'text-amber-600':'text-rose-600'; }
 function zero(v) { return v===0?'<span class="text-slate-300">0</span>':v; }
 
@@ -2228,18 +2244,24 @@ function renderTimelines(data, banner) {
       const c = TL_COLORS[ev.c] || TL_COLORS.slate;
       const dur_s = Math.max(1, Math.round((ev.d||0)/1000));
       const w = Math.min(200, Math.max(2, dur_s / 10));  // 1px par 10s, max 200px
-      const title = `${fmtTime(ev.s)} - ${ev.l} (${fmtMs(ev.d)})`;
+      const title = `${fmtTimeSec(ev.s)} - ${ev.l} (${fmtDurExact(ev.d)})`;
       return `<div class="${c.bg} rounded-sm inline-block flex-shrink-0" style="width:${w}px;height:14px" title="${ev.p?'⏸ ':''}${title}"></div>`;
     }).join('');
     // Tableau détaillé repliable
+    /* Dernière activité du jour en cours : Vonage la publie avec une durée 0 tant qu'elle n'est pas
+       terminée (jamais 0 sur une activité terminée) - on affiche le temps écoulé depuis son début. */
+    const lastEv = tl.reduce((m, e) => (!m || Date.parse(e.s) > Date.parse(m.s)) ? e : m, null);
+    const liveDay = TL_DATE === new Date().toLocaleDateString('sv-SE');
     const detailRows = tl.map(ev => {
+      const ongoing = liveDay && ev === lastEv && !(ev.d > 0);
+      const durTxt = ongoing ? '⏱ ' + fmtDurExact(Date.now() - Date.parse(ev.s)) : fmtDurExact(ev.d);
       const c = TL_COLORS[ev.c] || TL_COLORS.slate;
       const bg = ev.p ? 'bg-amber-50 border-l-4 border-amber-400' : ev.lo ? 'bg-slate-50 border-l-4 border-slate-300' : '';
       const icon = ev.p ? '⏸' : ev.m === 'Phone' ? '📞' : ev.m === 'Case-SF' ? '✉' : ev.lo ? '⚪' : '';
       return `<tr class="${bg} border-b border-slate-50">
-        <td class="px-1.5 py-0.5 text-[9px] text-slate-500 whitespace-nowrap">${fmtTime(ev.s)}</td>
+        <td class="px-1.5 py-0.5 text-[9px] text-slate-500 whitespace-nowrap tabular-nums">${fmtTimeSec(ev.s)}</td>
         <td class="px-1.5 py-0.5 text-[9px] ${c.text} font-bold whitespace-nowrap">${icon} ${ev.l}</td>
-        <td class="px-1.5 py-0.5 text-center text-[9px] font-bold text-slate-600">${fmtMs(ev.d)}</td>
+        <td class="px-1.5 py-0.5 text-center text-[9px] font-bold text-slate-600 tabular-nums"${ongoing ? ' title="Activité en cours : temps écoulé depuis son début"' : ''}>${durTxt}</td>
         <td class="px-1.5 py-0.5 text-center text-[8px] text-slate-400">${ev.dir === 'Outbound' ? 'Out' : ev.dir === 'Inbound' ? 'In' : ''}</td>
       </tr>`;
     }).join('');
