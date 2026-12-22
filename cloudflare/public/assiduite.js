@@ -1670,54 +1670,64 @@ const cbadge = (k, txt) => { const C = CONN[k] || CONN.NA; return `<span class="
 function buildShell() {
   const root = $('as-root'); if (!root || S.built) return;
   root.innerHTML = `
-  <div class="as-card">
+  <div class="as-card as-card-top">
     <div class="as-toolbar">
+      <div class="as-title-blk">
+        <span class="as-title">Check assiduité</span>
+      </div>
       <div class="as-datenav">
-        <button class="as-btn" data-act="prev" title="Jour précédent">◀</button>
-        <input id="as-date" type="date" class="as-input" />
-        <button class="as-btn" data-act="next" title="Jour suivant">▶</button>
+        <button class="as-btn as-btn-ico" data-act="prev" title="Jour précédent" aria-label="Jour précédent"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg></button>
+        <input id="as-date" type="date" class="as-input as-mono" />
+        <button class="as-btn as-btn-ico" data-act="next" title="Jour suivant" aria-label="Jour suivant"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></button>
         <button class="as-btn as-btn-dark" data-act="today">Aujourd'hui</button>
       </div>
       <div id="as-datelabel" class="as-datelabel"></div>
-      <span id="as-srv" style="display:inline-flex;align-items:center;gap:.35rem;font-size:10.5px;font-weight:700;color:var(--muted,#64748b);white-space:nowrap"><span style="width:8px;height:8px;border-radius:50%;background:#94a3b8;display:inline-block"></span>Statuts serveur…</span>
+      <span id="as-srv" class="as-srv-inline"><span style="background:#94a3b8"></span>Statuts serveur…</span>
       <div class="flex-1"></div>
-      <label class="as-lbl">Fuseau du planning
+      <label class="as-lbl">Fuseau
         <select id="as-tz" class="as-input"><option value="paris">Paris</option><option value="mada">Madagascar</option></select></label>
-      <button class="as-btn" data-act="export">⬇ Export CSV</button>
+      <button class="as-btn as-btn-exp" data-act="export"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Export CSV</button>
     </div>
     <div id="as-strip" class="as-strip"></div>
     <div id="as-status" class="as-status"></div>
   </div>
   <div id="as-kpis"></div>
-  <div id="as-dist" class="as-card"></div>
-  <div id="as-staffing" class="as-card"></div>
+  <div class="as-bento">
+    <div id="as-dist" class="as-card as-s5"></div>
+    <div id="as-staffing" class="as-card as-s7"></div>
+    <div id="as-cover" class="as-card as-s12"></div>
+  </div>
   <div class="as-card">
     <div class="as-filterhead">
-      <div class="as-h">Filtres</div>
-      <input id="as-q" class="as-input as-search" placeholder="🔎 Nom, Nice ID, Workday ID…" />
-      <label class="as-lbl2">Début de shift entre <input id="as-from" type="time" class="as-input" /> et <input id="as-to" type="time" class="as-input" /></label>
+      <div class="as-search-wrap">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input id="as-q" class="as-input as-search" placeholder="Nom, Nice ID, Workday ID…" />
+      </div>
+      <label class="as-lbl2">Shift entre <input id="as-from" type="time" class="as-input as-mono" /> et <input id="as-to" type="time" class="as-input as-mono" /></label>
       <label class="as-check"><input id="as-flagged" type="checkbox" /> Anomalies seulement</label>
       <div class="flex-1"></div>
       <span id="as-fcount" class="as-pill-count"></span>
-      <button class="as-btn" data-act="clear">✕ Réinitialiser</button>
+      <button class="as-btn" data-act="togglefacets" id="as-facets-btn">Facettes</button>
+      <button class="as-btn" data-act="clear"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>Réinitialiser</button>
     </div>
-    <div id="as-facets" class="as-facets"></div>
+    <div id="as-qa"></div>
+    <div id="as-facets-wrap" class="as-facets-wrap">
+      <div id="as-facets" class="as-facets"></div>
+    </div>
   </div>
-  <div id="as-cover" class="as-card"></div>
   <div class="as-card">
     <div class="as-viewhead">
       <div class="as-tabs" id="as-views">
-        <button data-view="table">▤ Tableau</button>
-        <button data-view="gantt">▭ Grille horaire</button>
-        <button data-view="groups">▦ Par catégorie</button>
-        <button data-view="lunch">◷ Dej par créneau</button>
+        <button data-view="table"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="3" x2="9" y2="21"/></svg>Tableau</button>
+        <button data-view="gantt"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="14" y2="6"/><line x1="8" y1="12" x2="20" y2="12"/><line x1="6" y1="18" x2="16" y2="18"/></svg>Grille horaire</button>
+        <button data-view="groups"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>Par catégorie</button>
+        <button data-view="lunch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>Dej par créneau</button>
       </div>
       <div class="flex-1"></div>
       <span id="as-count" class="as-h2"></span>
     </div>
     <div id="as-main"></div>
-  </div>
-  <div id="as-qa" class="as-card"></div>`;
+  </div>`;
   const tzSel = $('as-tz');
   if (tzSel) tzSel.value = S.cfg.tz;   // défaut Madagascar (DEFAULT_CFG.tz) : le navigateur affichait sinon la 1re option (Paris)
   bind();
@@ -1770,6 +1780,11 @@ function action(a) {
   if (a === 'today') return setDate(todayISO(tzName()));
   if (a === 'export') return exportCSV();
   if (a === 'asretry') { ASRV.cache.delete(S.date); paintSrv(); render(); return fetchAssiduiteCompute(S.date, true); }
+  if (a === 'togglefacets') {
+    const fw = $('as-facets-wrap');
+    if (fw) fw.classList.toggle('hidden');
+    return;
+  }
   if (a === 'clear') { Object.keys(S.filters).forEach(k => { const v = S.filters[k]; if (v instanceof Set) v.clear(); else if (typeof v === 'boolean') S.filters[k] = false; else S.filters[k] = ''; }); ['as-q', 'as-from', 'as-to'].forEach(i => $(i).value = ''); $('as-flagged').checked = false; return render(); }
 }
 function applyQuick(chip) {
@@ -1796,23 +1811,23 @@ function paintStatus() {
   const el = $('as-status'); if (!el) return;
   const mk = monthKeyOf(S.date), src = S.src.get(mk) || {}, plan = S.plans.get(mk);
   const parts = [];
-  if (S.loading.has(mk)) parts.push(`<span class="as-chip as-chip-info"><span class="spin">↻</span> Chargement des fichiers ${mk}…</span>`);
-  if (src.horaire) parts.push(`<span class="as-chip as-chip-ok" title="${esc(src.horaire.from)} · ${new Date(src.horaire.at).toLocaleTimeString('fr-FR')}">📅 ${esc(src.horaire.name)} · ${src.horaire.rows} lignes</span>`);
-  if (src.profil) parts.push(`<span class="as-chip as-chip-ok">👥 ${esc(src.profil.name)} · ${src.profil.rows} agents</span>`);
-  else if (profilFor(mk)) parts.push(`<span class="as-chip as-chip-ok">👥 Profil importé · ${profilFor(mk).size} agents</span>`);
-  else if (plan) parts.push(`<span class="as-chip as-chip-warn">👥 Profil agent absent - effectif déduit du planning</span>`);
-  if (src.error) parts.push(`<span class="as-chip as-chip-err">⚠ ${esc(src.error)}</span>`);
+  if (S.loading.has(mk)) parts.push(`<span class="as-chip as-chip-info"><span class="spin">↻</span> Chargement ${mk}…</span>`);
+  if (src.horaire) parts.push(`<span class="as-chip as-chip-ok" title="${esc(src.horaire.from)} · ${new Date(src.horaire.at).toLocaleTimeString('fr-FR')}">Horaire : ${esc(src.horaire.name)} (${src.horaire.rows} lignes)</span>`);
+  if (src.profil) parts.push(`<span class="as-chip as-chip-ok">Profil : ${esc(src.profil.name)} (${src.profil.rows} agents)</span>`);
+  else if (profilFor(mk)) parts.push(`<span class="as-chip as-chip-ok">Profil importé (${profilFor(mk).size} agents)</span>`);
+  else if (plan) parts.push(`<span class="as-chip as-chip-warn">Profil absent — effectif déduit du planning</span>`);
+  if (src.error) parts.push(`<span class="as-chip as-chip-err">${esc(src.error)}</span>`);
   const today = S.date === todayISO(tzName());
   if (today) {
-    if (!S.tl.ok) parts.push(`<span class="as-chip as-chip-warn">⏱ Timelines indisponibles : ${esc(S.tl.err || 'en attente du collector')} - comparaison de connexion désactivée</span>`);
-    else if (S.tl.age != null && S.tl.age > 600) parts.push(`<span class="as-chip as-chip-warn">⏱ Timelines anciennes (${Math.round(S.tl.age / 60)} min) - vérifier le collector</span>`);
-    else parts.push(`<span class="as-chip as-chip-ok">⏱ Timelines live · ${S.tl.map.size} agents connectés aujourd'hui</span>`);
+    if (!S.tl.ok) parts.push(`<span class="as-chip as-chip-warn">Timelines indisponibles : ${esc(S.tl.err || 'en attente du collector')}</span>`);
+    else if (S.tl.age != null && S.tl.age > 600) parts.push(`<span class="as-chip as-chip-warn">Timelines anciennes (${Math.round(S.tl.age / 60)} min)</span>`);
+    else parts.push(`<span class="as-chip as-chip-ok">Timelines live · ${S.tl.map.size} connectés</span>`);
   } else {
     const c = ASRV.cache.get(S.date);
-    if (c && c.failed && (c.attempts || 0) >= ASRV_MAX_ATTEMPTS) parts.push(`<span class="as-chip as-chip-err" title="Le collector n'a pas pu récupérer les Timelines de cette date - cliquez sur « Données serveur indisponibles » pour relancer">⚠ Connexions : données serveur indisponibles</span>`);
-    else parts.push(c && c.byKey ? `<span class="as-chip as-chip-ok">⏱ Connexions : calcul serveur (iso)</span>` : `<span class="as-chip as-chip-warn" title="Calcul serveur en cours - aucun calcul local, les chiffres s'afficheront dès l'arrivée des données"><span class="as-srvwait-dot"></span> <span class="wait-spin" style="width:9px;height:9px;border-width:2px;vertical-align:middle;display:inline-block"></span></span>`);
+    if (c && c.failed && (c.attempts || 0) >= ASRV_MAX_ATTEMPTS) parts.push(`<span class="as-chip as-chip-err" title="Le collector n'a pas pu récupérer les Timelines de cette date - cliquez sur « Données serveur indisponibles » pour relancer">Connexions : données serveur indisponibles</span>`);
+    else parts.push(c && c.byKey ? `<span class="as-chip as-chip-ok">Connexions : calcul serveur (iso)</span>` : `<span class="as-chip as-chip-warn" title="Calcul serveur en cours - aucun calcul local, les chiffres s'afficheront dès l'arrivée des données"><span class="as-srvwait-dot"></span> <span class="wait-spin" style="width:9px;height:9px;border-width:2px;vertical-align:middle;display:inline-block"></span></span>`);
   }
-  if (plan && plan.shift) parts.push(`<span class="as-chip as-chip-muted">Colonnes décalées de ${plan.shift} détectées</span>`);
+  if (plan && plan.shift) parts.push(`<span class="as-chip as-chip-muted">Colonnes décalées de ${plan.shift}</span>`);
   el.innerHTML = parts.join('');
 }
 function qualityHtml(recs) {
@@ -1828,7 +1843,7 @@ function qualityHtml(recs) {
   if (noPlan.length) items.push(`<b>${noPlan.length} agent(s) du Profil sans ligne de planning ce jour</b>`);
   if (plan.dup) items.push(`${plan.dup} ligne(s) en double ignorée(s)`);
   if (!items.length) return '';
-  return `<details class="as-quality"><summary>🔍 Contrôles qualité des données (${items.length})</summary><ul>${items.map(i => `<li>${i}</li>`).join('')}</ul></details>`;
+  return `<details class="as-quality"><summary>Contrôles qualité des données (${items.length})</summary><ul>${items.map(i => `<li>${i}</li>`).join('')}</ul></details>`;
 }
 
 /* ── Bandeau des jours autour de la date ── */
@@ -1965,43 +1980,53 @@ function paintStaffing(recs, iso) {
   prod.forEach(r => { const l = lotOf(r); (map.get(l) || map.set(l, []).get(l)).push(r); });
   const ORDER = ['LOT 1', 'LOT 1 & LOT 2', 'LOT 3 - Acte', 'LOT 3 - Heure', 'LOT 4', 'LOT UNIQUE', 'HELPER'];
   const keys = [...map.keys()].sort((a, b) => ((ORDER.indexOf(a) + 1 || 99) - (ORDER.indexOf(b) + 1 || 99)) || a.localeCompare(b));
-  const cell = (lot, col, v, bold) => `<td${v > 0 ? ` data-staff="${esc(lot)}|${col}" title="Voir les agents"` : ''}>${bold ? `<b>${v}</b>` : v}</td>`;
-  const row = (label, s, cls) => `<tr${cls ? ` class="${cls}"` : ''}><th>${esc(label)}</th>${cell(label, 'plan', s.plan, true)}${cell(label, 'pres', s.pres)}${cell(label, 'late', s.late)}${cell(label, 'abs', s.abs)}</tr>`;
+  const DC = { pres: '#10b981', late: '#f59e0b', abs: '#f43f5e' };
+  const cell = (lot, col, v, bold, color) => `<td${v > 0 ? ` data-staff="${esc(lot)}|${col}" title="Voir les agents"` : ''}${color && v > 0 ? ` style="color:${color};font-weight:700"` : ''}>${bold ? `<b>${v}</b>` : v}</td>`;
+  const barCell = (s) => {
+    const den = s.plan || 1;
+    const pP = (s.pres / den * 100).toFixed(1), pL = (s.late / den * 100).toFixed(1), pA = (s.abs / den * 100).toFixed(1);
+    const rate = s.plan ? Math.round((s.pres + s.late) / s.plan * 100) : 0;
+    return `<td><div style="display:flex;align-items:center;gap:6px;justify-content:flex-end"><div class="as-lot-bar" title="Présents ${s.pres} · Retards ${s.late} · Absents ${s.abs}"><i style="width:${pP}%;background:${DC.pres}"></i><i style="width:${pL}%;background:${DC.late}"></i><i style="width:${pA}%;background:${DC.abs}"></i></div><span class="as-rate-txt">${rate}%</span></div></td>`;
+  };
+  const row = (label, s) => `<tr><th>${esc(label)}</th>${cell(label, 'plan', s.plan, true)}${cell(label, 'pres', s.pres, false, 'var(--ok-tx)')}${cell(label, 'late', s.late, false, 'var(--warn-tx)')}${cell(label, 'abs', s.abs, false, 'var(--err-tx)')}${barCell(s)}</tr>`;
   const rows = keys.map(k => row(k, stat(map.get(k)))).join('');
   const g = stat(prod);
   const tot = g.plan || 1;
-  const DC = { pres: '#10b981', late: '#f59e0b', abs: '#f43f5e' };
   const pct = v => (v / tot * 100);
   let acc = 0;
   const seg = (v, color) => {
     if (v <= 0) return '';
-    const s = `<circle r="15.9155" cx="21" cy="21" fill="none" stroke="${color}" stroke-width="5.5" stroke-dasharray="${pct(v).toFixed(2)} ${(100 - pct(v)).toFixed(2)}" stroke-dashoffset="${(25 - acc).toFixed(2)}" stroke-linecap="butt"/>`;
+    const s = `<circle r="15.9155" cx="21" cy="21" fill="none" stroke="${color}" stroke-width="5.2" stroke-dasharray="${pct(v).toFixed(2)} ${(100 - pct(v)).toFixed(2)}" stroke-dashoffset="${(25 - acc).toFixed(2)}" stroke-linecap="butt"/>`;
     acc += pct(v);
     return s;
   };
   const ring = seg(g.pres, DC.pres) + seg(g.late, DC.late) + seg(g.abs, DC.abs);
-  const legRow = (label, v, color) => `<div style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted)"><i style="display:inline-block;width:9px;height:9px;border-radius:3px;background:${color}"></i>${label} <b style="color:var(--text);margin-left:auto;padding-left:10px">${v}</b></div>`;
-  el.innerHTML = `<div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap;margin-bottom:8px">
-      <div class="as-h">État du staffing</div>
-      <div style="display:flex;align-items:center;gap:14px;margin-left:auto">
-        <svg width="82" height="82" viewBox="0 0 42 42" style="flex:0 0 82px;transform:rotate(0deg)" role="img" aria-label="Répartition présents / retards / absents">
-          <circle r="15.9155" cx="21" cy="21" fill="none" stroke="var(--soft3)" stroke-width="5.5"/>
+  const legRow = (label, v, color) => `<div class="as-sl-row"><i style="background:${color}"></i><span>${label}</span><b>${v}</b></div>`;
+  const presRate = g.plan ? Math.round((g.pres + g.late) / g.plan * 100) : 0;
+  el.innerHTML = `<div class="as-h-row">
+      <div class="as-h">État du staffing <span class="as-sub">· par lot · cliquer une cellule pour voir les agents</span></div>
+      <span class="as-h2" style="color:${presRate >= 90 ? 'var(--ok-tx)' : presRate >= 75 ? 'var(--warn-tx)' : 'var(--err-tx)'}">${presRate}% présents</span>
+    </div>
+    <div class="as-staff-wrap">
+      <div class="as-staff-gauge">
+        <svg width="86" height="86" viewBox="0 0 42 42" role="img" aria-label="Répartition présents / retards / absents">
+          <circle r="15.9155" cx="21" cy="21" fill="none" stroke="var(--chart-track)" stroke-width="5.2"/>
           ${ring}
-          <text x="21" y="20.2" text-anchor="middle" style="fill:var(--text);font-size:8.5px;font-weight:800">${g.plan}</text>
-          <text x="21" y="26.5" text-anchor="middle" style="fill:var(--faint);font-size:3.4px;font-weight:700;letter-spacing:.5px">PLANIFIÉS</text>
+          <text x="21" y="20.4" text-anchor="middle" style="fill:var(--text);font-family:'JetBrains Mono',ui-monospace,monospace;font-size:8.2px;font-weight:700">${g.plan}</text>
+          <text x="21" y="26.2" text-anchor="middle" style="fill:var(--faint);font-size:3.3px;font-weight:600;letter-spacing:.3px">PLANIFIÉS</text>
         </svg>
-        <div style="display:flex;flex-direction:column;gap:4px;min-width:120px">
+        <div class="as-staff-leg">
           ${legRow('Présents', g.pres, DC.pres)}
           ${legRow('En retard', g.late, DC.late)}
           ${legRow('Absents', g.abs, DC.abs)}
         </div>
       </div>
-    </div>
-    <div class="overflow-auto as-scroll"><table class="as-staff">
-      <thead><tr><th>Lot</th><th>Planifiés PROD</th><th>Présents</th><th>En retard</th><th>Absents</th></tr></thead>
-      <tbody>${rows}</tbody>
-      <tfoot><tr><th>GLOBAL</th>${cell('GLOBAL', 'plan', g.plan, true)}${cell('GLOBAL', 'pres', g.pres, true)}${cell('GLOBAL', 'late', g.late, true)}${cell('GLOBAL', 'abs', g.abs, true)}</tr></tfoot>
-    </table></div>`;
+      <div class="as-staff-tbl"><table class="as-staff">
+        <thead><tr><th>Lot</th><th>Plan.</th><th>Prés.</th><th>Retard</th><th>Abs.</th><th>Couverture</th></tr></thead>
+        <tbody>${rows}</tbody>
+        <tfoot><tr><th>GLOBAL</th>${cell('GLOBAL', 'plan', g.plan, true)}${cell('GLOBAL', 'pres', g.pres, true, 'var(--ok-tx)')}${cell('GLOBAL', 'late', g.late, true, 'var(--warn-tx)')}${cell('GLOBAL', 'abs', g.abs, true, 'var(--err-tx)')}${barCell(g)}</tr></tfoot>
+      </table></div>
+    </div>`;
 }
 
 /* ── Modal détail staffing : agents derrière chaque case du tableau ── */
@@ -2036,15 +2061,37 @@ function openStaffModal(key) {
   openModalHtml(`<div class="as-h" style="margin:0 0 10px">${esc(colLabel)} <span class="as-sub">· ${esc(lot)} · ${arr.length} agent${arr.length > 1 ? 's' : ''}</span></div>${lines || '<div class="as-muted">Aucun agent</div>'}`);
 }
 
-/* ── Répartition (barre empilée) ── */
+/* ── Répartition (donut SVG + barre empilée interactive) ── */
 function paintDist(recs) {
   const el = $('as-dist'); if (!el) return;
   if (!recs.length) { el.innerHTML = ''; return; }
   const counts = {}; recs.forEach(r => { counts[r.fam] = (counts[r.fam] || 0) + 1; });
   const fams = Object.keys(counts).sort((a, b) => FAMILIES[a].order - FAMILIES[b].order);
-  el.innerHTML = `<div class="as-h">Répartition de l'effectif <span class="as-sub">· ${recs.length} agents · cliquer pour filtrer</span></div>
-    <div class="as-stack">${fams.map(f => `<button data-kpi="${f}" class="as-seg ${S.filters.fam.has(f) ? 'active' : ''}" style="flex:${counts[f]};background:${FAMILIES[f].color}" title="${FAMILIES[f].label} : ${counts[f]}">${counts[f] / recs.length > .035 ? counts[f] : ''}</button>`).join('')}</div>
-    <div class="as-legend">${fams.map(f => `<button data-kpi="${f}" class="as-leg ${S.filters.fam.has(f) ? 'active' : ''}"><i style="background:${FAMILIES[f].color}"></i>${FAMILIES[f].short} <b>${counts[f]}</b> <span>${Math.round(counts[f] / recs.length * 100)}%</span></button>`).join('')}</div>`;
+  const total = recs.length;
+  const r = 38, cx = 50, cy = 50, circ = 2 * Math.PI * r;
+  let off = 0;
+  const segs = fams.map(f => {
+    const v = counts[f], len = (v / total) * circ;
+    const html = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${FAMILIES[f].color}" stroke-width="11" stroke-dasharray="${len.toFixed(2)} ${circ.toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}" transform="rotate(-90 ${cx} ${cy})" style="cursor:pointer;opacity:${S.filters.fam.size && !S.filters.fam.has(f) ? '0.35' : '1'}" data-kpi="${f}"><title>${esc(FAMILIES[f].label)} : ${v} (${Math.round(v / total * 100)}%)</title></circle>`;
+    off += len;
+    return html;
+  }).join('');
+  el.innerHTML = `<div class="as-h-row">
+      <div class="as-h">Répartition de l'effectif <span class="as-sub">· cliquer pour filtrer</span></div>
+      <span class="as-h2">${total} agents</span>
+    </div>
+    <div class="as-donut-layout">
+      <svg viewBox="0 0 100 100" class="as-donut-svg" role="img" aria-label="Répartition de l'effectif">
+        <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="var(--chart-track)" stroke-width="11"/>
+        ${segs}
+        <text x="${cx}" y="${cy - 1}" text-anchor="middle" fill="var(--text)" font-family="'JetBrains Mono',ui-monospace,monospace" font-size="16" font-weight="700">${total}</text>
+        <text x="${cx}" y="${cy + 11}" text-anchor="middle" fill="var(--faint)" font-family="'Plus Jakarta Sans',system-ui,sans-serif" font-size="8" font-weight="600">AGENTS</text>
+      </svg>
+      <div class="as-dist-right">
+        <div class="as-stack">${fams.map(f => `<button data-kpi="${f}" class="as-seg ${S.filters.fam.has(f) ? 'active' : ''}" style="flex:${counts[f]};background:${FAMILIES[f].color}" title="${esc(FAMILIES[f].label)} : ${counts[f]} (${Math.round(counts[f] / total * 100)}%)"></button>`).join('')}</div>
+        <div class="as-legend">${fams.map(f => `<button data-kpi="${f}" class="as-leg ${S.filters.fam.has(f) ? 'active' : ''}"><i style="background:${FAMILIES[f].color}"></i><span class="as-leg-n">${esc(FAMILIES[f].short)}</span><b>${counts[f]}</b><span>${Math.round(counts[f] / total * 100)}%</span></button>`).join('')}</div>
+      </div>
+    </div>`;
 }
 
 /* ── Facettes de filtre ── */
@@ -2090,24 +2137,31 @@ function paintCover(list, iso) {
     return n;
   });
   const max = Math.max(1, ...planned, ...actual.filter(x => x != null));
-  const W = Math.max(640, slots.length * 26), H = 150, pl = 28, pb = 22, bw = (W - pl) / slots.length;
+  const W = Math.max(760, slots.length * 28), H = 152, pl = 30, pt = 14, pb = 20, bw = (W - pl) / slots.length;
+  const ch = H - pb - pt;
+  const gridTicks = [0, Math.round(max * 0.5), max];
+  const hGrid = gridTicks.map(v => {
+    const y = pt + ch - (v / max) * ch;
+    return `<line x1="${pl}" x2="${W}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" style="stroke:var(--border-soft)" stroke-dasharray="${v === 0 ? '' : '2 3'}"/>` +
+      `<text x="${pl - 5}" y="${(y + 3).toFixed(1)}" text-anchor="end" font-size="8" font-family="'JetBrains Mono',ui-monospace,monospace" style="fill:var(--faint)">${v}</text>`;
+  }).join('');
   const bars = slots.map((m, i) => {
-    const h = planned[i] / max * (H - pb - 14), x = pl + i * bw;
-    const ah = actual[i] != null ? actual[i] / max * (H - pb - 14) : null;
+    const h = planned[i] / max * ch, x = pl + i * bw;
+    const ah = actual[i] != null ? actual[i] / max * ch : null;
     const gap = actual[i] != null ? actual[i] - planned[i] : null;
     return `<g><title>${fmtMin(m)}–${fmtMin(m + 30)} · planifiés ${planned[i]}${actual[i] != null ? ` · connectés ${actual[i]} (${gap >= 0 ? '+' : ''}${gap})` : ''}</title>
-      <rect x="${x + 1}" y="${H - pb - h}" width="${bw - 2}" height="${h}" style="fill:var(--cov-plan)" rx="2"/>
-      ${ah != null ? `<rect x="${x + bw * .25}" y="${H - pb - ah}" width="${bw * .5}" height="${ah}" style="fill:var(${gap < 0 ? '--cov-short' : '--cov-conn'})" rx="2" opacity=".9"/>` : ''}
-      ${planned[i] ? `<text x="${x + bw / 2}" y="${H - pb - h - 3}" text-anchor="middle" font-size="8" style="fill:var(--muted)">${planned[i]}</text>` : ''}
-      ${m % 60 === 0 ? `<text x="${x}" y="${H - 8}" font-size="8" style="fill:var(--muted2)">${pad((m / 60) % 24)}h</text>` : ''}</g>`;
+      <rect x="${(x + 1.5).toFixed(1)}" y="${(pt + ch - h).toFixed(1)}" width="${Math.max(2, bw - 3).toFixed(1)}" height="${h.toFixed(1)}" style="fill:var(--cov-plan)" rx="2"/>
+      ${ah != null ? `<rect x="${(x + bw * .24).toFixed(1)}" y="${(pt + ch - ah).toFixed(1)}" width="${Math.max(1.5, bw * .52).toFixed(1)}" height="${ah.toFixed(1)}" style="fill:var(${gap < 0 ? '--cov-short' : '--cov-conn'})" rx="2" opacity=".92"/>` : ''}
+      ${planned[i] ? `<text x="${(x + bw / 2).toFixed(1)}" y="${(pt + ch - h - 3).toFixed(1)}" text-anchor="middle" font-size="7.5" font-family="'JetBrains Mono',ui-monospace,monospace" style="fill:var(--muted)">${planned[i]}</text>` : ''}
+      ${m % 60 === 0 ? `<text x="${(x + 2).toFixed(1)}" y="${H - 6}" font-size="8" font-family="'JetBrains Mono',ui-monospace,monospace" style="fill:var(--muted2)">${pad((m / 60) % 24)}h</text>` : ''}</g>`;
   }).join('');
   let nowLine = '';
-  if (today) { const nm = (now - toAbs(iso, 0, tz)) / 60000; if (nm >= lo && nm <= hi) { const x = pl + (nm - lo) / 30 * bw; nowLine = `<line x1="${x}" x2="${x}" y1="6" y2="${H - pb}" stroke="#f43f5e" stroke-width="1.5" stroke-dasharray="3 2"/><text x="${x + 3}" y="12" font-size="8" fill="#f43f5e" font-weight="700">maintenant</text>`; } }
+  if (today) { const nm = (now - toAbs(iso, 0, tz)) / 60000; if (nm >= lo && nm <= hi) { const x = pl + (nm - lo) / 30 * bw; nowLine = `<line x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${pt - 6}" y2="${H - pb}" stroke="#f43f5e" stroke-width="1.5" stroke-dasharray="3 2"/><text x="${(x + 3).toFixed(1)}" y="${pt - 2}" font-size="7.5" fill="#f43f5e" font-weight="700">maintenant</text>`; } }
   const peak = Math.max(...planned), peakAt = slots[planned.indexOf(peak)];
   el.innerHTML = `<div class="as-covhead"><div class="as-h">Couverture planifiée${showAct ? ' vs connectés' : ''} <span class="as-sub">· pas de 30 min · selon filtres actifs · heures ${tz === TZ.mada ? 'Madagascar' : 'Paris'}</span></div>
-    <div class="as-covleg"><i style="background:var(--cov-plan)"></i>Planifiés PROD${showAct ? '<i style="background:var(--cov-conn)"></i>Connectés<i style="background:var(--cov-short)"></i>Sous-effectif' : ''}<span class="as-sub">Pic : <b>${peak}</b> à ${fmtMin(peakAt)}</span></div></div>
-    <div class="overflow-x-auto"><svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="min-width:${W}px">
-      <line x1="${pl}" x2="${W}" y1="${H - pb}" y2="${H - pb}" style="stroke:var(--cov-axis)"/>${bars}${nowLine}</svg></div>`;
+    <div class="as-covleg"><i style="background:var(--cov-plan)"></i>Planifiés PROD${showAct ? '<i style="background:var(--cov-conn)"></i>Connectés<i style="background:var(--cov-short)"></i>Sous-effectif' : ''}<span class="as-sub">Pic : <b class="as-mono" style="color:var(--text)">${peak}</b> à ${fmtMin(peakAt)}</span></div></div>
+    <div class="overflow-x-auto"><svg class="as-cov-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" style="min-width:${Math.min(W, 640)}px">
+      ${hGrid}<line x1="${pl}" x2="${W}" y1="${H - pb}" y2="${H - pb}" style="stroke:var(--cov-axis)"/>${bars}${nowLine}</svg></div>`;
 }
 
 /* ── Tri ── */
@@ -2156,9 +2210,9 @@ function paintTable(list, iso) {
       <td class="as-n">${i + 1}</td>
       <td><div class="as-name">${esc(r.name || '-')}${warn}</div><div class="as-sid">${esc(r.nice)}${r.wd ? ` · WD ${esc(r.wd)}` : ''}${r.proj ? ` · ${esc(r.proj)}` : ''}</div></td>
       <td>${badge(r.fam)} ${flags}${tag}</td>
-      <td class="as-c"><b>${r.shiftS != null ? fmtMin(r.shiftS) : '-'}</b> <span class="as-muted">→</span> <b>${r.shiftE != null ? fmtMin(r.shiftE) : '-'}</b>${r.prodMin ? `<div class="as-sid">${fmtDur(r.prodMin)} PROD</div>` : ''}</td>
+      <td class="as-c as-time"><b>${r.shiftS != null ? fmtMin(r.shiftS) : '-'}</b> <span class="as-muted">→</span> <b>${r.shiftE != null ? fmtMin(r.shiftE) : '-'}</b>${r.prodMin ? `<div class="as-sid">${fmtDur(r.prodMin)} PROD</div>` : ''}</td>
       <td class="as-segs">${segPills(r)}</td>
-      ${showConn ? `<td class="as-c">${r.conn.k === 'NA' ? '<span class="as-muted">-</span>' : cbadge(r.conn.k)}</td><td class="as-c">${c.first}</td><td class="as-c">${c.out}</td><td class="as-c">${c.ecart}</td><td class="as-c as-live">${c.live}</td>` : ''}
+      ${showConn ? `<td class="as-c">${r.conn.k === 'NA' ? '<span class="as-muted">-</span>' : cbadge(r.conn.k)}</td><td class="as-c as-time">${c.first}</td><td class="as-c as-time">${c.out}</td><td class="as-c as-time">${c.ecart}</td><td class="as-c as-live">${c.live}</td>` : ''}
     </tr>${open ? `<tr class="as-detail"><td></td><td colspan="${showConn ? 9 : 4}">${detailHtml(r)}</td></tr>` : ''}`;
   }).join('');
   return `<div class="overflow-auto as-scroll"><table class="as-table"><thead><tr>
@@ -2168,20 +2222,18 @@ function paintTable(list, iso) {
 }
 function detailHtml(r) {
   const t = tlLookupForRec(r), s = t ? t.sum : null;
-  const segs = r.segs.map(x => { const F = FAMILIES[x.fam]; return `<tr><td>${x.s != null ? fmtMin(x.s) + ' → ' + fmtMin(x.e) : '-'}</td><td>${esc(x.act)}</td><td>${badge(x.fam, x.obs)}</td><td>${esc(x.com)}</td></tr>`; }).join('');
-  const live = (S.date === todayISO(tzName()) && s) ? `<div class="as-detail-live">⏱ Aujourd'hui (Vonage) : 1ʳᵉ connexion <b>${new Date(t.first).toLocaleTimeString('fr-FR', { timeZone: tzName(), hour: '2-digit', minute: '2-digit' })}</b> · Prêt ${fmtDur((s.ready_ms || 0) / 60000)} · Appel ${fmtDur((s.connected_ms || 0) / 60000)} · Wrap ${fmtDur((s.wrap_ms || 0) / 60000)} · Pause ${s.has_pause ? fmtDur((s.pause_ms || 0) / 60000) + ' (' + s.pause_count + 'x)' : 'aucune'}</div>` : '';
+  const segs = r.segs.map(x => { const F = FAMILIES[x.fam]; return `<tr><td class="as-time">${x.s != null ? fmtMin(x.s) + ' → ' + fmtMin(x.e) : '-'}</td><td>${esc(x.act)}</td><td>${badge(x.fam, x.obs)}</td><td>${esc(x.com)}</td></tr>`; }).join('');
+  const live = (S.date === todayISO(tzName()) && s) ? `<div class="as-detail-live">Aujourd'hui (Vonage) · 1ʳᵉ connexion <b>${new Date(t.first).toLocaleTimeString('fr-FR', { timeZone: tzName(), hour: '2-digit', minute: '2-digit' })}</b> · Prêt ${fmtDur((s.ready_ms || 0) / 60000)} · Appel ${fmtDur((s.connected_ms || 0) / 60000)} · Wrap ${fmtDur((s.wrap_ms || 0) / 60000)} · Pause ${s.has_pause ? fmtDur((s.pause_ms || 0) / 60000) + ' (' + s.pause_count + 'x)' : 'aucune'}</div>` : '';
   /* Panneau RÉALISÉ (Timelines, calcul serveur /api/assiduite/compute) : mêmes
      conventions que le panneau planning - ce que l'agent a réellement fait. */
   const RC = { green: '#22c55e', amber: '#f59e0b', blue: '#3b82f6', violet: '#8b5cf6', cyan: '#06b6d4', rose: '#f43f5e', orange: '#f97316', gray: '#94a3b8', slate: '#64748b' };
-  /* Libellés explicites comme la vue Timelines : 📞 appel entrant/sortant,
-     ✉️ traitement mails - via le medium (m) et la direction (dir) Vonage. */
   const realLabel = (x) => {
     const m = x.m || '', l = x.l || '';
-    if (m === 'Case-SF') return '✉️ En traitement mails';
+    if (m === 'Case-SF') return 'En traitement mails';
     if (m === 'Phone' || /^En appel/i.test(l)) {
-      if (x.dir === 'Inbound') return '📞 En appel entrant';
-      if (x.dir === 'Outbound') return '📞 En appel sortant';
-      return '📞 ' + (l || 'En appel');
+      if (x.dir === 'Inbound') return 'En appel entrant';
+      if (x.dir === 'Outbound') return 'En appel sortant';
+      return l || 'En appel';
     }
     return l || (x.lo ? 'Déconnecté' : '-');
   };
@@ -2294,7 +2346,7 @@ function paintGroups(list) {
     const F = FAMILIES[f], arr = byFam[f];
     const sub = {}; arr.forEach(r => { const k = f === 'PROD' ? (r.conn.k !== 'NA' ? CONN[r.conn.k].label : 'Planifiés') : (r.com || '-'); (sub[k] = sub[k] || []).push(r); });
     const keys = Object.keys(sub).sort((a, b) => sub[b].length - sub[a].length);
-    return `<div class="as-gcard" style="border-top:3px solid ${F.color}"><div class="as-gch"><span style="color:${F.text}">${F.label}</span><b style="background:${F.soft};color:${F.text}">${arr.length}</b></div>
+    return `<div class="as-gcard" style="--gc:${F.color}"><div class="as-gch"><span style="color:${F.text}">${F.label}</span><b style="color:${F.text}">${arr.length}</b></div>
       ${keys.map(k => `<div class="as-gsub"><div class="as-gsubt">${esc(k)} <b>${sub[k].length}</b></div><div class="as-gnames">${sortList(sub[k]).map(r => `<span class="as-gn" title="${esc(r.nice)}${r.shiftS != null ? ' · ' + fmtMin(r.shiftS) + '→' + fmtMin(r.shiftE) : ''}${r.conn.delta != null ? ' · ' + fmtDelta(r.conn.delta) : ''}">${esc(r.name || r.nice)}${r.shiftS != null && f === 'PROD' ? ` <i>${fmtMin(r.shiftS)}</i>` : ''}${r.conn.k === 'LATE' ? ` <em>${fmtDelta(r.conn.delta)}</em>` : ''}</span>`).join('')}</div></div>`).join('')}</div>`;
   }).join('')}</div>`;
 }
@@ -2305,10 +2357,10 @@ function paintQuick(recs) {
   const c = (fn) => recs.filter(fn).length;
   const chips = [
     ['all', 'Tous', recs.length], ['prod', 'Planifiés', c(r => r.fam === 'PROD')], ['conge', 'En congé', c(r => r.fam === 'CONGE')], ['do', 'Day Off', c(r => r.fam === 'DO')],
-    ['abs', 'Absents', c(r => r.fam === 'ABS_J' || r.fam === 'ABS_NJ')], ['late', 'En retard (connexion)', c(r => r.conn.k === 'LATE')], ['missing', 'Non connectés', c(r => r.conn.k === 'MISSING')],
+    ['abs', 'Absents', c(r => r.fam === 'ABS_J' || r.fam === 'ABS_NJ')], ['late', 'En retard', c(r => r.conn.k === 'LATE')], ['missing', 'Non connectés', c(r => r.conn.k === 'MISSING')],
     ['noplan', 'Sans planning', c(r => r.fam === 'NOPLAN')], ['anom', 'Anomalies', c(r => r.flags.length || ['LATE', 'MISSING', 'EARLYOUT'].includes(r.conn.k) || ['ABS_J', 'ABS_NJ', 'RETARD', 'DEPART'].includes(r.fam) || r.inProfil === false)]
   ];
-  el.innerHTML = `<div class="as-h">Listes rapides <span class="as-sub">· un clic remplace les filtres actifs</span></div><div class="as-quick">${chips.map(([k, l, n]) => `<button class="as-fc" data-chip="${k}">${l} <b>${n}</b></button>`).join('')}</div>${qualityHtml(recs)}`;
+  el.innerHTML = `<div class="as-quick-bar"><span class="as-quick-lbl">Accès rapides :</span><div class="as-quick">${chips.map(([k, l, n]) => `<button class="as-fc" data-chip="${k}">${l} <b>${n}</b></button>`).join('')}</div></div>${qualityHtml(recs)}`;
 }
 
 /* ── Export CSV ── */
