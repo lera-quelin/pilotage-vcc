@@ -1,0 +1,19 @@
+{
+  "name": "pilotage-vcc",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Pilotage VCC - Auchan FR real-time contact center dashboard",
+  "scripts": {
+    "dev": "node server.js",
+    "start": "node server.js",
+    "build": "node --check server.js && node --check cloudflare/public/assiduite.js && node --check cloudflare/public/audit.js && node --check cloudflare/public/effisciency.js",
+    "lint": "node --check server.js && node --check cloudflare/public/assiduite.js && node --check cloudflare/public/audit.js && node --check cloudflare/public/effisciency.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

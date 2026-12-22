@@ -1,0 +1,5 @@
+{
+  "name": "Pilotage VCC - Auchan FR",
+  "description": "Real-time contact center dashboard for monitoring Vonage agents, queues, Flash QS, attendance, efficiency, and daily audits.",
+  "requestFramePermissions": []
+}
