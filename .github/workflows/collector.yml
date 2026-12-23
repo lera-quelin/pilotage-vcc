@@ -2,35 +2,49 @@ name: VCC Collector — Temps réel (job long-lived)
 
 on:
   schedule:
-    - cron: '0 * * * *'   # déclencheur horaire UTC ; la fenêtre 06:00-22:00 Paris est appliquée par les garde-fous (valable hiver comme été)
-  workflow_dispatch: {}
-
-concurrency:
-  group: vcc-collector
-  cancel-in-progress: false
+    # Toutes les 10 min, jamais à :00 (minute la plus encombrée de GitHub : retards d'une heure et exécutions
+    # perdues). Le garde-fou ci-dessous ne lance une collecte que dans la fenêtre 08:00-24:00 Paris et si
+    # aucun collector n'est vivant : valable hiver comme été, et relance un collector tombé en < 15 min.
+    - cron: '3-59/10 * * * *'
+  workflow_dispatch:
+    inputs:
+      hors_fenetre:
+        description: "Forcer le démarrage hors de la fenêtre 08:00-24:00 Paris (arrêt après 4h55 au plus)"
+        type: boolean
+        default: false
 
 jobs:
-  collect:
+  # ── 1. Garde-fou léger (≈ 10 s) : décide s'il faut lancer la collecte. Aucune file d'attente, donc pas de
+  #       « run en attente / annulé » qui s'accumulent pendant qu'un collector tourne.
+  guard:
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 3
+    outputs:
+      run: ${{ steps.guard.outputs.run }}
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Garde-fou — fenêtre 06:00-22:00 Paris + collector déjà vivant
+      - name: Garde-fou — fenêtre 08:00-24:00 Paris + collector déjà vivant
         id: guard
+        env:
+          EVENT: ${{ github.event_name }}
+          FORCE_INPUT: ${{ inputs.hors_fenetre }}
+          BASE: ${{ vars.CLOUDFLARE_API_URL || secrets.CLOUDFLARE_API_URL }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "🖐 Démarrage manuel — garde-fous (fenêtre + verrou) ignorés."
-            exit 0
-          fi
           H=$(TZ=Europe/Paris date +%H%M)
-          if [ "$H" -lt 0600 ] || [ "$H" -ge 2200 ]; then
-            echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "⏰ Hors fenêtre 06:00-22:00 Paris (il est $(TZ=Europe/Paris date +%H:%M)) — rien à lancer."
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            if [ "$FORCE_INPUT" != "true" ] && [ "$H" -lt 0800 ]; then
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              echo "⏰ Il est $(TZ=Europe/Paris date +%H:%M) à Paris, hors fenêtre 08:00-24:00 — relancez en cochant « hors_fenetre » pour forcer."
+              exit 0
+            fi
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "🖐 Démarrage manuel — verrou « collector vivant » ignoré."
             exit 0
           fi
-          BASE="${{ vars.CLOUDFLARE_API_URL || secrets.CLOUDFLARE_API_URL }}"
+          if [ "$H" -lt 0800 ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "⏰ Hors fenêtre 08:00-24:00 Paris (il est $(TZ=Europe/Paris date +%H:%M)) — rien à lancer."
+            exit 0
+          fi
           TS=$(curl -sf --max-time 10 "$BASE/state" | jq -r '.server_ts // 0' 2>/dev/null || echo 0)
           NOW=$(date +%s)
           if [ -n "$TS" ] && [ "$TS" != "null" ] && [ "$TS" != "0" ] && [ $((NOW - TS)) -lt 120 ]; then
@@ -38,16 +52,26 @@ jobs:
             echo "🔒 Un collector est déjà vivant (dernier push il y a $((NOW - TS))s) — aucun lancement."
           else
             echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "✅ Fenêtre 06:00-22:00 Paris OK et aucun collector vivant — lancement."
+            echo "✅ Fenêtre 08:00-24:00 Paris OK et aucun collector vivant — lancement."
           fi
 
+  # ── 2. Collecte (4h55 max par run, arrêt automatique à minuit Paris). Un seul collector à la fois.
+  collect:
+    needs: guard
+    if: needs.guard.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 320
+    concurrency:
+      group: vcc-collector
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/setup-python@v5
-        if: steps.guard.outputs.run == 'true'
         with:
           python-version: '3.12'
 
       - name: Cache Playwright
-        if: steps.guard.outputs.run == 'true'
         uses: actions/cache@v4
         with:
           path: |
@@ -57,13 +81,11 @@ jobs:
           restore-keys: pw-${{ runner.os }}-
 
       - name: Install dependencies
-        if: steps.guard.outputs.run == 'true'
         run: |
           pip install --cache-dir ~/pip-cache playwright httpx websockets openpyxl
           python -m playwright install chromium --with-deps 2>/dev/null || python -m playwright install-deps && python -m playwright install chromium
 
-      - name: Run collector (4h55 max, arrêt auto à 22h00 Paris)
-        if: steps.guard.outputs.run == 'true'
+      - name: "Run collector (supervisé : relance en cas de plantage, arrêt à minuit Paris)"
         env:
           VONAGE_USER: ${{ vars.VONAGE_USER || secrets.VONAGE_USER }}
           VONAGE_PASS: ${{ vars.VONAGE_PASS || secrets.VONAGE_PASS }}
@@ -71,7 +93,35 @@ jobs:
           PUSH_API_KEY: ${{ vars.PUSH_API_KEY || secrets.PUSH_API_KEY }}
           PRIVATE_REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
           TICK_INTERVAL: '1'
-          MAX_RUNTIME_S: '17700'
-          COLLECT_WINDOW_PARIS: '06:00-22:00'
-          COLLECT_FORCE: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
-        run: python cloudflare/collector.py
+          COLLECT_WINDOW_PARIS: '08:00-24:00'
+          COLLECT_FORCE: ${{ (github.event_name == 'workflow_dispatch' && inputs.hors_fenetre) && '1' || '0' }}
+        run: |
+          set +e                                          # GitHub lance « bash -e » : sans ceci, un plantage du collector arrêterait le script avant la relance
+          set -uo pipefail
+          BUDGET=17700                                    # 4h55 : marge sous le timeout du job
+          DEADLINE=$(( $(date +%s) + BUDGET ))
+          : > collector.log
+          fails=0
+          while true; do
+            LEFT=$(( DEADLINE - $(date +%s) ))
+            if [ "$LEFT" -lt 180 ]; then echo "⏱ Budget du run épuisé — fin normale (le déclencheur planifié prend le relais)."; break; fi
+            MAX_RUNTIME_S=$LEFT python cloudflare/collector.py 2>&1 | tee -a collector.log
+            rc=${PIPESTATUS[0]}
+            if [ "$rc" -eq 0 ]; then echo "✅ Collector terminé normalement (fenêtre ou durée atteinte)."; break; fi
+            fails=$((fails + 1))
+            echo "⚠️ Collector terminé avec le code $rc (incident $fails/5)"
+            if [ "$fails" -ge 5 ]; then echo "❌ Trop d'incidents consécutifs — abandon (le déclencheur planifié relancera dans < 15 min)."; exit 1; fi
+            H=$(TZ=Europe/Paris date +%H%M)
+            if [ "$COLLECT_FORCE" != "1" ] && [ "$H" -lt 0800 ]; then echo "⏰ Hors fenêtre — pas de relance."; break; fi
+            echo "🔁 Relance dans 20 s (nouveau login, comme un démarrage manuel)…"; sleep 20
+          done
+
+      - name: Résumé en cas d'échec
+        if: failure()
+        run: |
+          {
+            echo '### Collector — dernières lignes avant l'"'"'échec'
+            echo '```'
+            tail -n 60 collector.log 2>/dev/null || echo "(pas de journal)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
