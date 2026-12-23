@@ -210,7 +210,7 @@ function auRealSegs(entry, d0, d1, max) {
      de la période. Balayage : à chaque instant on ne garde qu'UNE activité, par priorité
      contact (appel / mail / wrap-up) > état de fond > déconnexion ; à priorité égale,
      la plus récemment démarrée. Les trous < 10 s entre deux activités sont ignorés. */
-  const prio = (e) => e.lo ? 0 : ((e.m || /appel|call|wrap|mail|chat|traitement|case/i.test(e.l || "")) ? 3 : 1);
+  const prio = (e) => e.lo ? 0 : (/appel|call|sonnerie|ring/i.test(e.l || "") && !/mail/i.test(e.l || "") ? 4 : ((e.m || /wrap|mail|chat|traitement|case/i.test(e.l || "")) ? 3 : 1));
   const cuts = [...new Set(evs.flatMap(x => [x[0], x[1]]))].sort((x, y) => x - y);
   const pieces = [];
   let active = [], nxt = 0;
@@ -232,6 +232,14 @@ function auRealSegs(entry, d0, d1, max) {
     if (p && p.l === l && p.lo === !!e.lo && (p.m || "") === (e.m || "") && (p.dir || "") === (e.dir || "") && a - p._e <= 120000) { p._e = b; continue; }
     out.push({ _e: b, l, p: !!e.p, lo: !!e.lo, c: e.c || "", m: e.m || "", dir: e.dir || "", s: a });
     if (out.length >= (max || 300)) break;
+  }
+  /* Continuité : les activités très courtes (< 30 s) sont écartées plus haut, ce qui laissait de
+     petits trous (« 09:01:54 → 09:02:17 ») entre deux lignes. Un trou <= 60 s est partagé à parts
+     égales entre la ligne qui précède et celle qui suit : chaque ligne commence là où la
+     précédente finit. Les vrais trous (> 60 s) restent visibles. */
+  for (let i = 1; i < out.length; i++) {
+    const gap = out[i].s - out[i - 1]._e;
+    if (gap > 0 && gap <= 60000) { const mid = out[i - 1]._e + Math.round(gap / 2); out[i - 1]._e = mid; out[i].s = mid; }
   }
   return out.map(x => ({ s: auFmtTime(x.s), e: auFmtTime(x._e), l: x.l, p: x.p, lo: x.lo, c: x.c, m: x.m, dir: x.dir }));
 }
