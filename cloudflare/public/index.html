@@ -1297,7 +1297,8 @@
   .fq-table tbody td.fq-na{color:var(--faint)}
   .fq-table tbody td.fq-tgt{background:var(--info-bg);color:var(--info-tx);font-weight:700}
   .fq-table tbody td.fq-act{background:var(--tint-pink);color:var(--ink-pink);font-weight:700}
-  .fq-table tbody tr.fq-tot td,.fq-table tfoot tr.fq-tot td{background:var(--soft2);border-top:1.5px solid var(--border-strong);border-bottom:none;color:var(--text);font-weight:800;font-size:10.5px;padding:5px 5px;font-family:'JetBrains Mono',ui-monospace,monospace}
+  .fq-table tbody tr.fq-tot td,.fq-table tfoot tr.fq-tot td{background:var(--soft2);border-top:1.5px solid var(--border-strong);border-bottom:none;border-right:1px solid var(--border-soft);color:var(--text);font-weight:800;font-size:10.5px;padding:5px 5px;font-family:'JetBrains Mono',ui-monospace,monospace;text-align:center;white-space:nowrap}
+  .fq-table tfoot tr.fq-tot td:last-child{border-right:none}
   .fq-table tbody tr.fq-tot td.fq-l,.fq-table tfoot tr.fq-tot td.fq-l{font-family:'Plus Jakarta Sans',system-ui,sans-serif;text-align:left;padding-left:8px}
   .fq-table tbody tr.fq-tot td.fq-glb,.fq-table tfoot tr.fq-tot td.fq-glb{background:var(--tint-blue-2);color:var(--ink-blue-strong)}
   .fq-pct-ok{background:var(--ok-bg);color:var(--ok-tx);font-weight:700;border-color:var(--ok-bd)}
@@ -2237,6 +2238,294 @@
     .pr-btn,.pr-subtabs button,.pr-comp-bar button,.pr-cbar-fill,.pr-inp-num,
     .qf-subtabs button,.qf-inp,.qf-sel,.qf-toggle,.qf-card,.qf-prog-fill{transition:none}
   }
+
+  /* ═══════════════ GLOBAL DATE PREV/NEXT CONTROLS (.vcc-date-nav) ═══════════════ */
+  .vcc-date-nav{
+    display:inline-flex;align-items:stretch;vertical-align:middle;
+    border:1px solid var(--border-strong);border-radius:7px;background:var(--soft);
+    overflow:hidden;line-height:1;
+  }
+  .vcc-date-nav:focus-within{border-color:var(--accent)}
+  .vcc-date-nav input[type="date"]{
+    border:none !important;border-radius:0 !important;background:transparent !important;
+    box-shadow:none !important;outline:none !important;margin:0 !important;
+    min-width:118px;padding-left:4px !important;padding-right:4px !important;
+  }
+  .vcc-dn-btn{
+    display:inline-flex;align-items:center;justify-content:center;
+    width:24px;min-width:24px;padding:0;border:none;background:transparent;
+    color:var(--muted);font-size:14px;font-weight:800;line-height:1;
+    cursor:pointer;font-family:inherit;transition:background .12s,color .12s;
+    flex-shrink:0;
+  }
+  .vcc-dn-btn:first-child{border-right:1px solid var(--border)}
+  .vcc-dn-btn:last-child{border-left:1px solid var(--border)}
+  .vcc-dn-btn:hover{background:var(--soft2);color:var(--accent)}
+  .vcc-date-nav.exp-date-nav{width:100%;margin-top:2px;border-width:2px;border-color:#e2e8f0;background:#fff;border-radius:8px}
+  .vcc-date-nav.exp-date-nav input[type="date"]{flex:1;min-width:0;width:100%;color:#334155 !important;padding:5px 4px !important;font-size:11px;font-weight:700}
+  .vcc-date-nav.exp-date-nav .vcc-dn-btn{color:#475569;border-color:#e2e8f0;width:26px;min-width:26px}
+  .vcc-date-nav.exp-date-nav .vcc-dn-btn:hover{background:#f1f5f9;color:#0d9488}
+  html[data-theme="dark"] .vcc-date-nav.exp-date-nav{border-color:var(--border-strong);background:var(--soft)}
+  html[data-theme="dark"] .vcc-date-nav.exp-date-nav input[type="date"]{color:var(--text) !important}
+  html[data-theme="dark"] .vcc-date-nav.exp-date-nav .vcc-dn-btn{color:var(--muted);border-color:var(--border)}
+  html[data-theme="dark"] .vcc-date-nav.exp-date-nav .vcc-dn-btn:hover{background:var(--soft2);color:var(--accent)}
+
+  /* ═══════════════ GESTION DE PAUSES ADMIN TAB — WIDESCREEN PRECISION OPS (.gp-*) ═══════════════ */
+  .gp-root{display:flex;flex-direction:column;gap:8px;color:var(--text);min-width:0}
+  .gp-topbar{
+    display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+    background:var(--card);border:1px solid var(--border);border-radius:10px;padding:7px 12px;
+    box-shadow:var(--shadow-card);
+  }
+  .gp-title-blk{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;min-width:0}
+  .gp-title{font-size:13.5px;font-weight:800;letter-spacing:-0.02em;color:var(--text);margin:0;line-height:1.2;white-space:nowrap}
+  .gp-ctx{font-size:10px;color:var(--muted2);font-weight:500;font-family:'JetBrains Mono',ui-monospace,monospace;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .gp-actions{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+  .gp-btn{
+    display:inline-flex;align-items:center;justify-content:center;gap:5px;
+    height:26px;padding:0 10px;border-radius:6px;font-size:10.5px;font-weight:700;
+    border:1px solid var(--border-strong);background:var(--soft);color:var(--text-2);
+    cursor:pointer;text-decoration:none;transition:background .14s ease,border-color .14s ease,color .14s ease;
+    white-space:nowrap;flex-shrink:0;font-family:inherit;
+  }
+  .gp-btn:hover:not(:disabled){background:var(--soft2);border-color:var(--border-strong);color:var(--text)}
+  .gp-btn:disabled{opacity:.5;cursor:not-allowed}
+  .gp-btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  html[data-theme="dark"] .gp-btn.primary{color:#042f2e}
+  .gp-btn.primary:hover:not(:disabled){background:var(--accent-strong);border-color:var(--accent-strong)}
+  .gp-btn.ok{background:var(--ok-bg);border-color:var(--ok-bd);color:var(--ok-tx)}
+  .gp-btn.ok:hover:not(:disabled){background:#10b981;border-color:#10b981;color:#fff}
+  .gp-btn.warn{background:var(--warn-bg);border-color:var(--warn-bd);color:var(--warn-tx)}
+  .gp-btn.warn:hover:not(:disabled){background:#d97706;border-color:#d97706;color:#fff}
+  .gp-btn.err{background:var(--err-bg);border-color:var(--err-bd);color:var(--err-tx)}
+  .gp-btn.err:hover:not(:disabled){background:#dc2626;border-color:#dc2626;color:#fff}
+  .gp-btn.info{background:var(--info-bg);border-color:var(--info-bd);color:var(--info-tx)}
+  .gp-btn.xs{height:22px;padding:0 7px;font-size:9.5px;border-radius:5px}
+
+  .gp-auth-card{
+    max-width:420px;margin:28px auto;padding:22px;
+    background:var(--card);border:1px solid var(--border);border-top:2px solid var(--accent);
+    border-radius:10px;box-shadow:var(--shadow-pop);
+  }
+  .gp-auth-title{font-size:15px;font-weight:800;margin:0 0 6px;color:var(--text)}
+  .gp-auth-desc{font-size:11px;color:var(--muted2);margin:0 0 14px;line-height:1.45}
+  .gp-lbl{display:block;font-size:10px;font-weight:700;color:var(--muted);letter-spacing:.02em;margin-bottom:4px}
+  .gp-inp{
+    width:100%;height:30px;padding:0 9px;border-radius:6px;border:1px solid var(--border-strong);
+    background:var(--soft);color:var(--text);font-size:11px;outline:none;font-family:inherit;
+    transition:border-color 120ms ease;
+  }
+  .gp-inp.sm{height:24px;padding:0 8px;font-size:10px;border-radius:6px;width:160px;min-width:120px}
+  .gp-inp:focus{border-color:var(--accent)}
+  .gp-banner{
+    padding:7px 11px;border-radius:7px;border:1px solid var(--border);
+    font-size:10.5px;font-weight:600;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+  }
+  .gp-banner.err{background:var(--err-bg);border-color:var(--err-bd);color:var(--err-tx)}
+  .gp-banner.ok{background:var(--ok-bg);border-color:var(--ok-bd);color:var(--ok-tx)}
+  .gp-banner.warn{background:var(--warn-bg);border-color:var(--warn-bd);color:var(--warn-tx)}
+  .gp-banner.info{background:var(--info-bg);border-color:var(--info-bd);color:var(--info-tx)}
+
+  .gp-admin-body{display:flex;flex-direction:column;gap:8px;min-width:0}
+
+  /* Unified Sub-tabs + Canal Control Strip */
+  .gp-subbar{
+    display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+  }
+  .gp-subtabs{
+    display:inline-flex;align-items:center;gap:2px;flex-wrap:wrap;
+    background:var(--card);border:1px solid var(--border);border-radius:8px;padding:2.5px;
+  }
+  .gp-subtabs button{
+    height:23px;padding:0 10px;border:none;border-radius:6px;background:transparent;
+    font-size:10.5px;font-weight:700;color:var(--muted2);cursor:pointer;white-space:nowrap;flex-shrink:0;
+    font-family:inherit;transition:background .14s ease,color .14s ease;display:inline-flex;align-items:center;gap:5px;
+  }
+  .gp-subtabs button:hover{color:var(--text);background:var(--soft)}
+  .gp-subtabs button.active{background:var(--accent-soft);color:var(--accent)}
+  html[data-theme="dark"] .gp-subtabs button.active{color:#2dd4bf}
+  .gp-sub-cnt{font-size:9.5px;font-weight:700;font-family:'JetBrains Mono',ui-monospace,monospace;opacity:.8}
+
+  .gp-ctrl-strip{
+    display:flex;align-items:center;gap:6px;flex-wrap:wrap;
+    background:var(--card);border:1px solid var(--border);border-radius:8px;padding:3px 8px;
+  }
+  .gp-ctrl-lbl{font-size:9.5px;font-weight:700;color:var(--muted2);white-space:nowrap}
+  .gp-ctrl-sep{width:1px;height:14px;background:var(--border)}
+  .gp-rule-note{font-size:9.5px;color:var(--faint);white-space:nowrap}
+  @media (max-width:1340px){.gp-rule-note{display:none}}
+
+  /* 6 Compact Executive KPIs */
+  .gp-kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
+  @media (max-width:1180px){.gp-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}}
+  @media (max-width:640px){.gp-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  .gp-kpi{
+    background:var(--card);border:1px solid var(--border);border-top:2px solid var(--border-strong);
+    border-radius:9px;padding:7px 10px;display:flex;flex-direction:column;gap:2px;min-width:0;box-shadow:var(--shadow-card);
+  }
+  .gp-kpi.accent-info{border-top-color:#3b82f6}
+  .gp-kpi.accent-ok{border-top-color:#10b981}
+  .gp-kpi.accent-teal{border-top-color:var(--accent)}
+  .gp-kpi.accent-err{border-top-color:#ef4444}
+  .gp-kpi.accent-warn{border-top-color:#f59e0b}
+  .gp-kpi-top{display:flex;align-items:center;justify-content:space-between;gap:6px}
+  .gp-kpi-lbl{font-size:9.5px;font-weight:700;color:var(--muted2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .gp-kpi-val{font-size:18px;font-weight:800;font-family:'JetBrains Mono',ui-monospace,monospace;font-variant-numeric:tabular-nums;line-height:1.15;color:var(--text)}
+  .gp-kpi-val.info{color:var(--info-tx)}
+  .gp-kpi-val.ok{color:var(--ok-tx)}
+  .gp-kpi-val.teal{color:var(--accent)}
+  .gp-kpi-val.err{color:var(--err-tx)}
+  .gp-kpi-val.warn{color:var(--warn-tx)}
+  .gp-kpi-sub{font-size:9px;color:var(--faint);font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+  /* Row 2: Widescreen SVG Analytics Row */
+  .gp-analytics{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,.95fr) minmax(0,1.15fr);gap:8px;align-items:stretch}
+  .gp-analytics.expanded{grid-template-columns:repeat(2,minmax(0,1fr))}
+  @media (max-width:1280px){.gp-analytics{grid-template-columns:1fr 1fr}}
+  @media (max-width:820px){.gp-analytics,.gp-analytics.expanded{grid-template-columns:1fr}}
+
+  .gp-chart-body{padding:8px 11px;display:flex;flex-direction:column;gap:7px;flex:1;justify-content:space-between}
+  .gp-chart-svg{width:100%;height:auto;display:block;overflow:visible}
+  .gp-legend{display:flex;align-items:center;gap:10px;font-size:9.5px;color:var(--muted2);font-weight:600;flex-wrap:wrap}
+  .gp-leg-item{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+  .gp-leg-dot{display:inline-block;width:8px;height:6px;border-radius:2px;flex-shrink:0}
+
+  .gp-donut-wrap{display:flex;align-items:center;gap:14px;justify-content:space-between;padding:2px 0}
+  .gp-donut-svg{width:104px;height:104px;flex-shrink:0}
+  .gp-donut-stats{display:flex;flex-direction:column;gap:8px;min-width:110px;flex:1}
+  .gp-dstat{display:flex;flex-direction:column;gap:2px}
+  .gp-dstat-head{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:10px;font-weight:700;color:var(--text-2)}
+  .gp-dstat-val{font-family:'JetBrains Mono',ui-monospace,monospace;font-variant-numeric:tabular-nums;color:var(--text)}
+  .gp-dstat-bar{height:5px;border-radius:3px;background:var(--soft2);overflow:hidden}
+  .gp-dstat-fill{height:100%;border-radius:3px;transition:width .25s ease}
+  .gp-dstat-sub{font-size:9px;color:var(--faint);font-variant-numeric:tabular-nums}
+
+  .gp-spark-list{display:flex;flex-direction:column;gap:5px}
+  .gp-spark-row{display:grid;grid-template-columns:56px minmax(0,1fr) 54px;align-items:center;gap:7px;font-size:10px}
+  .gp-spark-lbl{font-weight:700;color:var(--text-2);white-space:nowrap}
+  .gp-spark-track{height:6px;border-radius:3px;background:var(--soft2);overflow:hidden}
+  .gp-spark-fill{height:100%;border-radius:3px;background:var(--accent);transition:width .25s ease}
+  .gp-spark-fill.p3{background:#0ea5e9}
+  .gp-spark-fill.p5{background:var(--accent)}
+  .gp-spark-fill.p10{background:#f59e0b}
+  .gp-spark-fill.p15{background:#8b5cf6}
+  .gp-spark-fill.po{background:#64748b}
+  .gp-spark-val{text-align:right;font-family:'JetBrains Mono',ui-monospace,monospace;font-variant-numeric:tabular-nums;font-weight:700;font-size:9.5px;color:var(--text);white-space:nowrap}
+  .gp-spark-pct{color:var(--faint);font-weight:500;font-size:8.5px;margin-left:3px}
+  .gp-mini-kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding-top:6px;border-top:1px solid var(--border-soft)}
+  .gp-mini-k{display:flex;flex-direction:column;gap:1px;min-width:0}
+  .gp-mini-kl{font-size:8.5px;font-weight:700;color:var(--faint)}
+  .gp-mini-kv{font-size:11.5px;font-weight:800;font-family:'JetBrains Mono',ui-monospace,monospace;font-variant-numeric:tabular-nums;color:var(--text)}
+
+  /* Quota Health Analytics Panel */
+  .gp-quota-lead{display:flex;flex-direction:column;gap:5px}
+  .gp-ql-row{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) 68px;align-items:center;gap:8px;font-size:10px}
+  .gp-ql-nm{font-weight:600;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .gp-ql-trk{height:6px;border-radius:3px;background:var(--soft2);overflow:hidden}
+  .gp-ql-fill{height:100%;border-radius:3px;background:var(--accent)}
+  .gp-ql-fill.warn{background:#f59e0b}
+  .gp-ql-fill.err{background:#ef4444}
+  .gp-ql-val{text-align:right;font-family:'JetBrains Mono',ui-monospace,monospace;font-variant-numeric:tabular-nums;font-size:9.5px;font-weight:700;color:var(--text)}
+
+  /* Row 3 & Row 4: Widescreen Multi-Column Grids */
+  .gp-ops-grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr) minmax(0,.95fr);gap:8px;align-items:stretch}
+  .gp-ops-grid.mode-queue{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr)}
+  .gp-ops-grid.mode-agents{grid-template-columns:1fr}
+  @media (max-width:1260px){.gp-ops-grid,.gp-ops-grid.mode-queue{grid-template-columns:1fr 1fr}}
+  @media (max-width:860px){.gp-ops-grid,.gp-ops-grid.mode-queue{grid-template-columns:1fr}}
+
+  .gp-bottom-grid{display:grid;grid-template-columns:minmax(0,.95fr) minmax(0,1.35fr);gap:8px;align-items:stretch}
+  .gp-bottom-grid.single{grid-template-columns:1fr}
+  @media (max-width:1180px){.gp-bottom-grid{grid-template-columns:1fr}}
+
+  .gp-card{
+    background:var(--card);border:1px solid var(--border);border-radius:10px;
+    overflow:hidden;box-shadow:var(--shadow-card);min-width:0;display:flex;flex-direction:column;
+  }
+  .gp-card-head{
+    padding:7px 11px;border-bottom:1px solid var(--border);background:var(--soft);
+    display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;flex-shrink:0;
+  }
+  .gp-card-title{font-size:11px;font-weight:800;color:var(--text);display:flex;align-items:center;gap:6px;white-space:nowrap}
+  .gp-card-meta{font-size:9.5px;color:var(--muted2);font-family:'JetBrains Mono',ui-monospace,monospace;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .gp-card-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+
+  /* Clean Split Sections inside Unified Operational Cards (zero cards-in-cards) */
+  .gp-split-sec{display:flex;flex-direction:column;min-width:0;flex:1}
+  .gp-split-sec + .gp-split-sec{border-top:1px solid var(--border)}
+  .gp-sec-subhead{
+    padding:5px 11px;background:var(--soft2);border-bottom:1px solid var(--border-soft);
+    display:flex;align-items:center;justify-content:space-between;gap:8px;flex-shrink:0;
+  }
+  .gp-sec-subt{font-size:10px;font-weight:700;color:var(--text-2);white-space:nowrap}
+  .gp-sec-subc{font-size:9.5px;font-weight:700;font-family:'JetBrains Mono',ui-monospace,monospace;font-variant-numeric:tabular-nums;color:var(--muted2)}
+
+  .gp-tbl-wrap{overflow:auto;max-height:260px;flex:1}
+  .gp-scroll{overflow-y:auto;max-height:132px;flex:1}
+  .gp-ops-grid.mode-queue .gp-tbl-wrap{max-height:520px}
+  .gp-ops-grid.mode-queue .gp-scroll{max-height:240px}
+  .gp-ops-grid.mode-agents .gp-scroll{max-height:250px}
+  .gp-bottom-grid.single .gp-tbl-wrap{max-height:540px}
+
+  .gp-tbl{width:100%;border-collapse:collapse;font-size:10.5px;font-variant-numeric:tabular-nums}
+  .gp-tbl th{
+    position:sticky;top:0;z-index:2;background:var(--soft2);color:var(--muted2);
+    font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.03em;
+    padding:5px 9px;text-align:left;border-bottom:1px solid var(--border);white-space:nowrap;
+  }
+  .gp-tbl td{padding:5px 9px;border-bottom:1px solid var(--border-soft);color:var(--text-2);vertical-align:middle}
+  .gp-tbl tbody tr:last-child td{border-bottom:none}
+  .gp-tbl tbody tr:hover{background:var(--row-hover)}
+  .gp-tbl .num{text-align:right;font-family:'JetBrains Mono',ui-monospace,monospace;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .gp-empty{padding:14px 12px;text-align:center;color:var(--faint);font-size:10.5px}
+
+  .gp-list-item{
+    padding:6px 11px;border-bottom:1px solid var(--border-soft);
+    display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:10.5px;
+    transition:background .1s ease;
+  }
+  .gp-list-item:last-child{border-bottom:none}
+  .gp-list-item:hover{background:var(--row-hover)}
+  .gp-agent-col{min-width:0;flex:1;display:flex;flex-direction:column;gap:1.5px}
+  .gp-agent-name{font-weight:700;color:var(--text);font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .gp-agent-sub{font-size:9px;color:var(--muted2);font-family:'JetBrains Mono',ui-monospace,monospace;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .gp-lot-tag{font-size:9px;color:var(--faint);font-weight:600;margin-left:5px}
+  .gp-qbar{height:3.5px;width:100%;max-width:170px;border-radius:3px;background:var(--soft2);overflow:hidden;margin-top:2px}
+  .gp-qbar-fill{height:100%;border-radius:3px;background:var(--accent);transition:width .25s ease}
+  .gp-qbar-fill.warn{background:#f59e0b}
+  .gp-qbar-fill.err{background:#ef4444}
+  .gp-online-dot{display:inline-block;width:6px;height:6px;border-radius:99px;background:#10b981;margin-right:5px;vertical-align:middle}
+  .gp-offline-dot{display:inline-block;width:6px;height:6px;border-radius:99px;background:var(--border-strong);margin-right:5px;vertical-align:middle}
+  .gp-st{font-weight:700;font-size:9.5px;white-space:nowrap}
+  .gp-st.wait{color:var(--info-tx)}
+  .gp-st.ok{color:var(--ok-tx)}
+  .gp-st.run{color:var(--accent)}
+  .gp-st.done{color:var(--muted2)}
+  .gp-st.err{color:var(--err-tx)}
+  .gp-st.warn{color:var(--warn-tx)}
+  .gp-canal{font-size:9.5px;font-weight:700;white-space:nowrap}
+  .gp-canal.chat{color:var(--accent)}
+  .gp-canal.mail{color:var(--info-tx)}
+
+  .gp-filter-bar{display:inline-flex;align-items:center;gap:2px;background:var(--card);border:1px solid var(--border);border-radius:6px;padding:1.5px}
+  .gp-fbtn{
+    border:none;background:transparent;color:var(--muted2);
+    border-radius:4px;padding:2px 7px;font-size:9.5px;font-weight:700;cursor:pointer;font-family:inherit;white-space:nowrap;
+  }
+  .gp-fbtn:hover{color:var(--text)}
+  .gp-fbtn.active{background:var(--accent-soft);color:var(--accent)}
+
+  .gp-modal-backdrop{
+    position:fixed;inset:0;z-index:80;background:var(--overlay);
+    display:flex;align-items:center;justify-content:center;padding:16px;
+  }
+  .gp-modal{
+    width:100%;max-width:400px;background:var(--card);border:1px solid var(--border-strong);
+    border-top:2px solid var(--accent);border-radius:10px;padding:18px;box-shadow:var(--shadow-pop);
+  }
+  @media (prefers-reduced-motion:reduce){
+    .gp-btn,.gp-subtabs button,.gp-spark-fill,.gp-qbar-fill,.gp-dstat-fill,.vcc-dn-btn{transition:none}
+  }
 </style>
 </head>
 <body class="min-h-screen antialiased selection:bg-teal-600 selection:text-white">
@@ -2276,6 +2565,7 @@
         <button data-tab="assiduite" role="tab" class="tab-btn" title="Check assiduité"><span class="tab-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><path d="M9 16l2 2 4-4"/></svg></span><span class="tab-label">Check assiduité</span></button>
         <button data-tab="audit" role="tab" class="tab-btn" title="Audit"><span class="tab-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span><span class="tab-label">Audit</span></button>
         <button data-tab="effisciency" role="tab" class="tab-btn" title="Analyse efficiency"><span class="tab-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg></span><span class="tab-label">Analyse efficiency</span></button>
+        <button data-tab="pauses" role="tab" class="tab-btn" title="Gestion de pauses"><span class="tab-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="10" y1="9" x2="10" y2="15"/><line x1="14" y1="9" x2="14" y2="15"/></svg></span><span class="tab-label">Gestion de pauses</span></button>
       </div>
     </nav>
     <div class="sb-footer">
@@ -2494,7 +2784,7 @@
           </span>
         </div>
         <div class="fq-spacer"></div>
-        <input id="flash-hist-date" type="date" class="fq-input" title="Choisir la date : le Flash QS de ce jour se charge automatiquement (base de données, lecture seule)" aria-label="Date Flash QS">
+        <span class="vcc-date-nav"><button type="button" class="vcc-dn-btn" onclick="window.vccStepDate('flash-hist-date',-1)" title="Jour précédent" aria-label="Date Flash QS : jour précédent">‹</button><input id="flash-hist-date" type="date" class="fq-input" title="Choisir la date : le Flash QS de ce jour se charge automatiquement (base de données, lecture seule)" aria-label="Date Flash QS"><button type="button" class="vcc-dn-btn" onclick="window.vccStepDate('flash-hist-date',1)" title="Jour suivant" aria-label="Date Flash QS : jour suivant">›</button></span>
         <button id="flash-hist-live" type="button" class="hidden fq-btn info">Retour live</button>
         <button id="flash-only-done" type="button" class="fq-btn" aria-pressed="false" title="Masque les créneaux en cours et à venir dans tous les tableaux (idéal pour les captures d'écran)">Réalisés seuls</button>
         <button id="flash-reload" type="button" class="fq-btn" title="Recharger les prévisions depuis flash_qs_prev.json">↻ Prévisions</button>
@@ -2719,7 +3009,7 @@
           <button type="button" class="pf-seg-btn" data-pfch="mails">Mails</button>
           <button type="button" class="pf-seg-btn" data-pfch="out">Out</button>
         </div>
-        <input id="perf-hist-date" type="date" class="pf-input" title="Choisir la date : la performance de ce jour se charge automatiquement (historisée, lecture seule)">
+        <span class="vcc-date-nav"><button type="button" class="vcc-dn-btn" onclick="window.vccStepDate('perf-hist-date',-1)" title="Jour précédent" aria-label="Date Performance : jour précédent">‹</button><input id="perf-hist-date" type="date" class="pf-input" title="Choisir la date : la performance de ce jour se charge automatiquement (historisée, lecture seule)" aria-label="Date Performance"><button type="button" class="vcc-dn-btn" onclick="window.vccStepDate('perf-hist-date',1)" title="Jour suivant" aria-label="Date Performance : jour suivant">›</button></span>
         <button id="perf-hist-live" type="button" class="hidden pf-btn pf-btn-live">Retour live</button>
         <button id="perf-refresh" type="button" class="pf-btn">↻ Actualiser</button>
         <button id="perf-export" type="button" class="pf-btn pf-btn-exp">Export</button>
@@ -2752,6 +3042,334 @@
   <!-- ═══ Onglet ANALYSE EFFISCIENCY (module isolé - voir effisciency.js) ═══ -->
   <div id="tab-effisciency" class="tab-panel hidden"><div id="eff-root"></div></div>
 
+  <!-- ═══ Onglet GESTION DE PAUSES (Administration Manager — Precision Ops Widescreen) ═══ -->
+  <div id="tab-pauses" class="tab-panel hidden">
+    <div class="gp-root">
+      <!-- Slim Top Command Bar -->
+      <div class="gp-topbar">
+        <div class="gp-title-blk">
+          <h2 class="gp-title">Gestion des pauses</h2>
+          <span class="gp-ctx" id="gp-sync-meta">LOT 4 Chat · Autres lots Mail-Phone · PIN 5 chiffres</span>
+        </div>
+        <div class="gp-actions">
+          <a href="/pauses" target="_blank" rel="noopener noreferrer" class="gp-btn primary" title="Ouvrir l'interface dédiée aux agents dans un nouvel onglet">Ouvrir Espace Agent</a>
+          <button type="button" id="gp-copy-agent-url" class="gp-btn" title="Copier l'URL de la page agent (/pauses)">Copier /pauses</button>
+          <a href="/admin" target="_blank" rel="noopener noreferrer" class="gp-btn" title="Ouvrir la page Manager autonome (/admin)">Ouvrir /admin</a>
+          <button type="button" id="gp-copy-admin-url" class="gp-btn" title="Copier l'URL de la page Manager (/admin)">Copier /admin</button>
+          <button type="button" id="gp-btn-refresh" class="gp-btn info">Actualiser</button>
+          <button type="button" class="gp-btn" onclick="captureElement(document.getElementById('tab-pauses'), 'gestion_pauses')">Capturer</button>
+          <button type="button" id="gp-btn-change-pin" class="gp-btn hidden" title="Gérer le code PIN des managers non-WFM (/admin)">PIN /admin</button>
+        </div>
+      </div>
+
+      <div id="gp-feedback" class="gp-banner hidden"></div>
+
+      <!-- Auth Gate (PIN setup / login, fallback si session WFM expirée) -->
+      <div id="gp-auth-gate" class="gp-auth-card hidden">
+        <h3 class="gp-auth-title" id="gp-auth-title">Accès Manager</h3>
+        <p class="gp-auth-desc" id="gp-auth-desc">Saisissez le code PIN manager pour valider les demandes, gérer le gel par canal et suivre les dépassements.</p>
+        <form id="gp-auth-form" style="display:flex;flex-direction:column;gap:10px;">
+          <div>
+            <label class="gp-lbl" for="gp-inp-pin" id="gp-lbl-pin">Code PIN manager</label>
+            <input id="gp-inp-pin" class="gp-inp" type="password" autocomplete="current-password" placeholder="Saisir le code PIN" required>
+          </div>
+          <div id="gp-confirm-wrap" class="hidden">
+            <label class="gp-lbl" for="gp-inp-pin2">Confirmer le code PIN</label>
+            <input id="gp-inp-pin2" class="gp-inp" type="password" autocomplete="new-password" placeholder="Confirmer (6 caractères min.)">
+          </div>
+          <div id="gp-auth-err" class="gp-banner err hidden"></div>
+          <button type="submit" id="gp-auth-submit" class="gp-btn primary" style="height:32px;font-size:11.5px;">Déverrouiller</button>
+        </form>
+      </div>
+
+      <!-- Unlocked Widescreen Admin Cockpit -->
+      <div id="gp-admin-body" class="gp-admin-body hidden">
+
+        <!-- Unified Toolbar: Segmented Sub-tabs (left) + Canal Freeze Controls (right) -->
+        <div class="gp-subbar">
+          <div class="gp-subtabs" role="tablist" aria-label="Vues gestion de pauses">
+            <button type="button" class="active" data-gp-sub="overview">Vue globale</button>
+            <button type="button" data-gp-sub="queue">Validation <span class="gp-sub-cnt" id="gp-cnt-queue">0</span></button>
+            <button type="button" data-gp-sub="agents">Suivi agents <span class="gp-sub-cnt" id="gp-cnt-agents">0</span></button>
+            <button type="button" data-gp-sub="analytics">Analytique</button>
+            <button type="button" data-gp-sub="history">Historique <span class="gp-sub-cnt" id="gp-cnt-history">0</span></button>
+          </div>
+
+          <div class="gp-ctrl-strip">
+            <span class="gp-ctrl-lbl">Gel canaux</span>
+            <button type="button" id="gp-toggle-chat" class="gp-btn ok xs">Chat (LOT 4) : Actif</button>
+            <button type="button" id="gp-toggle-mail" class="gp-btn ok xs">Mail-Phone : Actif</button>
+            <span class="gp-ctrl-sep" aria-hidden="true"></span>
+            <span class="gp-rule-note">Auto 3/5m (1h) · Pause 5 max 2 · Non-5 FIFO · Exp 60/65m</span>
+          </div>
+        </div>
+
+        <!-- Row 1: 6 Executive KPIs -->
+        <div class="gp-kpis">
+          <div class="gp-kpi accent-info">
+            <div class="gp-kpi-top"><span class="gp-kpi-lbl">En attente</span></div>
+            <span class="gp-kpi-val info" id="gp-kpi-pending">0</span>
+            <span class="gp-kpi-sub">File validation manager</span>
+          </div>
+          <div class="gp-kpi accent-ok">
+            <div class="gp-kpi-top"><span class="gp-kpi-lbl">Validées</span></div>
+            <span class="gp-kpi-val ok" id="gp-kpi-validated">0</span>
+            <span class="gp-kpi-sub">Attente départ (exp. 65m)</span>
+          </div>
+          <div class="gp-kpi accent-teal">
+            <div class="gp-kpi-top"><span class="gp-kpi-lbl">En pause</span></div>
+            <span class="gp-kpi-val teal" id="gp-kpi-running">0</span>
+            <span class="gp-kpi-sub">Absents du flux actuellement</span>
+          </div>
+          <div class="gp-kpi accent-err">
+            <div class="gp-kpi-top"><span class="gp-kpi-lbl">Dépassements</span></div>
+            <span class="gp-kpi-val err" id="gp-kpi-overtime">0</span>
+            <span class="gp-kpi-sub">Quota &gt; 30 min / jour</span>
+          </div>
+          <div class="gp-kpi accent-warn">
+            <div class="gp-kpi-top"><span class="gp-kpi-lbl">Disponibles</span></div>
+            <span class="gp-kpi-val" id="gp-kpi-avail">0</span>
+            <span class="gp-kpi-sub">Actifs en poste ce jour</span>
+          </div>
+          <div class="gp-kpi">
+            <div class="gp-kpi-top"><span class="gp-kpi-lbl">En ligne · PIN</span></div>
+            <span class="gp-kpi-val" id="gp-kpi-online">0</span>
+            <span class="gp-kpi-sub" id="gp-kpi-reg-sub">0 / 0 PIN créés</span>
+          </div>
+        </div>
+
+        <!-- Row 2: Widescreen SVG Analytics Studio -->
+        <div id="gp-analytics-row" class="gp-analytics">
+          <div class="gp-card">
+            <div class="gp-card-head">
+              <div class="gp-card-title">Flux horaire &amp; tendance (06h – 22h)</div>
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <span class="gp-card-meta" id="gp-peak-meta">Pic —</span>
+                <div class="gp-legend">
+                  <span class="gp-leg-item"><span class="gp-leg-dot" style="background:var(--accent)"></span>Chat</span>
+                  <span class="gp-leg-item"><span class="gp-leg-dot" style="background:#3b82f6"></span>Mail-Phone</span>
+                  <span class="gp-leg-item"><span class="gp-leg-dot" style="background:#f59e0b;height:2px"></span>Total</span>
+                </div>
+              </div>
+            </div>
+            <div class="gp-chart-body">
+              <div id="gp-chart-hourly"></div>
+            </div>
+          </div>
+
+          <div class="gp-card">
+            <div class="gp-card-head">
+              <div class="gp-card-title">Équilibre par canal</div>
+              <span class="gp-card-meta" id="gp-canal-meta">0 dem.</span>
+            </div>
+            <div class="gp-chart-body">
+              <div id="gp-chart-donut"></div>
+            </div>
+          </div>
+
+          <div class="gp-card">
+            <div class="gp-card-head">
+              <div class="gp-card-title">Mix durées &amp; synthèse</div>
+              <span class="gp-card-meta" id="gp-type-meta">Aujourd'hui</span>
+            </div>
+            <div class="gp-chart-body">
+              <div id="gp-chart-types" class="gp-spark-list"></div>
+              <div class="gp-mini-kpis">
+                <div class="gp-mini-k">
+                  <span class="gp-mini-kl">Durée moy.</span>
+                  <span class="gp-mini-kv" id="gp-an-avg">00:00</span>
+                </div>
+                <div class="gp-mini-k">
+                  <span class="gp-mini-kl">Terminées</span>
+                  <span class="gp-mini-kv" id="gp-an-done">0</span>
+                </div>
+                <div class="gp-mini-k">
+                  <span class="gp-mini-kl">Cumul jour</span>
+                  <span class="gp-mini-kv" id="gp-an-total">00:00:00</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 4th Panel shown in Analytics sub-tab: Daily 30m Quota Health -->
+          <div id="gp-quota-card" class="gp-card hidden">
+            <div class="gp-card-head">
+              <div class="gp-card-title">Consommation quota (30 min/j) — Top agents</div>
+              <span class="gp-card-meta" id="gp-quota-meta">0 actifs</span>
+            </div>
+            <div class="gp-chart-body">
+              <div id="gp-chart-quota" class="gp-quota-lead"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Row 3: 3-Column Widescreen Operations Grid -->
+        <div id="gp-view-grid" class="gp-ops-grid">
+          <!-- Column 1: Manager Validation Queue -->
+          <div id="gp-col-validation" class="gp-card">
+            <div class="gp-card-head">
+              <div class="gp-card-title">File de validation</div>
+              <span class="gp-card-meta" id="gp-pending-meta">0 demande(s)</span>
+            </div>
+            <div class="gp-tbl-wrap">
+              <table class="gp-tbl">
+                <thead>
+                  <tr>
+                    <th>Heure</th>
+                    <th>Agent</th>
+                    <th>Canal</th>
+                    <th>Durée</th>
+                    <th style="text-align:right;">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="gp-pending-tbody">
+                  <tr><td colspan="5" class="gp-empty">Aucune demande en attente.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Column 2: Unified Live Monitor (Validées + En Pause, divided cleanly) -->
+          <div id="gp-col-live" class="gp-card">
+            <div class="gp-card-head">
+              <div class="gp-card-title">Suivi temps réel</div>
+              <span class="gp-card-meta" id="gp-live-meta">0 val. · 0 en cours</span>
+            </div>
+            <div class="gp-split-sec">
+              <div class="gp-sec-subhead">
+                <span class="gp-sec-subt">Validées (attente départ)</span>
+                <span class="gp-sec-subc" id="gp-validated-meta">0</span>
+              </div>
+              <div id="gp-validated-list" class="gp-scroll">
+                <div class="gp-empty">Aucune pause validée en attente de départ.</div>
+              </div>
+            </div>
+            <div class="gp-split-sec">
+              <div class="gp-sec-subhead">
+                <span class="gp-sec-subt">Actuellement en pause</span>
+                <span class="gp-sec-subc" id="gp-running-meta">0</span>
+              </div>
+              <div id="gp-running-list" class="gp-scroll">
+                <div class="gp-empty">Aucun agent en pause actuellement.</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Column 3: Unified Quota Risk & Availability (Dépassements + Disponibles, divided cleanly) -->
+          <div id="gp-col-risk" class="gp-card">
+            <div class="gp-card-head">
+              <div class="gp-card-title">Risques quota &amp; Disponibles</div>
+              <span class="gp-card-meta" id="gp-risk-meta">0 dépassement · 0 dispo</span>
+            </div>
+            <div class="gp-split-sec">
+              <div class="gp-sec-subhead">
+                <span class="gp-sec-subt" style="color:var(--err-tx);">Dépassement (&gt; 30 min)</span>
+                <span class="gp-sec-subc" id="gp-overtime-meta">0</span>
+              </div>
+              <div id="gp-overtime-list" class="gp-scroll">
+                <div class="gp-empty">Aucun dépassement.</div>
+              </div>
+            </div>
+            <div class="gp-split-sec">
+              <div class="gp-sec-subhead">
+                <span class="gp-sec-subt">Disponibles</span>
+                <span class="gp-sec-subc" id="gp-avail-meta">0</span>
+              </div>
+              <div id="gp-avail-list" class="gp-scroll">
+                <div class="gp-empty">Aucun agent actif aujourd'hui.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Row 4: 2-Column Widescreen Directory & Audit Trail -->
+        <div id="gp-bottom-grid" class="gp-bottom-grid">
+          <!-- Left: Registered Agents / 5-Digit PIN Reset -->
+          <div id="gp-accounts-card" class="gp-card">
+            <div class="gp-card-head">
+              <div class="gp-card-title">Comptes PIN (5 chiffres)</div>
+              <div class="gp-card-tools">
+                <input id="gp-reg-search" type="search" class="gp-inp sm" placeholder="Rechercher nom / LOT…" aria-label="Rechercher un compte agent inscrit">
+                <span class="gp-card-meta" id="gp-reg-meta">0 / 0</span>
+              </div>
+            </div>
+            <div class="gp-tbl-wrap">
+              <table class="gp-tbl">
+                <thead>
+                  <tr>
+                    <th>Agent</th>
+                    <th>LOT</th>
+                    <th>Canal</th>
+                    <th>État</th>
+                    <th style="text-align:right;">Sécurité</th>
+                  </tr>
+                </thead>
+                <tbody id="gp-reg-tbody">
+                  <tr><td colspan="5" class="gp-empty">Aucun agent n'a encore créé de code PIN 5 chiffres.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Right: History Table -->
+          <div id="gp-view-history" class="gp-card">
+            <div class="gp-card-head">
+              <div class="gp-card-title">Historique récent (50 dernières)</div>
+              <div class="gp-card-tools">
+                <div class="gp-filter-bar" role="group" aria-label="Filtrer l'historique par canal">
+                  <button type="button" class="gp-fbtn active" data-gp-hf="all">Tous</button>
+                  <button type="button" class="gp-fbtn" data-gp-hf="Chat">Chat</button>
+                  <button type="button" class="gp-fbtn" data-gp-hf="Mail-Phone">Mail-Phone</button>
+                </div>
+                <input id="gp-hist-search" type="search" class="gp-inp sm" placeholder="Filtrer agent / durée…" aria-label="Filtrer l'historique par agent">
+                <span class="gp-card-meta" id="gp-history-meta">0</span>
+              </div>
+            </div>
+            <div class="gp-tbl-wrap">
+              <table class="gp-tbl">
+                <thead>
+                  <tr>
+                    <th>Date / Heure</th>
+                    <th>Agent</th>
+                    <th>Canal</th>
+                    <th>Type</th>
+                    <th class="num">Durée</th>
+                    <th style="text-align:right;">Statut</th>
+                  </tr>
+                </thead>
+                <tbody id="gp-history-tbody">
+                  <tr><td colspan="6" class="gp-empty">Aucun historique.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Change Manager PIN Modal -->
+    <div id="gp-pin-modal" class="gp-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="gp-pin-modal-title">
+      <div class="gp-modal">
+        <h3 id="gp-pin-modal-title" class="gp-auth-title">Modifier le code PIN manager</h3>
+        <form id="gp-pin-change-form" style="display:flex;flex-direction:column;gap:10px;margin-top:10px;">
+          <div>
+            <label class="gp-lbl" for="gp-pin-old">Code PIN actuel</label>
+            <input id="gp-pin-old" class="gp-inp" type="password" autocomplete="current-password" required>
+          </div>
+          <div>
+            <label class="gp-lbl" for="gp-pin-new">Nouveau code PIN (6 caractères min.)</label>
+            <input id="gp-pin-new" class="gp-inp" type="password" autocomplete="new-password" required>
+          </div>
+          <div id="gp-pin-change-err" class="gp-banner err hidden"></div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+            <button type="button" id="gp-pin-cancel" class="gp-btn">Annuler</button>
+            <button type="submit" class="gp-btn primary">Enregistrer</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
   <!-- ═══ Onglet TIMELINES (Precision Ops Widescreen) ═══ -->
   <div id="tab-timelines" class="tab-panel hidden">
     <div class="tlw-root">
@@ -2770,7 +3388,7 @@
             <option value="ready">Prêt ↓</option>
             <option value="pause">Pause ↓</option>
           </select>
-          <input id="tl-date" type="date" class="tlw-inp" aria-label="Date des timelines">
+          <span class="vcc-date-nav"><button type="button" class="vcc-dn-btn" onclick="window.vccStepDate('tl-date',-1)" title="Jour précédent" aria-label="Date des timelines : jour précédent">‹</button><input id="tl-date" type="date" class="tlw-inp" aria-label="Date des timelines"><button type="button" class="vcc-dn-btn" onclick="window.vccStepDate('tl-date',1)" title="Jour suivant" aria-label="Date des timelines : jour suivant">›</button></span>
           <button id="tl-refresh" type="button" class="tlw-btn">↻ Actualiser</button>
           <button id="tl-export" type="button" class="tlw-btn ok">⬇ Export</button>
           <button id="tl-capture" type="button" class="tlw-btn info" onclick="captureElement(document.getElementById('tab-timelines'), 'timelines')">Capturer</button>
@@ -5622,7 +6240,7 @@ async function captureElement(el, filename) {
         cEl.style.overflow = 'visible';
 
         // Expand scrollable alert lists / tables in the clone so cards are never cut mid-row
-        cEl.querySelectorAll('.al-list, .al-tbl-wrap, .as-scroll, .tlw-dtbl-wrap, .tlw-tbl-wrap, .pr-tbl-wrap, .qf-tbl-wrap').forEach(node => {
+        cEl.querySelectorAll('.al-list, .al-tbl-wrap, .as-scroll, .tlw-dtbl-wrap, .tlw-tbl-wrap, .pr-tbl-wrap, .qf-tbl-wrap, .gp-tbl-wrap, .gp-scroll').forEach(node => {
           node.style.maxHeight = 'none';
           node.style.overflow = 'visible';
         });
@@ -6298,8 +6916,13 @@ function applyTlSubtab() {
 function tlEventCat(ev) {
   if (ev.p) return { cat: 'pause', prio: 60, color: 'amber', label: ev.l || 'Pause' };
   if (ev.c === 'blue') {
-    const isMail = String(ev.m || '').toLowerCase().includes('case');
-    return { cat: 'connected', prio: isMail ? 85 : 90, color: 'blue', label: ev.l || (isMail ? 'Mail actif' : 'En appel') };
+    const canalComp = String(ev.m || '') + ' ' + String(ev.q || '');
+    const isCaseSf = /case[\s-]*sf/i.test(canalComp);
+    const isMail = isCaseSf || canalComp.toLowerCase().includes('case');
+    const lbl = isCaseSf
+      ? (!ev.l || /en\s*appel|mail\s*actif|connected/i.test(ev.l) ? 'Traitement-mail' : ev.l)
+      : (ev.l || (isMail ? 'Traitement-mail' : 'En appel'));
+    return { cat: 'connected', prio: isMail ? 85 : 90, color: 'blue', label: lbl };
   }
   if (ev.c === 'violet') return { cat: 'wrap', prio: 80, color: 'violet', label: ev.l || 'Wrap-up' };
   if (ev.c === 'cyan') return { cat: 'ringing', prio: 70, color: 'cyan', label: ev.l || 'Sonnerie' };
@@ -7096,6 +7719,7 @@ const TAB_META = {
   assiduite:   ["WFM & Qualité",    "Check assiduité"],
   audit:       ["WFM & Qualité",    "Audit"],
   effisciency: ["WFM & Qualité",    "Analyse efficiency"],
+  pauses:      ["WFM & Qualité",    "Gestion de pauses"],
 };
 
 function showTab(name) {
@@ -7115,6 +7739,7 @@ function showTab(name) {
   window.scrollTo({ top: 0 });
   if (name === 'timelines') { try { fetchTimelinesLive(); } catch (e) {} loadTimelines(); }   // fetch dédié + re-render à l'ouverture (try : l'appel initial au chargement précède des déclarations plus bas)
   else if (name === 'assiduite') { try { fetchTimelinesLive(); } catch (e) {} }
+  else if (name === 'pauses' && typeof window.gpOnTabOpen === 'function') { try { window.gpOnTabOpen(); } catch (e) {} }
 }
 document.querySelectorAll(".tab-btn").forEach(btn => { btn.onclick = () => showTab(btn.dataset.tab); });
 window.addEventListener("hashchange", () => showTab(location.hash.slice(1)));
@@ -8769,8 +9394,8 @@ function openExportModal(kind) {
         <input id="exp-year" type="number" min="2024" max="2100" value="${new Date().getFullYear()}" class="w-20 mt-0.5 px-2 py-1.5 border-2 border-slate-200 rounded-lg text-[11px] font-bold text-slate-700"></label>
     </div>
     <div class="flex gap-2 mt-2">
-      <label class="flex-1 text-[10px] font-bold text-slate-500">Du <input id="exp-from" type="date" value="${today}" class="w-full mt-0.5 px-2 py-1.5 border-2 border-slate-200 rounded-lg text-[11px] font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-300"></label>
-      <label class="flex-1 text-[10px] font-bold text-slate-500">Au <input id="exp-to" type="date" value="${today}" class="w-full mt-0.5 px-2 py-1.5 border-2 border-slate-200 rounded-lg text-[11px] font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-300"></label>
+      <label class="flex-1 text-[10px] font-bold text-slate-500">Du <span class="vcc-date-nav exp-date-nav"><button type="button" class="vcc-dn-btn" onclick="window.vccStepDate('exp-from',-1)" title="Jour précédent" aria-label="Date de début : jour précédent">‹</button><input id="exp-from" type="date" value="${today}" class="focus:outline-none"><button type="button" class="vcc-dn-btn" onclick="window.vccStepDate('exp-from',1)" title="Jour suivant" aria-label="Date de début : jour suivant">›</button></span></label>
+      <label class="flex-1 text-[10px] font-bold text-slate-500">Au <span class="vcc-date-nav exp-date-nav"><button type="button" class="vcc-dn-btn" onclick="window.vccStepDate('exp-to',-1)" title="Jour précédent" aria-label="Date de fin : jour précédent">‹</button><input id="exp-to" type="date" value="${today}" class="focus:outline-none"><button type="button" class="vcc-dn-btn" onclick="window.vccStepDate('exp-to',1)" title="Jour suivant" aria-label="Date de fin : jour suivant">›</button></span></label>
     </div>
     <div id="exp-status" class="text-[10px] text-slate-400 mt-2 min-h-[14px]"></div>
     <div class="flex gap-2 mt-2">
@@ -9822,5 +10447,903 @@ setInterval(alertsTick, 3000);
 <script src="assiduite.js?v=43"></script>
 <script src="audit.js?v=10"></script>
 <script src="effisciency.js?v=16"></script>
+<script>
+/* ═══════════════ GLOBAL DATE STEPPER (used across all tabs & modals) ═══════════════ */
+window.vccStepDate = function (inputId, deltaDays) {
+  const el = document.getElementById(inputId);
+  if (!el) return;
+  const raw = String(el.value || '').trim();
+  let dt;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    const p = raw.split('-').map(Number);
+    dt = new Date(Date.UTC(p[0], p[1] - 1, p[2]));
+  } else {
+    const now = new Date();
+    dt = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
+  }
+  dt.setUTCDate(dt.getUTCDate() + (Number(deltaDays) || 0));
+  const y = dt.getUTCFullYear();
+  const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(dt.getUTCDate()).padStart(2, '0');
+  const next = y + '-' + m + '-' + d;
+  if (el.min && next < el.min) return;
+  if (el.max && next > el.max) return;
+  el.value = next;
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+};
+
+/* ═══════════════ GESTION DE PAUSES — ADMIN CONSOLE (Precision Ops Widescreen) ═══════════════ */
+(function () {
+  'use strict';
+
+  const DAILY_QUOTA_MS = 30 * 60 * 1000;
+  const _wfmBootToken = (document.querySelector('meta[name="vcc-wfm-token"]') || {}).content || '';
+  const GP = {
+    token: _wfmBootToken, // Minted server-side ONLY on WFM dashboard delivery (no PIN gate for WFM)
+    authSource: 'none',   // 'env' | 'stored' | 'none'
+    configured: false,
+    subTab: 'overview',
+    data: null,
+    pollTimer: null,
+    tickTimer: null,
+    confirmDeleteId: null,
+    confirmResetId: null,
+    histCanal: 'all',
+    histSearch: '',
+    regSearch: '',
+    serverOffsetMs: 0,
+    busy: false,
+  };
+
+  function _gp$(id) { return document.getElementById(id); }
+  function _gpEsc(val) {
+    return String(val ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+  function _gpFmtHMS(ms) {
+    const s = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const sec = s % 60;
+    const p = (n) => (n < 10 ? '0' + n : String(n));
+    return p(h) + ':' + p(m) + ':' + p(sec);
+  }
+  function _gpFmtMS(ms) {
+    const s = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const sec = s % 60;
+    const p = (n) => (n < 10 ? '0' + n : String(n));
+    return h > 0 ? p(h) + ':' + p(m) + ':' + p(sec) : p(m) + ':' + p(sec);
+  }
+  function _gpShortTime(ts) {
+    const parts = String(ts || '').split(' ');
+    return parts.length >= 2 ? parts[1] : String(ts || '—');
+  }
+  function _gpParseMin(pauseType) {
+    const m = String(pauseType || '').match(/(\d+)/);
+    return m ? parseInt(m[1], 10) : 0;
+  }
+  function _gpFeedback(msg, kind) {
+    const el = _gp$('gp-feedback');
+    if (!el) return;
+    if (!msg) { el.classList.add('hidden'); el.textContent = ''; return; }
+    el.className = 'gp-banner ' + (kind || 'info');
+    el.textContent = msg;
+    el.classList.remove('hidden');
+  }
+  function _gpToast(msg, kind) {
+    if (typeof toast === 'function') toast(msg, kind === 'err' ? 'err' : kind === 'warn' ? 'warn' : 'ok', 4000);
+    _gpFeedback(msg, kind);
+  }
+  function _gpTabVisible() {
+    const t = _gp$('tab-pauses');
+    return Boolean(t && !t.classList.contains('hidden'));
+  }
+
+  async function _gpFetch(url, opts) {
+    const headers = { 'Content-Type': 'application/json' };
+    if (GP.token) headers['Authorization'] = 'Bearer ' + GP.token;
+    const res = await fetch(url, Object.assign({ headers }, opts || {}));
+    const json = await res.json().catch(() => ({ ok: false, message: 'Réponse invalide.' }));
+    return { status: res.status, json };
+  }
+
+  function _gpApplySubTab() {
+    document.querySelectorAll('[data-gp-sub]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.gpSub === GP.subTab);
+    });
+    const analytics = _gp$('gp-analytics-row');
+    const quotaCard = _gp$('gp-quota-card');
+    const grid = _gp$('gp-view-grid');
+    const colVal = _gp$('gp-col-validation');
+    const colLive = _gp$('gp-col-live');
+    const colRisk = _gp$('gp-col-risk');
+    const bottomGrid = _gp$('gp-bottom-grid');
+    const accounts = _gp$('gp-accounts-card');
+    const histCard = _gp$('gp-view-history');
+    if (!grid || !colVal || !colLive || !colRisk || !histCard || !analytics || !accounts || !bottomGrid || !quotaCard) return;
+
+    analytics.classList.remove('expanded');
+    quotaCard.classList.add('hidden');
+    grid.classList.remove('mode-queue', 'mode-agents');
+    bottomGrid.classList.remove('single');
+
+    if (GP.subTab === 'overview') {
+      analytics.classList.remove('hidden');
+      grid.classList.remove('hidden');
+      colVal.classList.remove('hidden');
+      colLive.classList.remove('hidden');
+      colRisk.classList.remove('hidden');
+      bottomGrid.classList.remove('hidden');
+      accounts.classList.remove('hidden');
+      histCard.classList.remove('hidden');
+    } else if (GP.subTab === 'queue') {
+      analytics.classList.add('hidden');
+      grid.classList.remove('hidden');
+      grid.classList.add('mode-queue');
+      colVal.classList.remove('hidden');
+      colLive.classList.remove('hidden');
+      colRisk.classList.add('hidden');
+      bottomGrid.classList.add('hidden');
+    } else if (GP.subTab === 'agents') {
+      analytics.classList.add('hidden');
+      grid.classList.remove('hidden');
+      grid.classList.add('mode-agents');
+      colVal.classList.add('hidden');
+      colLive.classList.add('hidden');
+      colRisk.classList.remove('hidden');
+      bottomGrid.classList.remove('hidden');
+      bottomGrid.classList.add('single');
+      accounts.classList.remove('hidden');
+      histCard.classList.add('hidden');
+    } else if (GP.subTab === 'analytics') {
+      analytics.classList.remove('hidden');
+      analytics.classList.add('expanded');
+      quotaCard.classList.remove('hidden');
+      grid.classList.add('hidden');
+      bottomGrid.classList.add('hidden');
+    } else if (GP.subTab === 'history') {
+      analytics.classList.add('hidden');
+      grid.classList.add('hidden');
+      bottomGrid.classList.remove('hidden');
+      bottomGrid.classList.add('single');
+      accounts.classList.add('hidden');
+      histCard.classList.remove('hidden');
+    }
+  }
+
+  function _gpRenderAuthState() {
+    const gate = _gp$('gp-auth-gate');
+    const body = _gp$('gp-admin-body');
+    const btnChg = _gp$('gp-btn-change-pin');
+    const unlocked = Boolean(GP.token);
+
+    if (unlocked) {
+      gate.classList.add('hidden');
+      body.classList.remove('hidden');
+      btnChg.classList.toggle('hidden', GP.authSource === 'env' || !GP.configured);
+    } else {
+      body.classList.add('hidden');
+      gate.classList.remove('hidden');
+      btnChg.classList.add('hidden');
+
+      const isSetup = !GP.configured;
+      _gp$('gp-auth-title').textContent = isSetup ? 'Configuration initiale du PIN Manager' : 'Accès Manager requis';
+      _gp$('gp-auth-desc').textContent = isSetup
+        ? 'Aucun code PIN manager n’est encore configuré. Définissez un code (6 caractères min.) pour protéger /admin.'
+        : 'Session WFM expirée — rechargez la page ou saisissez le code PIN manager.';
+      _gp$('gp-lbl-pin').textContent = isSetup ? 'Nouveau code PIN (6 caractères min.)' : 'Code PIN manager';
+      _gp$('gp-confirm-wrap').classList.toggle('hidden', !isSetup);
+      _gp$('gp-inp-pin2').required = isSetup;
+      _gp$('gp-auth-submit').textContent = isSetup ? 'Enregistrer et ouvrir' : 'Déverrouiller';
+    }
+  }
+
+  async function gpCheckAuth() {
+    try {
+      if (!GP.token) GP.token = (document.querySelector('meta[name="vcc-wfm-token"]') || {}).content || '';
+      const { json } = await _gpFetch('/api/pauses/auth/status', { method: 'GET' });
+      if (json && json.ok && json.data) {
+        GP.configured = Boolean(json.data.configured);
+        GP.authSource = json.data.source || 'none';
+        if (!json.data.authenticated) GP.token = '';
+      }
+      _gpRenderAuthState();
+      if (GP.token) await gpLoadData();
+    } catch {
+      _gpRenderAuthState();
+      _gpFeedback('Impossible de contacter le module Gestion de pauses.', 'err');
+    }
+  }
+
+  async function gpLoadData() {
+    if (!GP.token) return;
+    try {
+      const { status, json } = await _gpFetch('/api/pauses/manager/data', { method: 'POST', body: JSON.stringify({}) });
+      if (status === 401) {
+        GP.token = '';
+        _gpRenderAuthState();
+        _gpFeedback('Session manager expirée. Veuillez vous reconnecter.', 'warn');
+        return;
+      }
+      if (json && json.ok && json.data) {
+        if (json.data.serverNow) GP.serverOffsetMs = json.data.serverNow - Date.now();
+        GP.data = json.data;
+        _gpRenderData(json.data);
+        const now = new Date();
+        const p = (n) => (n < 10 ? '0' + n : String(n));
+        _gp$('gp-sync-meta').textContent = 'Sync ' + p(now.getHours()) + ':' + p(now.getMinutes()) + ':' + p(now.getSeconds()) + ' · LOT 4 Chat / Autres Mail-Phone';
+      }
+    } catch {
+      _gp$('gp-sync-meta').textContent = 'Erreur de synchronisation pauses.';
+    }
+  }
+
+  function _gpRenderHourlySvg(hourly) {
+    const el = _gp$('gp-chart-hourly');
+    const peakEl = _gp$('gp-peak-meta');
+    if (!el) return;
+    const rows = Array.isArray(hourly) && hourly.length ? hourly : [];
+    if (!rows.length) {
+      if (peakEl) peakEl.textContent = 'Pic —';
+      el.innerHTML = '<div class="gp-empty">Aucune donnée horaire.</div>';
+      return;
+    }
+
+    let peakSlot = rows[0];
+    rows.forEach((r) => {
+      const curTot = (Number(r.chat) || 0) + (Number(r.mailPhone) || 0);
+      const pkTot = (Number(peakSlot.chat) || 0) + (Number(peakSlot.mailPhone) || 0);
+      if (curTot > pkTot) peakSlot = r;
+    });
+    const pkVal = (Number(peakSlot.chat) || 0) + (Number(peakSlot.mailPhone) || 0);
+    if (peakEl) peakEl.textContent = pkVal > 0 ? 'Pic ' + String(peakSlot.hour).padStart(2, '0') + 'h (' + pkVal + ')' : 'Pic 0 dem.';
+
+    const maxVal = Math.max(4, ...rows.map((r) => (Number(r.chat) || 0) + (Number(r.mailPhone) || 0)));
+    const W = 520, H = 122, padL = 24, padR = 10, padT = 10, padB = 20;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const step = plotW / rows.length;
+    const barW = Math.max(10, Math.min(18, step * 0.56));
+
+    let defs = '<defs><linearGradient id="gpHourlyArea" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0%" stop-color="#f59e0b" stop-opacity="0.16"/>' +
+      '<stop offset="100%" stop-color="#f59e0b" stop-opacity="0.0"/>' +
+      '</linearGradient></defs>';
+
+    let grid = '';
+    for (let i = 0; i <= 2; i++) {
+      const val = Math.round((maxVal * i) / 2);
+      const y = padT + plotH - (val / maxVal) * plotH;
+      grid += '<line x1="' + padL + '" y1="' + y.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + y.toFixed(1) + '" stroke="var(--border-soft)" stroke-dasharray="2 3" />' +
+        '<text x="' + (padL - 5) + '" y="' + (y + 3).toFixed(1) + '" text-anchor="end" font-size="8.5" fill="var(--faint)" font-family="JetBrains Mono,monospace">' + val + '</text>';
+    }
+
+    let bars = '';
+    const linePts = [];
+    rows.forEach((r, idx) => {
+      const chat = Number(r.chat) || 0;
+      const mail = Number(r.mailPhone) || 0;
+      const tot = chat + mail;
+      const cx = padL + idx * step + step / 2;
+      const x = cx - barW / 2;
+      const chatH = (chat / maxVal) * plotH;
+      const mailH = (mail / maxVal) * plotH;
+      const totH = (tot / maxVal) * plotH;
+      const yMail = padT + plotH - mailH;
+      const yChat = yMail - chatH;
+      const yTot = padT + plotH - totH;
+      linePts.push({ x: cx, y: yTot, tot });
+
+      const titleTxt = _gpEsc(String(r.hour).padStart(2, '0') + 'h : ' + tot + ' dem. (Chat ' + chat + ', Mail-Phone ' + mail + ')');
+      bars += '<g><title>' + titleTxt + '</title>';
+      if (tot === 0) {
+        bars += '<rect x="' + x.toFixed(1) + '" y="' + (padT + plotH - 2) + '" width="' + barW.toFixed(1) + '" height="2" rx="1" fill="var(--soft2)" />';
+      } else {
+        if (mail > 0) {
+          bars += '<rect x="' + x.toFixed(1) + '" y="' + yMail.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + Math.max(2, mailH).toFixed(1) + '" rx="2" fill="#3b82f6" fill-opacity="0.88" />';
+        }
+        if (chat > 0) {
+          bars += '<rect x="' + x.toFixed(1) + '" y="' + yChat.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + Math.max(2, chatH).toFixed(1) + '" rx="2" fill="var(--accent)" fill-opacity="0.92" />';
+        }
+      }
+      if (idx % 2 === 0 || rows.length <= 10) {
+        bars += '<text x="' + cx.toFixed(1) + '" y="' + (H - 5) + '" text-anchor="middle" font-size="8.5" fill="var(--muted2)" font-family="JetBrains Mono,monospace">' + String(r.hour).padStart(2, '0') + 'h</text>';
+      }
+      bars += '</g>';
+    });
+
+    // Smooth polyline + soft area overlay for trend visibility
+    let trend = '';
+    if (linePts.length > 1) {
+      const polyPts = linePts.map((p) => p.x.toFixed(1) + ',' + p.y.toFixed(1)).join(' ');
+      const baseY = (padT + plotH).toFixed(1);
+      const areaD = 'M ' + linePts[0].x.toFixed(1) + ',' + baseY + ' L ' + linePts.map((p) => p.x.toFixed(1) + ',' + p.y.toFixed(1)).join(' L ') + ' L ' + linePts[linePts.length - 1].x.toFixed(1) + ',' + baseY + ' Z';
+      trend += '<path d="' + areaD + '" fill="url(#gpHourlyArea)" pointer-events="none" />';
+      trend += '<polyline points="' + polyPts + '" fill="none" stroke="#f59e0b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" pointer-events="none" />';
+      linePts.forEach((p) => {
+        if (p.tot > 0) trend += '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="2.2" fill="#f59e0b" stroke="var(--card)" stroke-width="1" pointer-events="none" />';
+      });
+    }
+
+    el.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" class="gp-chart-svg" role="img" aria-label="Activité horaire des pauses">' + defs + grid + trend + bars + '</svg>';
+  }
+
+  function _gpRenderDonutSvg(canalSplit, freezeState) {
+    const el = _gp$('gp-chart-donut');
+    if (!el) return;
+    const chat = Number(canalSplit && canalSplit.chat) || 0;
+    const mail = Number(canalSplit && canalSplit.mailPhone) || 0;
+    const total = chat + mail;
+    const fz = freezeState || {};
+    _gp$('gp-canal-meta').textContent = total + ' dem.';
+
+    const R = 39;
+    const C = 2 * Math.PI * R;
+    const chatLen = total > 0 ? (chat / total) * C : 0;
+    const mailLen = total > 0 ? (mail / total) * C : 0;
+    const chatPct = total > 0 ? Math.round((chat / total) * 100) : 0;
+    const mailPct = total > 0 ? 100 - chatPct : 0;
+
+    let arcs = '<circle cx="52" cy="52" r="' + R + '" fill="none" stroke="var(--soft2)" stroke-width="11" />' +
+      '<circle cx="52" cy="52" r="29" fill="none" stroke="var(--border-soft)" stroke-width="1" stroke-dasharray="2 2" />';
+    if (total > 0) {
+      if (chat > 0) {
+        arcs += '<circle cx="52" cy="52" r="' + R + '" fill="none" stroke="var(--accent)" stroke-width="11" stroke-dasharray="' + chatLen.toFixed(2) + ' ' + C.toFixed(2) + '" transform="rotate(-90 52 52)" />';
+      }
+      if (mail > 0) {
+        arcs += '<circle cx="52" cy="52" r="' + R + '" fill="none" stroke="#3b82f6" stroke-width="11" stroke-dasharray="' + mailLen.toFixed(2) + ' ' + C.toFixed(2) + '" stroke-dashoffset="' + (-chatLen).toFixed(2) + '" transform="rotate(-90 52 52)" />';
+      }
+    }
+
+    el.innerHTML =
+      '<div class="gp-donut-wrap">' +
+        '<svg viewBox="0 0 104 104" class="gp-donut-svg" role="img" aria-label="Répartition des pauses par canal">' +
+          arcs +
+          '<text x="52" y="50" text-anchor="middle" font-size="18" font-weight="800" fill="var(--text)" font-family="JetBrains Mono,monospace">' + total + '</text>' +
+          '<text x="52" y="62" text-anchor="middle" font-size="7.5" font-weight="700" fill="var(--muted2)">DEMANDES</text>' +
+        '</svg>' +
+        '<div class="gp-donut-stats">' +
+          '<div class="gp-dstat">' +
+            '<div class="gp-dstat-head"><span><span class="gp-leg-dot" style="background:var(--accent);margin-right:4px;"></span>Chat (LOT 4)</span><span class="gp-dstat-val">' + chat + ' · ' + chatPct + '%</span></div>' +
+            '<div class="gp-dstat-bar"><div class="gp-dstat-fill" style="width:' + chatPct + '%;background:var(--accent);"></div></div>' +
+            '<span class="gp-dstat-sub">' + (fz.chat ? 'Canal actuellement gelé' : 'Flux ouvert') + '</span>' +
+          '</div>' +
+          '<div class="gp-dstat">' +
+            '<div class="gp-dstat-head"><span><span class="gp-leg-dot" style="background:#3b82f6;margin-right:4px;"></span>Mail-Phone</span><span class="gp-dstat-val">' + mail + ' · ' + mailPct + '%</span></div>' +
+            '<div class="gp-dstat-bar"><div class="gp-dstat-fill" style="width:' + mailPct + '%;background:#3b82f6;"></div></div>' +
+            '<span class="gp-dstat-sub">' + (fz.mailPhone ? 'Canal actuellement gelé' : 'Flux ouvert') + '</span>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+  }
+
+  function _gpRenderTypesSpark(analytics) {
+    const el = _gp$('gp-chart-types');
+    if (!el) return;
+    const t = (analytics && analytics.typeSplit) || {};
+    const items = [
+      { lbl: '3 min', cls: 'p3', val: Number(t.p3) || 0 },
+      { lbl: '5 min', cls: 'p5', val: Number(t.p5) || 0 },
+      { lbl: '10 min', cls: 'p10', val: Number(t.p10) || 0 },
+      { lbl: '15 min', cls: 'p15', val: Number(t.p15) || 0 },
+      { lbl: 'Autre', cls: 'po', val: Number(t.other) || 0 },
+    ];
+    const sum = items.reduce((acc, i) => acc + i.val, 0);
+    const maxV = Math.max(1, ...items.map((i) => i.val));
+    el.innerHTML = items.map((i) => {
+      const barPct = Math.round((i.val / maxV) * 100);
+      const sharePct = sum > 0 ? Math.round((i.val / sum) * 100) : 0;
+      return '<div class="gp-spark-row">' +
+        '<span class="gp-spark-lbl">' + _gpEsc(i.lbl) + '</span>' +
+        '<div class="gp-spark-track"><div class="gp-spark-fill ' + i.cls + '" style="width:' + barPct + '%"></div></div>' +
+        '<span class="gp-spark-val">' + i.val + '<span class="gp-spark-pct">' + sharePct + '%</span></span>' +
+      '</div>';
+    }).join('');
+
+    _gp$('gp-an-avg').textContent = _gpFmtMS((analytics && analytics.avgDurationMs) || 0);
+    _gp$('gp-an-done').textContent = String((analytics && analytics.completedToday) || 0);
+    _gp$('gp-an-total').textContent = _gpFmtHMS((analytics && analytics.totalTakenTodayMs) || 0);
+  }
+
+  function _gpRenderQuotaLeaders(overview) {
+    const el = _gp$('gp-chart-quota');
+    const meta = _gp$('gp-quota-meta');
+    if (!el) return;
+    const list = (Array.isArray(overview) ? overview.slice() : []).sort((a, b) => (Number(b.totalTakenMs) || 0) - (Number(a.totalTakenMs) || 0));
+    const overCnt = list.filter((a) => (Number(a.overtimeMs) || 0) > 0).length;
+    if (meta) meta.textContent = list.length + ' actifs · ' + overCnt + ' hors quota';
+    const top = list.slice(0, 6);
+    if (!top.length) {
+      el.innerHTML = '<div class="gp-empty">Aucune consommation enregistrée aujourd’hui.</div>';
+      return;
+    }
+    el.innerHTML = top.map((a) => {
+      const ms = Number(a.totalTakenMs) || 0;
+      const pct = Math.min(100, Math.round((ms / DAILY_QUOTA_MS) * 100));
+      const cls = ms > DAILY_QUOTA_MS ? 'err' : pct >= 75 ? 'warn' : '';
+      return '<div class="gp-ql-row">' +
+        '<span class="gp-ql-nm">' + _gpEsc(a.name) + '</span>' +
+        '<div class="gp-ql-trk" title="' + pct + '% du quota 30 min"><div class="gp-ql-fill ' + cls + '" style="width:' + pct + '%"></div></div>' +
+        '<span class="gp-ql-val">' + _gpEsc(_gpFmtHMS(ms)) + '</span>' +
+      '</div>';
+    }).join('');
+  }
+
+  function _gpQuotaBarHtml(totalMs) {
+    const pct = Math.min(100, Math.round(((Number(totalMs) || 0) / DAILY_QUOTA_MS) * 100));
+    const cls = totalMs > DAILY_QUOTA_MS ? 'err' : pct >= 75 ? 'warn' : '';
+    return '<div class="gp-qbar" title="Quota journalier 30 min : ' + pct + '%"><div class="gp-qbar-fill ' + cls + '" style="width:' + pct + '%"></div></div>';
+  }
+
+  function _gpRenderRegistered(d) {
+    const list = Array.isArray(d.registeredAgents) ? d.registeredAgents : [];
+    const totalDir = (d.analytics && d.analytics.directoryTotal) || list.length;
+    const q = GP.regSearch.trim().toLowerCase();
+    const filtered = q
+      ? list.filter((a) => (a.name + ' ' + a.lot + ' ' + a.canal).toLowerCase().includes(q))
+      : list;
+
+    _gp$('gp-reg-meta').textContent = list.length + ' / ' + totalDir + ' inscrits';
+    const tbody = _gp$('gp-reg-tbody');
+    if (!tbody) return;
+    if (!filtered.length) {
+      tbody.innerHTML = '<tr><td colspan="5" class="gp-empty">' +
+        (list.length ? 'Aucun compte ne correspond à la recherche.' : 'Aucun agent n’a encore créé de code PIN 5 chiffres.') +
+      '</td></tr>';
+      return;
+    }
+    tbody.innerHTML = filtered.map((a) => {
+      const canalCls = a.canal === 'Mail-Phone' ? 'mail' : 'chat';
+      const isConfirm = GP.confirmResetId === a.id;
+      const actHtml = isConfirm
+        ? '<button type="button" class="gp-btn err xs" data-gp-act="reset-pin-yes" data-id="' + _gpEsc(a.id) + '" data-name="' + _gpEsc(a.name) + '">Confirmer</button> ' +
+          '<button type="button" class="gp-btn xs" data-gp-act="reset-pin-no">Non</button>'
+        : '<button type="button" class="gp-btn warn xs" data-gp-act="reset-pin" data-id="' + _gpEsc(a.id) + '">Réinit. PIN</button>';
+      return '<tr>' +
+        '<td><span class="gp-agent-name">' + _gpEsc(a.name) + '</span></td>' +
+        '<td class="mono">' + _gpEsc(a.lot || '—') + '</td>' +
+        '<td><span class="gp-canal ' + canalCls + '">' + _gpEsc(a.canal || 'Mail-Phone') + '</span></td>' +
+        '<td>' + (a.isOnline ? '<span class="gp-online-dot"></span><span class="gp-st ok">En ligne</span>' : '<span class="gp-offline-dot"></span><span class="gp-st done">Hors ligne</span>') + '</td>' +
+        '<td style="text-align:right;white-space:nowrap;">' + actHtml + '</td>' +
+      '</tr>';
+    }).join('');
+  }
+
+  function _gpRenderHistory(d) {
+    const raw = Array.isArray(d.history) ? d.history : [];
+    const q = GP.histSearch.trim().toLowerCase();
+    const filtered = raw.filter((r) => {
+      if (GP.histCanal !== 'all' && (r.agentStatus || 'Chat') !== GP.histCanal) return false;
+      if (q && !String(r.agentName || '').toLowerCase().includes(q) && !String(r.pauseType || '').toLowerCase().includes(q)) return false;
+      return true;
+    });
+    _gp$('gp-history-meta').textContent = filtered.length + ' / ' + raw.length;
+    const htbody = _gp$('gp-history-tbody');
+    if (!filtered.length) {
+      htbody.innerHTML = '<tr><td colspan="6" class="gp-empty">Aucun historique pour ce filtre.</td></tr>';
+      return;
+    }
+    htbody.innerHTML = filtered.map((r) => {
+      const stCls = r.status === 'VALIDÉ' ? 'ok' : r.status === 'EN COURS' ? 'run' : r.status === 'TERMINÉ' ? 'done' : 'err';
+      const canalCls = r.agentStatus === 'Mail-Phone' ? 'mail' : 'chat';
+      const durTxt = r.durationMs > 0 ? _gpFmtHMS(r.durationMs) : '—';
+      return '<tr>' +
+        '<td class="mono">' + _gpEsc(r.timestamp) + '</td>' +
+        '<td><span class="gp-agent-name">' + _gpEsc(r.agentName) + '</span></td>' +
+        '<td><span class="gp-canal ' + canalCls + '">' + _gpEsc(r.agentStatus || 'Chat') + '</span></td>' +
+        '<td>' + _gpEsc(r.pauseType) + '</td>' +
+        '<td class="num">' + _gpEsc(durTxt) + '</td>' +
+        '<td style="text-align:right;"><span class="gp-st ' + stCls + '">' + _gpEsc(r.status) + '</span></td>' +
+      '</tr>';
+    }).join('');
+  }
+
+  function _gpRenderData(d) {
+    const pending = Array.isArray(d.pending) ? d.pending : [];
+    const validated = Array.isArray(d.validated) ? d.validated : [];
+    const inProgress = Array.isArray(d.inProgress) ? d.inProgress : [];
+    const history = Array.isArray(d.history) ? d.history : [];
+    const overview = Array.isArray(d.overview) ? d.overview : [];
+    const fz = d.freezeState || {};
+    const an = d.analytics || {};
+
+    // Freeze buttons
+    const chatBtn = _gp$('gp-toggle-chat');
+    chatBtn.textContent = fz.chat ? 'Chat (LOT 4) : GELÉ' : 'Chat (LOT 4) : Actif';
+    chatBtn.className = 'gp-btn xs ' + (fz.chat ? 'err' : 'ok');
+
+    const mailBtn = _gp$('gp-toggle-mail');
+    mailBtn.textContent = fz.mailPhone ? 'Mail-Phone : GELÉ' : 'Mail-Phone : Actif';
+    mailBtn.className = 'gp-btn xs ' + (fz.mailPhone ? 'err' : 'ok');
+
+    // Groups from overview
+    const overtime = overview.filter((a) => a.overtimeMs > 0);
+    const available = overview.filter((a) => a.currentStatus === 'Disponible');
+
+    // KPIs & sub-tab counters
+    _gp$('gp-kpi-pending').textContent = pending.length;
+    _gp$('gp-kpi-validated').textContent = validated.length;
+    _gp$('gp-kpi-running').textContent = inProgress.length;
+    _gp$('gp-kpi-overtime').textContent = overtime.length;
+    _gp$('gp-kpi-avail').textContent = available.length;
+    _gp$('gp-kpi-online').textContent = Number(d.onlineCount) || overview.filter((a) => a.isOnline).length;
+    _gp$('gp-kpi-reg-sub').textContent = (Number(an.registeredCount) || 0) + ' / ' + (Number(an.directoryTotal) || 0) + ' PIN créés';
+
+    const cntQ = _gp$('gp-cnt-queue'); if (cntQ) cntQ.textContent = pending.length;
+    const cntA = _gp$('gp-cnt-agents'); if (cntA) cntA.textContent = overview.length;
+    const cntH = _gp$('gp-cnt-history'); if (cntH) cntH.textContent = history.length;
+
+    // SVG Analytics
+    _gpRenderHourlySvg(an.hourly);
+    _gpRenderDonutSvg(an.canalSplit, fz);
+    _gpRenderTypesSpark(an);
+    _gpRenderQuotaLeaders(overview);
+
+    const liveMeta = _gp$('gp-live-meta');
+    if (liveMeta) liveMeta.textContent = validated.length + ' val. · ' + inProgress.length + ' en cours';
+    const riskMeta = _gp$('gp-risk-meta');
+    if (riskMeta) riskMeta.textContent = overtime.length + ' dépassement · ' + available.length + ' dispo';
+
+    // Pending Validation Table
+    _gp$('gp-pending-meta').textContent = pending.length + ' demande(s)';
+    const ptbody = _gp$('gp-pending-tbody');
+    if (!pending.length) {
+      ptbody.innerHTML = '<tr><td colspan="5" class="gp-empty">Aucune demande en attente.</td></tr>';
+    } else {
+      ptbody.innerHTML = pending.map((r) => {
+        const canalCls = r.agentStatus === 'Mail-Phone' ? 'mail' : 'chat';
+        const expTag = r.expired ? ' <span class="gp-st warn" title="Pause expirée puis remise en file">(exp.)</span>' : '';
+        const isConfirm = GP.confirmDeleteId === r.id;
+        const delHtml = isConfirm
+          ? '<button type="button" class="gp-btn err xs" data-gp-act="del-yes" data-id="' + _gpEsc(r.id) + '">Confirmer</button> ' +
+            '<button type="button" class="gp-btn xs" data-gp-act="del-no">Non</button>'
+          : '<button type="button" class="gp-btn err xs" data-gp-act="del" data-id="' + _gpEsc(r.id) + '">Suppr.</button>';
+        return '<tr>' +
+          '<td class="mono">' + _gpEsc(_gpShortTime(r.timestamp)) + '</td>' +
+          '<td><span class="gp-agent-name">' + _gpEsc(r.agentName) + '</span>' + expTag + '</td>' +
+          '<td><span class="gp-canal ' + canalCls + '">' + _gpEsc(r.agentStatus || 'Chat') + '</span></td>' +
+          '<td class="mono"><strong>' + _gpEsc(r.pauseType) + '</strong></td>' +
+          '<td style="text-align:right;white-space:nowrap;">' +
+            '<button type="button" class="gp-btn ok xs" data-gp-act="validate" data-id="' + _gpEsc(r.id) + '" data-type="' + _gpEsc(r.pauseType) + '" data-agent="' + _gpEsc(r.agentName) + '">Valider</button> ' +
+            delHtml +
+          '</td>' +
+        '</tr>';
+      }).join('');
+    }
+
+    // Validated list
+    _gp$('gp-validated-meta').textContent = validated.length;
+    const vList = _gp$('gp-validated-list');
+    if (!validated.length) {
+      vList.innerHTML = '<div class="gp-empty">Aucune pause validée en attente de départ.</div>';
+    } else {
+      vList.innerHTML = validated.map((r) => {
+        const warnTag = r.warned ? ' <span class="gp-st warn">(&gt;60 min)</span>' : '';
+        return '<div class="gp-list-item">' +
+          '<div class="gp-agent-col">' +
+            '<div class="gp-agent-name">' + _gpEsc(r.agentName) + warnTag + '</div>' +
+            '<div class="gp-agent-sub">' + _gpEsc(r.pauseType) + ' · ' + _gpEsc(r.agentStatus || 'Chat') + ' · attente <span data-gp-wait="' + _gpEsc(r.validationUnix || 0) + '">00:00</span></div>' +
+          '</div>' +
+          '<button type="button" class="gp-btn warn xs" data-gp-act="undo" data-id="' + _gpEsc(r.id) + '">Dévalider</button>' +
+        '</div>';
+      }).join('');
+    }
+
+    // In Progress list
+    _gp$('gp-running-meta').textContent = inProgress.length;
+    const rList = _gp$('gp-running-list');
+    if (!inProgress.length) {
+      rList.innerHTML = '<div class="gp-empty">Aucun agent en pause actuellement.</div>';
+    } else {
+      rList.innerHTML = inProgress.map((r) => {
+        const targetMin = _gpParseMin(r.pauseType);
+        return '<div class="gp-list-item">' +
+          '<div class="gp-agent-col">' +
+            '<div class="gp-agent-name">' + _gpEsc(r.agentName) + '</div>' +
+            '<div class="gp-agent-sub">' + _gpEsc(r.pauseType) + ' · ' + _gpEsc(r.agentStatus || 'Chat') + ' · départ ' + _gpEsc(_gpShortTime(r.startTxt || r.timestamp)) + '</div>' +
+          '</div>' +
+          '<div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">' +
+            '<span class="mono" style="font-weight:800;font-size:12px;" data-gp-run="' + _gpEsc(r.startUnix || 0) + '" data-gp-target="' + _gpEsc(targetMin) + '">00:00</span>' +
+            '<button type="button" class="gp-btn err xs" data-gp-act="force-end" data-id="' + _gpEsc(r.id) + '">Forcer l’arrêt</button>' +
+          '</div>' +
+        '</div>';
+      }).join('');
+    }
+
+    // Overtime list with quota bar
+    _gp$('gp-overtime-meta').textContent = overtime.length;
+    const oList = _gp$('gp-overtime-list');
+    if (!overtime.length) {
+      oList.innerHTML = '<div class="gp-empty">Aucun dépassement.</div>';
+    } else {
+      oList.innerHTML = overtime.map((a) => {
+        const lotHtml = a.lot ? '<span class="gp-lot-tag">' + _gpEsc(a.lot) + '</span>' : '';
+        return '<div class="gp-list-item">' +
+          '<div class="gp-agent-col">' +
+            '<div class="gp-agent-name">' + (a.isOnline ? '<span class="gp-online-dot" title="En ligne"></span>' : '') + _gpEsc(a.name) + lotHtml + '</div>' +
+            '<div class="gp-agent-sub">' + _gpEsc(a.pauseCount) + ' pause(s) · total ' + _gpEsc(_gpFmtHMS(a.totalTakenMs)) + '</div>' +
+            _gpQuotaBarHtml(a.totalTakenMs) +
+          '</div>' +
+          '<span class="gp-st err mono" style="flex-shrink:0;">+' + _gpEsc(_gpFmtHMS(a.overtimeMs)) + '</span>' +
+        '</div>';
+      }).join('');
+    }
+
+    // Available list with quota bar
+    _gp$('gp-avail-meta').textContent = available.length;
+    const aList = _gp$('gp-avail-list');
+    if (!available.length) {
+      aList.innerHTML = '<div class="gp-empty">Aucun agent actif aujourd’hui.</div>';
+    } else {
+      aList.innerHTML = available.map((a) => {
+        const lotHtml = a.lot ? '<span class="gp-lot-tag">' + _gpEsc(a.lot) + '</span>' : '';
+        return '<div class="gp-list-item">' +
+          '<div class="gp-agent-col">' +
+            '<div class="gp-agent-name">' + (a.isOnline ? '<span class="gp-online-dot" title="En ligne"></span>' : '') + _gpEsc(a.name) + lotHtml + '</div>' +
+            '<div class="gp-agent-sub">' + _gpEsc(a.pauseCount) + ' pause(s) · ' + _gpEsc(a.canal || 'Chat') + '</div>' +
+            _gpQuotaBarHtml(a.totalTakenMs) +
+          '</div>' +
+          '<span class="mono" style="font-weight:700;font-size:10.5px;color:var(--text-2);flex-shrink:0;">' + _gpEsc(_gpFmtHMS(a.totalTakenMs)) + '</span>' +
+        '</div>';
+      }).join('');
+    }
+
+    _gpRenderRegistered(d);
+    _gpRenderHistory(d);
+    _gpUpdateLiveTimers();
+  }
+
+  function _gpUpdateLiveTimers() {
+    const now = Date.now() + GP.serverOffsetMs;
+    document.querySelectorAll('[data-gp-wait]').forEach((el) => {
+      const valTs = Number(el.getAttribute('data-gp-wait')) || 0;
+      if (valTs > 0) el.textContent = _gpFmtMS(Math.max(0, now - valTs));
+    });
+    document.querySelectorAll('[data-gp-run]').forEach((el) => {
+      const startTs = Number(el.getAttribute('data-gp-run')) || 0;
+      const targetMs = (Number(el.getAttribute('data-gp-target')) || 0) * 60 * 1000;
+      if (!startTs) return;
+      const diff = targetMs - (now - startTs);
+      if (diff >= 0) {
+        el.style.color = 'var(--accent)';
+        el.textContent = _gpFmtMS(diff);
+      } else {
+        el.style.color = 'var(--err-tx)';
+        el.textContent = '+' + _gpFmtMS(-diff);
+      }
+    });
+  }
+
+  async function _gpMutate(url, payload, okMsg) {
+    if (GP.busy || !GP.token) return;
+    GP.busy = true;
+    try {
+      const { status, json } = await _gpFetch(url, { method: 'POST', body: JSON.stringify(payload || {}) });
+      if (status === 401) {
+        GP.token = '';
+        _gpRenderAuthState();
+        _gpToast('Session manager expirée.', 'warn');
+        return;
+      }
+      if (json && json.ok) {
+        let msg = okMsg;
+        if (json.data && json.data.fifoRedirected) {
+          msg = 'Règle FIFO appliquée : pause validée pour ' + json.data.agentName + ' (' + json.data.pauseType + ').';
+        }
+        if (msg) _gpToast(msg, 'ok');
+      } else {
+        const msg = (json && json.data && json.data.message) || (json && json.message) || 'Action refusée.';
+        _gpToast(msg, 'err');
+      }
+      await gpLoadData();
+    } catch {
+      _gpToast('Erreur réseau lors de l’opération.', 'err');
+    } finally {
+      GP.busy = false;
+    }
+  }
+
+  function _gpStartTimers() {
+    if (!GP.pollTimer) {
+      GP.pollTimer = setInterval(() => {
+        if (_gpTabVisible() && GP.token && !document.hidden) gpLoadData();
+      }, 3000);
+    }
+    if (!GP.tickTimer) {
+      GP.tickTimer = setInterval(() => {
+        if (_gpTabVisible() && GP.token) _gpUpdateLiveTimers();
+      }, 1000);
+    }
+  }
+
+  window.gpOnTabOpen = function () {
+    _gpApplySubTab();
+    _gpStartTimers();
+    gpCheckAuth();
+  };
+
+  // Delegated click handlers inside #tab-pauses
+  const tabRoot = _gp$('tab-pauses');
+  if (tabRoot) {
+    tabRoot.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-gp-act]');
+      if (!btn) return;
+      const act = btn.dataset.gpAct;
+      const id = btn.dataset.id;
+      if (act === 'validate') {
+        _gpMutate('/api/pauses/manager/validate', {
+          requestId: id,
+          pauseType: btn.dataset.type || '',
+          agentName: btn.dataset.agent || '',
+        }, 'Demande validée.');
+      } else if (act === 'del') {
+        GP.confirmDeleteId = id;
+        if (GP.data) _gpRenderData(GP.data);
+      } else if (act === 'del-no') {
+        GP.confirmDeleteId = null;
+        if (GP.data) _gpRenderData(GP.data);
+      } else if (act === 'del-yes') {
+        GP.confirmDeleteId = null;
+        _gpMutate('/api/pauses/manager/delete', { requestId: id }, 'Demande supprimée.');
+      } else if (act === 'reset-pin') {
+        GP.confirmResetId = id;
+        if (GP.data) _gpRenderRegistered(GP.data);
+      } else if (act === 'reset-pin-no') {
+        GP.confirmResetId = null;
+        if (GP.data) _gpRenderRegistered(GP.data);
+      } else if (act === 'reset-pin-yes') {
+        GP.confirmResetId = null;
+        const nm = btn.dataset.name || 'agent';
+        _gpMutate('/api/pauses/manager/reset-agent-pin', { agentId: id }, 'Code PIN réinitialisé pour ' + nm + '.');
+      } else if (act === 'undo') {
+        _gpMutate('/api/pauses/manager/undo', { requestId: id }, 'Validation annulée — remise en file.');
+      } else if (act === 'force-end') {
+        _gpMutate('/api/pauses/manager/force-end', { requestId: id }, 'Pause clôturée manuellement.');
+      }
+    });
+  }
+
+  document.querySelectorAll('[data-gp-sub]').forEach((btn) => {
+    btn.onclick = () => {
+      GP.subTab = btn.dataset.gpSub;
+      _gpApplySubTab();
+    };
+  });
+
+  document.querySelectorAll('[data-gp-hf]').forEach((btn) => {
+    btn.onclick = () => {
+      GP.histCanal = btn.dataset.gpHf || 'all';
+      document.querySelectorAll('[data-gp-hf]').forEach((b) => b.classList.toggle('active', b === btn));
+      if (GP.data) _gpRenderHistory(GP.data);
+    };
+  });
+
+  const histSearch = _gp$('gp-hist-search');
+  if (histSearch) histSearch.addEventListener('input', () => {
+    GP.histSearch = histSearch.value || '';
+    if (GP.data) _gpRenderHistory(GP.data);
+  });
+
+  const regSearch = _gp$('gp-reg-search');
+  if (regSearch) regSearch.addEventListener('input', () => {
+    GP.regSearch = regSearch.value || '';
+    if (GP.data) _gpRenderRegistered(GP.data);
+  });
+
+  const btnRefresh = _gp$('gp-btn-refresh');
+  if (btnRefresh) btnRefresh.onclick = () => (GP.token ? gpLoadData() : gpCheckAuth());
+
+  const btnCopy = _gp$('gp-copy-agent-url');
+  if (btnCopy) btnCopy.onclick = async () => {
+    const url = location.origin + '/pauses';
+    try {
+      await navigator.clipboard.writeText(url);
+      _gpToast('Lien Espace Agent copié : ' + url, 'ok');
+    } catch {
+      _gpToast('Lien Espace Agent : ' + url, 'info');
+    }
+  };
+
+  const btnCopyAdmin = _gp$('gp-copy-admin-url');
+  if (btnCopyAdmin) btnCopyAdmin.onclick = async () => {
+    const url = location.origin + '/admin';
+    try {
+      await navigator.clipboard.writeText(url);
+      _gpToast('Lien Manager (/admin) copié : ' + url, 'ok');
+    } catch {
+      _gpToast('Lien Manager (/admin) : ' + url, 'info');
+    }
+  };
+
+  const btnChat = _gp$('gp-toggle-chat');
+  if (btnChat) btnChat.onclick = () => _gpMutate('/api/pauses/manager/toggle-freeze', { channel: 'Chat' }, 'État de gel Chat mis à jour.');
+  const btnMail = _gp$('gp-toggle-mail');
+  if (btnMail) btnMail.onclick = () => _gpMutate('/api/pauses/manager/toggle-freeze', { channel: 'Mail-Phone' }, 'État de gel Mail-Phone mis à jour.');
+
+  // Auth form (first-run setup OR login)
+  const authForm = _gp$('gp-auth-form');
+  if (authForm) authForm.onsubmit = async (e) => {
+    e.preventDefault();
+    const errEl = _gp$('gp-auth-err');
+    errEl.classList.add('hidden');
+    const pin = String(_gp$('gp-inp-pin').value || '');
+    const isSetup = !GP.configured;
+    if (isSetup) {
+      const pin2 = String(_gp$('gp-inp-pin2').value || '');
+      if (pin.trim().length < 6) {
+        errEl.textContent = 'Le code PIN doit contenir au moins 6 caractères.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      if (pin !== pin2) {
+        errEl.textContent = 'Les deux saisies ne correspondent pas.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+    }
+    const url = isSetup ? '/api/pauses/auth/setup-pin' : '/api/pauses/auth/login';
+    try {
+      const { json } = await _gpFetch(url, { method: 'POST', body: JSON.stringify({ pin }) });
+      if (json && json.ok && json.data && json.data.token) {
+        GP.token = json.data.token;
+        GP.configured = true;
+        GP.authSource = json.data.source || 'stored';
+        _gp$('gp-inp-pin').value = '';
+        _gp$('gp-inp-pin2').value = '';
+        _gpRenderAuthState();
+        _gpFeedback('', 'info');
+        await gpLoadData();
+      } else {
+        errEl.textContent = (json && json.data && json.data.message) || (json && json.message) || 'Authentification refusée.';
+        errEl.classList.remove('hidden');
+      }
+    } catch {
+      errEl.textContent = 'Erreur réseau.';
+      errEl.classList.remove('hidden');
+    }
+  };
+
+  // Change Manager PIN modal
+  const pinModal = _gp$('gp-pin-modal');
+  const btnChg = _gp$('gp-btn-change-pin');
+  const btnPinCancel = _gp$('gp-pin-cancel');
+  if (btnChg) btnChg.onclick = () => {
+    _gp$('gp-pin-change-err').classList.add('hidden');
+    _gp$('gp-pin-old').value = '';
+    _gp$('gp-pin-new').value = '';
+    pinModal.classList.remove('hidden');
+  };
+  if (btnPinCancel) btnPinCancel.onclick = () => pinModal.classList.add('hidden');
+  const chgForm = _gp$('gp-pin-change-form');
+  if (chgForm) chgForm.onsubmit = async (e) => {
+    e.preventDefault();
+    const errEl = _gp$('gp-pin-change-err');
+    errEl.classList.add('hidden');
+    const currentPin = _gp$('gp-pin-old').value;
+    const newPin = _gp$('gp-pin-new').value;
+    const { json } = await _gpFetch('/api/pauses/auth/change-pin', {
+      method: 'POST',
+      body: JSON.stringify({ currentPin, newPin }),
+    });
+    if (json && json.ok) {
+      pinModal.classList.add('hidden');
+      _gpToast('Code PIN manager mis à jour.', 'ok');
+    } else {
+      errEl.textContent = (json && json.data && json.data.message) || 'Impossible de modifier le code PIN.';
+      errEl.classList.remove('hidden');
+    }
+  };
+
+  // If page opened directly on #pauses
+  if (_gpTabVisible()) window.gpOnTabOpen();
+})();
+</script>
 </body>
 </html>

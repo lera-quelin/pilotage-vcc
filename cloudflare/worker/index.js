@@ -923,10 +923,21 @@ export default {
     if (path === "/api/presence" && request.method === "POST") {
       let body = null;
       try { body = await request.json(); } catch (e) { return json({ error: "bad json" }, 400, CORS); }
-      if (!body || !body.agent || !body.presenceId) return json({ error: "bad body" }, 400, CORS);
+      if (!body || !body.agent || (!body.presenceId && !body.presenceName)) return json({ error: "bad body" }, 400, CORS);
       try {
         const id = crypto.randomUUID().slice(0, 8);
-        const r = await hubPost(env, "/cmd", { id, kind: "presence", agent: body.agent, agentName: body.agentName || "", presenceId: body.presenceId, description: body.description || "", ts: Date.now() });
+        const r = await hubPost(env, "/cmd", {
+          id,
+          kind: "presence",
+          agent: body.agent,
+          agentName: body.agentName || "",
+          agentNumber: body.agentNumber || "",
+          presenceId: body.presenceId || "",
+          presenceName: body.presenceName || "",
+          description: body.description || "",
+          release: Boolean(body.release),
+          ts: Date.now(),
+        });
         if (!r.ok) throw new Error("hub /cmd status " + r.status);
         return json({ id, queued: true }, 200, CORS);
       } catch (e) {
@@ -1644,7 +1655,7 @@ export class StateHub {
     if (url.pathname === "/cmd" && request.method === "POST") {
       const item = await request.json().catch(() => null);
       const isSkills = item && item.agent && Array.isArray(item.changes);
-      const isPresence = item && item.kind === "presence" && item.agent && item.presenceId;
+      const isPresence = item && item.kind === "presence" && item.agent && (item.presenceId || item.presenceName);
       if (!isSkills && !isPresence) return json({ error: "bad body" }, 400, CORS);
       await this._restoreQueues();
       this.cmds.push(item);

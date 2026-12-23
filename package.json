@@ -7,8 +7,8 @@
   "scripts": {
     "dev": "node server.js",
     "start": "node server.js",
-    "build": "node --check server.js && node --check cloudflare/public/assiduite.js && node --check cloudflare/public/audit.js && node --check cloudflare/public/effisciency.js",
-    "lint": "node --check server.js && node --check cloudflare/public/assiduite.js && node --check cloudflare/public/audit.js && node --check cloudflare/public/effisciency.js"
+    "build": "node --check server.js && node --check lib/pauses/util.js && node --check lib/pauses/store.js && node --check lib/pauses/chat.js && node --check lib/pauses/service.js && node --check cloudflare/public/assiduite.js && node --check cloudflare/public/audit.js && node --check cloudflare/public/effisciency.js",
+    "lint": "node --check server.js && node --check lib/pauses/util.js && node --check lib/pauses/store.js && node --check lib/pauses/chat.js && node --check lib/pauses/service.js && node --check cloudflare/public/assiduite.js && node --check cloudflare/public/audit.js && node --check cloudflare/public/effisciency.js"
   },
   "dependencies": {
     "express": "^4.21.2"

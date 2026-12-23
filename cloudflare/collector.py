@@ -1708,34 +1708,129 @@ def _apply_skills_override(new_agents: list) -> None:
             log.info("[OVERRIDE] skills confirmés ré-appliqués pour %s", SKILLS_OVERRIDE_AGENT)
         break
 
+def _find_agent_row(agent_ref: str, agent_num: str = "") -> dict | None:
+    ref = str(agent_ref or "").strip()
+    num = str(agent_num or "").strip()
+    rl = ref.lower()
+    for a in STATE.get("agents", []):
+        if num and str(a.get("agentNumber") or "") == num:
+            return a
+        if ref and (_is_uuid(ref) and a.get("uuid") == ref):
+            return a
+        if ref and a.get("name") == ref:
+            return a
+    if rl:
+        for a in STATE.get("agents", []):
+            an = str(a.get("name") or "").lower()
+            if an and (rl in an or an in rl):
+                return a
+    return None
+
+def _resolve_presence_id(defs: list, target_name: str) -> tuple[str, str]:
+    want = _ns(target_name)
+    if not want or not defs:
+        return "", ""
+    # Priority: exact normalized match -> prefix/substring match (ex: "pause cafe" / "pause café")
+    for d in defs:
+        if _ns(d.get("description")) == want:
+            return str(d.get("presenceId") or ""), str(d.get("description") or "")
+    for d in defs:
+        desc_n = _ns(d.get("description"))
+        if desc_n and (want in desc_n or desc_n in want):
+            return str(d.get("presenceId") or ""), str(d.get("description") or "")
+    return "", ""
+
 async def do_presence_change(cmd: dict) -> dict:
-    """Changement de présence d'un agent demandé par le dashboard : PATCH /agents/{uuid}/presence
-    (identique à l'action manuelle Vonage capturée : body {"presenceId": …}, headers TeamDashboardsUI)."""
+    """Changement de présence d'un agent demandé par le dashboard ou Espace Agent :
+    optionnellement release l'interaction (end-wrap, même logique qu'Auto-Prêt) puis
+    PATCH /agents/{uuid}/presence (headers TeamDashboardsUI)."""
     rid = uuid.uuid4().hex[:8]
     pid = str(cmd.get("presenceId") or "").strip()
+    pname = str(cmd.get("presenceName") or cmd.get("description") or "").strip()
     agent_ref = str(cmd.get("agent") or "").strip()
-    res = {"id": rid, "agent": agent_ref, "presenceId": pid, "ok": False}
-    if not pid:
-        res["error"] = "presenceId manquant"; return res
-    uuid_v = agent_ref if _is_uuid(agent_ref) else ""
-    if not uuid_v:
-        uuid_v = await _ensure_agent_uuid(agent_ref, rid=f"presence-{rid}") or ""
-    if not _is_uuid(uuid_v):
-        res["error"] = "uuid agent introuvable"; return res
+    agent_num = str(cmd.get("agentNumber") or "").strip()
+    do_release = bool(cmd.get("release"))
+
+    if pid.startswith("release:"):
+        do_release = True
+        pid = pid[len("release:"):].strip()
+    if pid.endswith(":release"):
+        do_release = True
+        pid = pid[:-len(":release")].strip()
+    if pid.startswith("auto:"):
+        auto_key = pid[len("auto:"):].replace("_", " ").strip()
+        if auto_key and not pname:
+            pname = auto_key
+        pid = ""
+
+    res = {"id": rid, "agent": agent_ref, "presenceId": pid, "ok": False, "released": None}
     c = await _get_team_container(max_wait=5)
     if not c:
         res["error"] = "session Vonage indisponible"; return res
+
+    agent_row = _find_agent_row(agent_ref, agent_num)
+    if not agent_num and agent_row:
+        agent_num = str(agent_row.get("agentNumber") or "")
+    uuid_v = agent_ref if _is_uuid(agent_ref) else ((agent_row or {}).get("uuid") or "")
+    if not _is_uuid(uuid_v):
+        uuid_v = await _ensure_agent_uuid(agent_ref or agent_num, rid=f"presence-{rid}") or ""
+    if not _is_uuid(uuid_v):
+        res["error"] = "uuid agent introuvable"; return res
+
+    if not pid:
+        defs = await fetch_presence_defs(c)
+        resolved_id, resolved_desc = _resolve_presence_id(defs, pname or "Pause cafe")
+        if resolved_id:
+            pid = resolved_id
+            res["presenceId"] = pid
+            if not pname and resolved_desc:
+                pname = resolved_desc
+
+    if not pid:
+        res["error"] = f"presenceId introuvable ({pname or 'Pause cafe'})"; return res
+
+    # Étape 1 (si demandée) : Release de l'interaction en cours (wrap / rejet / not accepted),
+    # exactement comme _automation_tick (Auto-Prêt).
+    if do_release and agent_num:
+        try:
+            fresh_r = await _api_fetch(c, "/interaction-control/interactions", "POST", {"agents": [agent_num]}, timeout=8, extra_headers=INTERACTIONS_HEADERS)
+            fresh_data = fresh_r.get("data") if fresh_r.get("ok") else None
+            fresh_items = []
+            if isinstance(fresh_data, list) and fresh_data:
+                row = next((r for r in fresh_data if str(r.get("agentId")) == agent_num), None)
+                if row and isinstance(row, dict):
+                    fresh_items = [_light_interaction(it) for it in (row.get("interactions") or [])]
+            cands = [i for i in fresh_items if _ns(i.get("phase")) not in RELEASE_SKIP_PHASES and i.get("guid") and i.get("channelGuid")]
+            if cands:
+                it = cands[0]
+                cguid = it.get("channelGuid", "")
+                rel_r = await _api_fetch(c, f"/interaction-control/channels/{cguid}/end-wrap", "POST", None, timeout=10, extra_headers={"accept": "application/vnd.newvoicemedia.v5+json"})
+                rel_ok = bool(rel_r.get("ok"))
+                res["released"] = {"attempted": True, "ok": rel_ok, "status": rel_r.get("status"), "phase": it.get("phase")}
+                AUTO_LOG.append({"t": datetime.now(MADA_TZ).strftime("%H:%M:%S"), "agent": (agent_row or {}).get("name") or agent_ref, "action": "Release (Pause)", "ok": rel_ok, "detail": f"HTTP {rel_r.get('status')}"})
+                if rel_ok:
+                    await asyncio.sleep(1.0)
+            else:
+                res["released"] = {"attempted": False, "reason": "no_releasable_interaction"}
+        except Exception as rel_err:
+            res["released"] = {"attempted": True, "ok": False, "error": str(rel_err)[:120]}
+
+    # Étape 2 : PATCH /agents/{uuid}/presence vers la présence cible (ex. Pause Café)
     r = await _api_fetch(c, f"/agents/{uuid_v}/presence", "PATCH", {"presenceId": pid}, timeout=10, extra_headers=PRESENCE_HEADERS)
     ok = bool(r.get("ok"))
     res["ok"] = ok; res["status"] = r.get("status")
     if ok and isinstance(r.get("data"), dict):
         pres = r["data"].get("presence") or {}
-        res["description"] = str(pres.get("description") or "")
+        res["description"] = str(pres.get("description") or pname or "")
         res["categoryType"] = str((pres.get("category") or {}).get("categoryType") or "")
+        if agent_row:
+            if res["description"]: agent_row["presenceState"] = res["description"]
+            if res["categoryType"]: agent_row["presenceCategory"] = res["categoryType"]
+            agent_row["presenceUpdated"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     else:
         res["error"] = str(r.get("error") or f"HTTP {r.get('status')}")[:160]
     _PRESENCE_LIVE["ts"] = 0.0   # le prochain tick re-interroge l'API : le nouvel état s'affiche sans attendre le TTL
-    log.info("[PRESENCE %s] agent=%r presenceId=%s → %s", rid, agent_ref, pid, "OK " + res.get("description", "") if ok else f"KO {res.get('error')}")
+    log.info("[PRESENCE %s] agent=%r release=%s presenceId=%s → %s", rid, agent_ref, do_release, pid, "OK " + res.get("description", "") if ok else f"KO {res.get('error')}")
     return res
 
 async def do_batch(agent_name: str, changes: list[dict]) -> dict:
@@ -3370,6 +3465,7 @@ async def run_session(start_time: float, restore: bool = True):
                                 lp = p_live.get(a.get("uuid") or "")
                                 if lp:
                                     if lp.get("description"): a["presenceState"] = lp["description"]
+                                    if lp.get("updated"): a["presenceUpdated"] = lp["updated"]
                                     a["presenceCategory"] = lp.get("categoryType") or ""
                                     # Un agent parti depuis des mois n'a qu'une durée dans la
                                     # cellule état (« 1mo 3w ») : la présence API fait foi.

@@ -1,0 +1,1198 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Espace Manager — Gestion des Pauses</title>
+  <meta name="description" content="Console Manager dédiée à la validation et au pilotage en temps réel des pauses.">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23991b1b'/%3E%3Crect x='2' y='2' width='60' height='60' rx='14' fill='none' stroke='%23f97316' stroke-width='2.5' opacity='0.75'/%3E%3Cpath d='M24 20c-2-4 2-6 0-10M33 19c-2-4 2-6 0-10' fill='none' stroke='%23fdba74' stroke-width='2.8' stroke-linecap='round'/%3E%3Cpath d='M16 26h26v13c0 7-5.5 12-13 12s-13-5-13-12V26z' fill='%23fff7ed'/%3E%3Cpath d='M42 29h3.5c3.5 0 6 2.3 6 5.5s-2.5 5.5-6 5.5H42' fill='none' stroke='%23fff7ed' stroke-width='3.8' stroke-linecap='round'/%3E%3Crect x='13' y='52' width='32' height='4' rx='2' fill='%23f97316'/%3E%3Ccircle cx='50' cy='14' r='7' fill='%23f97316' stroke='%23fff7ed' stroke-width='2'/%3E%3C/svg%3E">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <style>
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-variant-numeric: tabular-nums; }
+    @keyframes pauseSpin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    @keyframes pauseCupBob {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-4px); }
+    }
+    @keyframes pauseSteam {
+      0% { transform: translateY(6px) scaleX(0.95); opacity: 0; }
+      35% { opacity: 0.85; }
+      100% { transform: translateY(-14px) scaleX(1.1); opacity: 0; }
+    }
+    @keyframes pauseSweep {
+      0% { transform: translateX(-100%); }
+      50% { transform: translateX(65%); }
+      100% { transform: translateX(220%); }
+    }
+    .pause-orbit { transform-origin: center; animation: pauseSpin 7s linear infinite; }
+    .pause-cup { animation: pauseCupBob 2.6s ease-in-out infinite; }
+    .pause-steam-1 { animation: pauseSteam 2.2s ease-in-out infinite; }
+    .pause-steam-2 { animation: pauseSteam 2.2s ease-in-out 0.6s infinite; }
+    .pause-steam-3 { animation: pauseSteam 2.2s ease-in-out 1.2s infinite; }
+    .pause-sweep { animation: pauseSweep 1.35s ease-in-out infinite; }
+  </style>
+</head>
+<!--
+  ═══════════════════════════════════════════════════════════════════════════════
+  GLOSSAIRE & RÈGLES TECHNIQUES (INTERNE WFM UNIQUEMENT — NE PAS EXPOSER SUR /admin)
+  ═══════════════════════════════════════════════════════════════════════════════
+  - Annuaire & Canaux     : Liste active des agents (LOT 4 -> Canal "Chat", autres lots -> "Mail-Phone").
+  - Auto-validation       : Pauses 3 et 5 min auto-validées si éligible + cooldown 1h.
+  - Plafond Pause 5       : Maximum global de 2 Pause 5 min validées simultanément et 0 en cours pour valider une autre.
+  - Règle FIFO non-5      : Demandes >= 10 min ou manuelles traitées par ordre chronologique strict (FIFO).
+  - Expiration validation : Alerte à 60 min, expiration et remise en file d'attente à 65 min.
+  - Quota journalier      : 30 min par jour et par agent ; suivi des dépassements en temps réel.
+  - Authentification      : PIN Manager haché scrypt, session Bearer persistée en localStorage (gdp_manager_token) + SHA-256 côté serveur (TTL 24h).
+  ═══════════════════════════════════════════════════════════════════════════════
+-->
+<body class="bg-orange-50 min-h-screen font-sans text-slate-800">
+
+  <!-- GLOBAL ACTION LOADER -->
+  <div id="global-loader" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-[100] hidden items-center justify-center">
+    <div class="bg-white p-6 rounded-2xl shadow-xl flex flex-col items-center space-y-3">
+      <i class="fa-solid fa-circle-notch fa-spin text-orange-500 text-3xl"></i>
+      <span class="text-sm font-bold text-slate-700">Traitement en cours...</span>
+    </div>
+  </div>
+
+  <!-- NAVIGATION (thème d'origine bg-red-800, isolée du dash WFM) -->
+  <nav class="bg-red-800 text-white shadow-md sticky top-0 z-30">
+    <div class="max-w-[1600px] mx-auto px-4 py-2 flex justify-between items-center gap-3 flex-wrap">
+      <div class="flex items-center space-x-3">
+        <i class="fa-solid fa-mug-saucer text-orange-400 text-xl"></i>
+        <div>
+          <span class="font-bold text-base block leading-tight">Centre de Gestion des Pauses — Espace Manager</span>
+          <span id="mgr-sync-meta" class="text-[10px] text-orange-200 block">Suivi et validation des pauses en temps réel</span>
+        </div>
+      </div>
+      <div id="mgr-nav-actions" class="hidden flex items-center gap-1.5 flex-wrap">
+        <button id="btn-copy-agent" type="button" class="px-3 py-1.5 text-xs rounded-lg font-semibold bg-red-700/60 hover:bg-red-700 text-orange-100 transition active:scale-95">
+          <i class="fa-solid fa-link mr-1"></i> Lien Agent
+        </button>
+        <button id="btn-mgr-refresh" type="button" class="px-3 py-1.5 text-xs rounded-lg font-semibold bg-orange-500 hover:bg-orange-600 text-white transition active:scale-95">
+          <i id="refresh-icon" class="fa-solid fa-arrows-rotate mr-1"></i> Actualiser
+        </button>
+        <button id="btn-mgr-pin" type="button" class="hidden px-3 py-1.5 text-xs rounded-lg font-semibold bg-red-700/60 hover:bg-red-700 text-orange-100 transition active:scale-95">
+          <i class="fa-solid fa-key mr-1"></i> PIN
+        </button>
+        <button id="btn-mgr-logout" type="button" class="px-3 py-1.5 text-xs rounded-lg font-semibold bg-red-950/60 hover:bg-red-900 text-orange-100 transition active:scale-95">
+          <i class="fa-solid fa-right-from-bracket mr-1"></i> Déconnexion
+        </button>
+      </div>
+    </div>
+  </nav>
+
+  <!-- MODAL CONFIRMATION -->
+  <div id="confirm-modal" class="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center hidden z-50 px-4">
+    <div class="bg-white p-6 rounded-2xl shadow-xl w-full max-w-sm text-center space-y-4 border border-orange-200">
+      <div class="text-red-500 text-4xl mb-2"><i class="fa-solid fa-triangle-exclamation"></i></div>
+      <h3 id="confirm-modal-title" class="font-bold text-lg text-slate-800">Confirmer l'action</h3>
+      <p id="confirm-modal-text" class="text-sm text-slate-500 mb-4">Êtes-vous sûr ?</p>
+      <div class="flex space-x-2 pt-2">
+        <button id="confirm-cancel-btn" type="button" class="w-1/2 py-2.5 bg-slate-200 text-slate-700 rounded-xl font-semibold text-sm hover:bg-slate-300 transition active:scale-95">Non, fermer</button>
+        <button id="confirm-validate-btn" type="button" class="w-1/2 py-2.5 bg-red-500 text-white rounded-xl font-semibold text-sm hover:bg-red-600 transition active:scale-95">Oui, confirmer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL CHANGEMENT PIN MANAGER -->
+  <div id="pin-change-modal" class="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center hidden z-50 px-4">
+    <div class="bg-white p-6 rounded-2xl shadow-xl w-full max-w-sm border border-orange-200 space-y-4">
+      <div class="text-center">
+        <div class="text-orange-500 text-3xl mb-1"><i class="fa-solid fa-key"></i></div>
+        <h3 class="font-bold text-lg text-slate-800">Modifier le code PIN Manager</h3>
+      </div>
+      <form id="pin-change-form" class="space-y-3">
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1" for="chg-pin-old">Code PIN actuel</label>
+          <input id="chg-pin-old" type="password" required autocomplete="current-password" class="w-full px-3 py-2 border border-orange-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-orange-500">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1" for="chg-pin-new">Nouveau code PIN (6 caractères min.)</label>
+          <input id="chg-pin-new" type="password" required autocomplete="new-password" class="w-full px-3 py-2 border border-orange-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-orange-500">
+        </div>
+        <div id="chg-pin-err" class="hidden text-xs bg-red-100 text-red-700 border border-red-200 rounded-xl p-2 font-semibold text-center"></div>
+        <div class="flex space-x-2 pt-1">
+          <button id="chg-pin-cancel" type="button" class="w-1/2 py-2 bg-slate-200 text-slate-700 rounded-xl font-semibold text-sm hover:bg-slate-300">Annuler</button>
+          <button type="submit" class="w-1/2 py-2 bg-red-800 text-white rounded-xl font-semibold text-sm hover:bg-red-700">Enregistrer</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ANIMATION CONTEXTE DE PAUSE (remplace l'écran d'accueil pendant la vérification de session) -->
+  <div id="session-splash" class="min-h-[calc(100vh-56px)] flex items-center justify-center px-4 py-8">
+    <div class="bg-white/95 border border-orange-200 rounded-3xl shadow-lg p-8 w-full max-w-sm text-center space-y-5">
+      <div class="relative w-28 h-28 mx-auto flex items-center justify-center">
+        <svg viewBox="0 0 120 120" class="w-28 h-28 overflow-visible" aria-hidden="true">
+          <circle cx="60" cy="60" r="52" fill="#fff7ed" stroke="#fed7aa" stroke-width="2" />
+          <circle cx="60" cy="60" r="46" fill="none" stroke="#f97316" stroke-width="3" stroke-linecap="round" stroke-dasharray="68 220" class="pause-orbit" />
+          <g class="pause-cup">
+            <path d="M48 40 C45 33, 51 29, 48 22" fill="none" stroke="#fb923c" stroke-width="2.6" stroke-linecap="round" class="pause-steam-1" />
+            <path d="M60 38 C57 31, 63 26, 60 19" fill="none" stroke="#ea580c" stroke-width="2.6" stroke-linecap="round" class="pause-steam-2" />
+            <path d="M72 40 C69 33, 75 29, 72 22" fill="none" stroke="#fb923c" stroke-width="2.6" stroke-linecap="round" class="pause-steam-3" />
+            <path d="M38 48 H80 V67 C80 78, 71 85, 59 85 C47 85, 38 78, 38 67 Z" fill="#991b1b" />
+            <path d="M43 52 H75 V65 C75 74, 68 80, 59 80 C50 80, 43 74, 43 65 Z" fill="#b91c1c" opacity="0.45" />
+            <path d="M80 53 H85 C90 53, 93 57, 93 62 C93 67, 90 71, 85 71 H80" fill="none" stroke="#991b1b" stroke-width="4.5" stroke-linecap="round" />
+            <rect x="33" y="87" width="52" height="5" rx="2.5" fill="#f97316" />
+          </g>
+        </svg>
+      </div>
+      <div class="space-y-1">
+        <h2 class="text-base font-bold text-slate-800">Ouverture de l'Espace Manager...</h2>
+        <p class="text-xs text-slate-500">Synchronisation des pauses en cours</p>
+      </div>
+      <div class="w-44 h-1.5 bg-orange-100 rounded-full mx-auto overflow-hidden">
+        <div class="w-1/2 h-full bg-orange-500 rounded-full pause-sweep"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ECRAN CONNEXION PIN MANAGER (masqué au départ pour éviter tout flash lors du rechargement) -->
+  <div id="mgr-auth-gate" class="hidden min-h-[calc(100vh-56px)] flex items-center justify-center px-4 py-8">
+    <div class="bg-white p-6 rounded-2xl shadow-xl w-full max-w-sm text-center space-y-4 border border-orange-200">
+      <div class="text-red-500 text-3xl mb-1"><i class="fa-solid fa-lock"></i></div>
+      <h1 id="auth-title" class="font-bold text-lg text-slate-800">Accès Espace Manager</h1>
+      <p id="auth-desc" class="text-xs text-slate-500">Entrez le code PIN pour déverrouiller la vue manager.</p>
+      <form id="auth-form" class="space-y-3 text-left">
+        <div>
+          <label id="auth-lbl-1" class="block text-xs font-bold text-slate-600 mb-1" for="auth-pin-1">Code PIN</label>
+          <input id="auth-pin-1" type="password" placeholder="Code PIN" required autocomplete="current-password"
+            class="w-full text-center tracking-widest text-lg px-4 py-2 border border-orange-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-orange-500">
+        </div>
+        <div id="auth-confirm-wrap" class="hidden">
+          <label class="block text-xs font-bold text-slate-600 mb-1" for="auth-pin-2">Confirmer le code PIN</label>
+          <input id="auth-pin-2" type="password" placeholder="Confirmer (6 caractères min.)" autocomplete="new-password"
+            class="w-full text-center tracking-widest text-lg px-4 py-2 border border-orange-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-orange-500">
+        </div>
+        <div id="auth-err" class="hidden text-xs text-red-700 bg-red-100 border border-red-200 rounded-xl p-2 text-center font-semibold"></div>
+        <button id="auth-submit" type="submit" class="w-full py-2.5 bg-orange-500 hover:bg-orange-600 text-white rounded-xl font-semibold text-sm transition duration-150 active:scale-95">
+          Entrer
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- CONSOLE MANAGER (Thème orange-50 / blanc / rouge d'origine + indicateurs & graphes SVG) -->
+  <main id="mgr-console" class="hidden max-w-[1600px] mx-auto px-4 py-4 space-y-4">
+
+    <div id="mgr-feedback" class="hidden p-3 rounded-xl text-xs font-semibold text-center border"></div>
+
+    <!-- BANDEAU GEL DES PAUSES (fidèle à l'original) -->
+    <div class="bg-white p-3 rounded-xl shadow-sm border border-orange-200 flex items-center justify-between gap-3 flex-wrap">
+      <div class="flex items-center gap-2.5">
+        <i class="fa-solid fa-snowflake text-sky-500 text-lg"></i>
+        <div>
+          <div class="text-xs font-bold text-slate-800">Gel des pauses</div>
+          <div class="text-[11px] text-slate-400">Suspend les nouvelles demandes en cas de hausse de flux</div>
+        </div>
+      </div>
+      <div class="flex gap-2 flex-wrap">
+        <button id="freeze-chat-btn" type="button" class="px-3 py-1.5 rounded-lg font-bold text-xs transition flex items-center gap-1.5 border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 active:scale-95">
+          <i class="fa-solid fa-comments"></i>
+          <span>Chat</span>
+          <span id="freeze-chat-status" class="px-1.5 py-0.5 rounded-md text-[10px] bg-emerald-500/30 text-emerald-700 border border-emerald-400/30">Actif</span>
+        </button>
+        <button id="freeze-mail-btn" type="button" class="px-3 py-1.5 rounded-lg font-bold text-xs transition flex items-center gap-1.5 border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 active:scale-95">
+          <i class="fa-solid fa-phone"></i>
+          <span>Mail / Phone</span>
+          <span id="freeze-mail-status" class="px-1.5 py-0.5 rounded-md text-[10px] bg-emerald-500/30 text-emerald-700 border border-emerald-400/30">Actif</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 6 INDICATEURS KPI -->
+    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+      <div class="bg-white p-3 rounded-xl shadow-sm border border-orange-200 border-t-4 border-t-orange-500">
+        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">En attente</div>
+        <div id="kpi-pending" class="text-2xl font-extrabold mono text-orange-600 mt-0.5">0</div>
+        <div class="text-[10px] text-slate-400">File validation manager</div>
+      </div>
+      <div class="bg-white p-3 rounded-xl shadow-sm border border-green-200 border-t-4 border-t-emerald-500">
+        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Validées</div>
+        <div id="kpi-validated" class="text-2xl font-extrabold mono text-emerald-600 mt-0.5">0</div>
+        <div class="text-[10px] text-slate-400">En attente de départ</div>
+      </div>
+      <div class="bg-white p-3 rounded-xl shadow-sm border border-blue-200 border-t-4 border-t-blue-500">
+        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">En pause</div>
+        <div id="kpi-running" class="text-2xl font-extrabold mono text-blue-600 mt-0.5">0</div>
+        <div class="text-[10px] text-slate-400">Actuellement en pause</div>
+      </div>
+      <div class="bg-white p-3 rounded-xl shadow-sm border border-red-200 border-t-4 border-t-red-500">
+        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Dépassements</div>
+        <div id="kpi-overtime" class="text-2xl font-extrabold mono text-red-600 mt-0.5">0</div>
+        <div class="text-[10px] text-slate-400">Au-delà du temps autorisé</div>
+      </div>
+      <div class="bg-white p-3 rounded-xl shadow-sm border border-orange-200 border-t-4 border-t-amber-500">
+        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Disponibles</div>
+        <div id="kpi-avail" class="text-2xl font-extrabold mono text-slate-800 mt-0.5">0</div>
+        <div class="text-[10px] text-slate-400">Agents actifs du jour</div>
+      </div>
+      <div class="bg-white p-3 rounded-xl shadow-sm border border-purple-200 border-t-4 border-t-purple-600">
+        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">En ligne / Inscrits</div>
+        <div id="kpi-online" class="text-2xl font-extrabold mono text-purple-700 mt-0.5">0</div>
+        <div id="kpi-reg-sub" class="text-[10px] text-slate-400">0 / 0 inscrits</div>
+      </div>
+    </div>
+
+    <!-- SOUS-ONGLETS -->
+    <div class="flex items-center justify-between gap-3 flex-wrap">
+      <div class="inline-flex flex-wrap gap-1 bg-white p-1 rounded-xl border border-orange-200 shadow-sm" role="tablist">
+        <button type="button" data-sub="overview" class="sub-btn px-3 py-1.5 rounded-lg text-xs font-bold bg-red-800 text-white transition">Vue globale</button>
+        <button type="button" data-sub="queue" class="sub-btn px-3 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:bg-orange-50 transition">Validation <span id="cnt-queue" class="ml-1 px-1.5 py-0.5 rounded-full text-[10px] bg-orange-100 text-orange-800">0</span></button>
+        <button type="button" data-sub="agents" class="sub-btn px-3 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:bg-orange-50 transition">Suivi agents <span id="cnt-agents" class="ml-1 px-1.5 py-0.5 rounded-full text-[10px] bg-orange-100 text-orange-800">0</span></button>
+        <button type="button" data-sub="analytics" class="sub-btn px-3 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:bg-orange-50 transition">Analytique</button>
+        <button type="button" data-sub="history" class="sub-btn px-3 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:bg-orange-50 transition">Historique <span id="cnt-history" class="ml-1 px-1.5 py-0.5 rounded-full text-[10px] bg-orange-100 text-orange-800">0</span></button>
+      </div>
+    </div>
+
+    <!-- GRAPHIQUES SVG ANALYTIQUES (conservés avec thème orange/blanc) -->
+    <div id="sec-analytics" class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <div class="lg:col-span-5 bg-white p-4 rounded-xl shadow-sm border border-orange-200 flex flex-col">
+        <div class="flex items-center justify-between mb-2 pb-2 border-b border-orange-100">
+          <h3 class="text-xs font-bold text-slate-800 flex items-center gap-2"><i class="fa-solid fa-chart-column text-orange-500"></i> Activité horaire (06h – 22h)</h3>
+          <div class="flex items-center gap-3 text-[10px] font-semibold text-slate-500">
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-purple-600 inline-block"></span>Chat</span>
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-pink-500 inline-block"></span>Mail-Phone</span>
+          </div>
+        </div>
+        <div id="chart-hourly" class="flex-1 flex items-center justify-center"></div>
+      </div>
+
+      <div class="lg:col-span-3 bg-white p-4 rounded-xl shadow-sm border border-orange-200 flex flex-col">
+        <div class="flex items-center justify-between mb-2 pb-2 border-b border-orange-100">
+          <h3 class="text-xs font-bold text-slate-800 flex items-center gap-2"><i class="fa-solid fa-chart-pie text-orange-500"></i> Répartition par canal</h3>
+          <span id="canal-meta" class="text-[11px] font-bold mono text-orange-700">0 dem.</span>
+        </div>
+        <div id="chart-donut" class="flex-1 flex items-center justify-center"></div>
+      </div>
+
+      <div class="lg:col-span-4 bg-white p-4 rounded-xl shadow-sm border border-orange-200 flex flex-col justify-between">
+        <div>
+          <div class="flex items-center justify-between mb-2 pb-2 border-b border-orange-100">
+            <h3 class="text-xs font-bold text-slate-800 flex items-center gap-2"><i class="fa-solid fa-layer-group text-orange-500"></i> Types de pause &amp; synthèse</h3>
+            <span class="text-[10px] font-semibold text-slate-400">Aujourd'hui</span>
+          </div>
+          <div id="chart-types" class="space-y-1.5"></div>
+        </div>
+        <div class="grid grid-cols-3 gap-2 pt-3 mt-3 border-t border-orange-100">
+          <div class="bg-orange-50 rounded-lg p-2 text-center border border-orange-100">
+            <div class="text-[9px] font-bold uppercase text-slate-500">Durée moy.</div>
+            <div id="an-avg" class="text-sm font-extrabold mono text-slate-800">00:00</div>
+          </div>
+          <div class="bg-orange-50 rounded-lg p-2 text-center border border-orange-100">
+            <div class="text-[9px] font-bold uppercase text-slate-500">Terminées</div>
+            <div id="an-done" class="text-sm font-extrabold mono text-emerald-700">0</div>
+          </div>
+          <div class="bg-orange-50 rounded-lg p-2 text-center border border-orange-100">
+            <div class="text-[9px] font-bold uppercase text-slate-500">Cumul jour</div>
+            <div id="an-total" class="text-sm font-extrabold mono text-red-700">00:00:00</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- CONTENEUR PRINCIPAL D'ORIGINE (Validation sticky gauche 1/3 + Live droite 2/3) -->
+    <div id="sec-grid" class="flex flex-col lg:flex-row gap-4 items-start">
+
+      <!-- COLONNE GAUCHE : Validation Manager Sticky -->
+      <div id="col-validation" class="w-full lg:w-1/3 lg:sticky lg:top-[64px] lg:max-h-[calc(100vh-88px)] bg-white p-4 rounded-xl shadow-sm border border-orange-200 flex flex-col">
+        <div class="flex justify-between items-center mb-2 pb-2 border-b border-orange-100">
+          <h3 class="text-xs font-bold text-slate-800 flex items-center gap-2"><i class="fa-solid fa-bell-concierge text-orange-500"></i> Validation Manager</h3>
+          <span id="pending-meta" class="bg-orange-100 text-orange-800 text-[10px] font-bold px-2 py-0.5 rounded-full">0 demande(s)</span>
+        </div>
+        <div class="flex-1 overflow-y-auto">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead class="sticky top-0 bg-orange-50 border-b border-orange-200 text-slate-500 text-[10px] uppercase">
+              <tr>
+                <th class="p-2">Heure</th>
+                <th class="p-2">Agent / Durée</th>
+                <th class="p-2 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody id="pending-tbody">
+              <tr><td colspan="3" class="p-6 text-center text-slate-400 text-xs">Aucune demande en attente.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- COLONNE DROITE : Validées + En Pause + Dépassements + Disponibles -->
+      <div id="col-live" class="w-full lg:w-2/3 flex flex-col gap-4">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="bg-white p-3.5 rounded-xl shadow-sm border border-green-200 flex flex-col min-h-[200px] max-h-[360px]">
+            <div class="flex justify-between items-center mb-2 pb-2 border-b border-green-100">
+              <h3 class="text-xs font-bold text-slate-800 flex items-center gap-2"><i class="fa-solid fa-circle-check text-green-500"></i> Validées (à départ)</h3>
+              <span id="validated-count" class="bg-green-100 text-green-800 text-[10px] font-bold px-2 py-0.5 rounded-full">0</span>
+            </div>
+            <div id="validated-list" class="space-y-1.5 flex-1 overflow-y-auto pr-1">
+              <div class="text-center text-slate-400 text-xs py-6">Aucune.</div>
+            </div>
+          </div>
+
+          <div class="bg-white p-3.5 rounded-xl shadow-sm border border-blue-200 flex flex-col min-h-[200px] max-h-[360px]">
+            <div class="flex justify-between items-center mb-2 pb-2 border-b border-blue-100">
+              <h3 class="text-xs font-bold text-slate-800 flex items-center gap-2"><i class="fa-solid fa-mug-hot text-blue-500"></i> Actuellement en Pause</h3>
+              <span id="inprogress-count" class="bg-blue-100 text-blue-800 text-[10px] font-bold px-2 py-0.5 rounded-full">0</span>
+            </div>
+            <div id="inprogress-list" class="space-y-1.5 flex-1 overflow-y-auto pr-1">
+              <div class="text-center text-slate-400 text-xs py-6">Aucune.</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="bg-white p-3.5 rounded-xl shadow-sm border border-red-200 flex flex-col min-h-[200px] max-h-[360px]">
+            <div class="flex justify-between items-center mb-2 pb-2 border-b border-red-100">
+              <h3 class="text-xs font-bold text-slate-800 flex items-center gap-2"><i class="fa-solid fa-triangle-exclamation text-red-500"></i> Dépassement (&gt; 30 min)</h3>
+              <span id="overtime-count" class="bg-red-100 text-red-800 text-[10px] font-bold px-2 py-0.5 rounded-full">0</span>
+            </div>
+            <div id="overtime-list" class="space-y-1.5 flex-1 overflow-y-auto pr-1">
+              <div class="text-center text-slate-400 text-xs py-6">Aucun dépassement.</div>
+            </div>
+          </div>
+
+          <div class="bg-white p-3.5 rounded-xl shadow-sm border border-slate-200 flex flex-col min-h-[200px] max-h-[360px]">
+            <div class="flex justify-between items-center mb-2 pb-2 border-b border-slate-100">
+              <h3 class="text-xs font-bold text-slate-800 flex items-center gap-2"><i class="fa-solid fa-user-check text-slate-500"></i> Disponibles</h3>
+              <span id="available-count" class="bg-slate-100 text-slate-800 text-[10px] font-bold px-2 py-0.5 rounded-full">0</span>
+            </div>
+            <div id="available-list" class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 flex-1 overflow-y-auto pr-1 content-start">
+              <div class="text-center text-slate-400 text-xs py-6 col-span-2">Aucune activité.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- COMPTES AGENTS -->
+    <div id="sec-accounts" class="bg-white p-4 rounded-xl shadow-sm border border-orange-200 flex flex-col">
+      <div class="flex justify-between items-center gap-3 mb-3 pb-2 border-b border-orange-100 flex-wrap">
+        <h3 class="text-xs font-bold text-slate-800 flex items-center gap-2"><i class="fa-solid fa-id-card text-orange-500"></i> Accès agents</h3>
+        <div class="flex items-center gap-2">
+          <input id="reg-search" type="search" placeholder="Rechercher nom ou équipe..." class="px-3 py-1 border border-orange-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-orange-500">
+          <span id="reg-meta" class="text-[11px] font-bold text-orange-700 mono">0 / 0</span>
+        </div>
+      </div>
+      <div class="overflow-y-auto max-h-[260px]">
+        <table class="w-full text-left border-collapse text-xs">
+          <thead class="sticky top-0 bg-orange-50 border-b border-orange-200 text-slate-500 text-[10px] uppercase">
+            <tr>
+              <th class="p-2">Agent</th>
+              <th class="p-2">Équipe</th>
+              <th class="p-2">Canal</th>
+              <th class="p-2">Statut</th>
+              <th class="p-2 text-right">Accès</th>
+            </tr>
+          </thead>
+          <tbody id="reg-tbody">
+            <tr><td colspan="5" class="p-4 text-center text-slate-400 text-xs">Aucun agent connecté pour le moment.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- HISTORIQUE COMPLET -->
+    <div id="sec-history" class="bg-white p-4 rounded-xl shadow-sm border border-orange-200 flex flex-col">
+      <div class="flex justify-between items-center gap-3 mb-3 pb-2 border-b border-orange-100 flex-wrap">
+        <h3 class="text-xs font-bold text-slate-800 flex items-center gap-2"><i class="fa-solid fa-clock-rotate-left text-orange-500"></i> Historique récent (50 dernières)</h3>
+        <div class="flex items-center gap-2 flex-wrap">
+          <div class="inline-flex bg-orange-50 p-0.5 rounded-lg border border-orange-200 gap-0.5">
+            <button type="button" data-hf="all" class="hf-btn px-2.5 py-1 rounded-md text-[11px] font-bold bg-orange-500 text-white">Tous</button>
+            <button type="button" data-hf="Chat" class="hf-btn px-2.5 py-1 rounded-md text-[11px] font-bold text-slate-600 hover:bg-white">Chat</button>
+            <button type="button" data-hf="Mail-Phone" class="hf-btn px-2.5 py-1 rounded-md text-[11px] font-bold text-slate-600 hover:bg-white">Mail-Phone</button>
+          </div>
+          <input id="hist-search" type="search" placeholder="Filtrer agent..." class="px-3 py-1 border border-orange-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-orange-500">
+          <span id="hist-meta" class="text-[11px] font-bold text-orange-700 mono">0</span>
+        </div>
+      </div>
+      <div class="overflow-y-auto max-h-[320px]">
+        <table class="w-full text-left border-collapse text-xs">
+          <thead class="sticky top-0 bg-orange-50 border-b border-orange-200 text-slate-500 text-[10px] uppercase">
+            <tr>
+              <th class="p-2">Date / Heure</th>
+              <th class="p-2">Agent</th>
+              <th class="p-2">Canal</th>
+              <th class="p-2">Type</th>
+              <th class="p-2 text-right">Durée</th>
+              <th class="p-2 text-right">Statut</th>
+            </tr>
+          </thead>
+          <tbody id="history-tbody">
+            <tr><td colspan="6" class="p-4 text-center text-slate-400 text-xs">Aucun historique.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+  </main>
+
+<script>
+(function () {
+  'use strict';
+
+  const DAILY_QUOTA_MS = 30 * 60 * 1000;
+  const MGR_TOKEN_KEY = 'gdp_manager_token';
+
+  const S = {
+    token: '',
+    configured: false,
+    authSource: 'none',
+    subTab: 'overview',
+    data: null,
+    histCanal: 'all',
+    histSearch: '',
+    regSearch: '',
+    serverOffsetMs: 0,
+    pollTimer: null,
+    tickTimer: null,
+    confirmCallback: null,
+    busy: false,
+  };
+
+  function $(id) { return document.getElementById(id); }
+  function esc(v) {
+    return String(v ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+  function saveToken(tok) { try { if (tok) localStorage.setItem(MGR_TOKEN_KEY, tok); } catch {} }
+  function loadToken() { try { return localStorage.getItem(MGR_TOKEN_KEY) || ''; } catch { return ''; } }
+  function clearToken() { try { localStorage.removeItem(MGR_TOKEN_KEY); } catch {} }
+
+  function fmtHMS(ms) {
+    const sec = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = sec % 60;
+    const p = (n) => (n < 10 ? '0' + n : String(n));
+    return p(h) + ':' + p(m) + ':' + p(s);
+  }
+  function fmtMS(ms) {
+    const sec = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = sec % 60;
+    const p = (n) => (n < 10 ? '0' + n : String(n));
+    return h > 0 ? p(h) + ':' + p(m) + ':' + p(s) : p(m) + ':' + p(s);
+  }
+  function shortTime(ts) {
+    const parts = String(ts || '').split(' ');
+    return parts.length >= 2 ? parts[1] : String(ts || '—');
+  }
+  function parseMin(pt) {
+    const m = String(pt || '').match(/(\d+)/);
+    return m ? parseInt(m[1], 10) : 0;
+  }
+
+  function showLoader() {
+    const el = $('global-loader');
+    el.classList.remove('hidden');
+    el.classList.add('flex');
+  }
+  function hideLoader() {
+    const el = $('global-loader');
+    el.classList.add('hidden');
+    el.classList.remove('flex');
+  }
+  function showConfirm(title, text, cb) {
+    $('confirm-modal-title').textContent = title;
+    $('confirm-modal-text').textContent = text;
+    S.confirmCallback = cb;
+    $('confirm-modal').classList.remove('hidden');
+  }
+  function closeConfirm() {
+    $('confirm-modal').classList.add('hidden');
+    S.confirmCallback = null;
+  }
+  $('confirm-cancel-btn').addEventListener('click', closeConfirm);
+  $('confirm-validate-btn').addEventListener('click', () => {
+    const cb = S.confirmCallback;
+    closeConfirm();
+    if (cb) cb();
+  });
+
+  function feedback(msg, kind) {
+    const el = $('mgr-feedback');
+    if (!msg) { el.classList.add('hidden'); return; }
+    const cls = kind === 'err'
+      ? 'bg-red-100 text-red-700 border-red-200'
+      : kind === 'warn'
+        ? 'bg-amber-100 text-amber-800 border-amber-200'
+        : 'bg-green-100 text-green-800 border-green-200';
+    el.className = 'p-3 rounded-xl text-xs font-semibold text-center border ' + cls;
+    el.textContent = msg;
+    el.classList.remove('hidden');
+  }
+
+  async function api(url, opts) {
+    const headers = { 'Content-Type': 'application/json' };
+    if (S.token) headers['Authorization'] = 'Bearer ' + S.token;
+    const res = await fetch(url, Object.assign({ headers }, opts || {}));
+    const json = await res.json().catch(() => ({ ok: false, message: 'Réponse invalide.' }));
+    return { status: res.status, json };
+  }
+
+  function renderAuthState() {
+    const unlocked = Boolean(S.token);
+    $('mgr-auth-gate').classList.toggle('hidden', unlocked);
+    $('mgr-console').classList.toggle('hidden', !unlocked);
+    $('mgr-nav-actions').classList.toggle('hidden', !unlocked);
+    if (unlocked) {
+      $('btn-mgr-pin').classList.toggle('hidden', S.authSource === 'env');
+    } else {
+      const isSetup = !S.configured;
+      $('auth-title').textContent = isSetup ? 'Configuration initiale du PIN Manager' : 'Accès Espace Manager';
+      $('auth-desc').textContent = isSetup
+        ? 'Définissez le code PIN manager (6 caractères min.) pour verrouiller cette page.'
+        : 'Entrez le code PIN pour déverrouiller la vue manager.';
+      $('auth-lbl-1').textContent = isSetup ? 'Nouveau code PIN (6 caractères min.)' : 'Code PIN';
+      $('auth-confirm-wrap').classList.toggle('hidden', !isSetup);
+      $('auth-pin-2').required = isSetup;
+      $('auth-submit').textContent = isSetup ? 'Enregistrer et entrer' : 'Entrer';
+    }
+  }
+
+  function applySubTab() {
+    document.querySelectorAll('[data-sub]').forEach((b) => {
+      if (b.dataset.sub === S.subTab) {
+        b.className = 'sub-btn px-3 py-1.5 rounded-lg text-xs font-bold bg-red-800 text-white transition';
+      } else {
+        b.className = 'sub-btn px-3 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:bg-orange-50 transition';
+      }
+    });
+    const an = $('sec-analytics');
+    const grid = $('sec-grid');
+    const colVal = $('col-validation');
+    const colLive = $('col-live');
+    const acc = $('sec-accounts');
+    const hist = $('sec-history');
+
+    if (S.subTab === 'overview') {
+      an.classList.remove('hidden');
+      grid.classList.remove('hidden');
+      colVal.classList.remove('hidden'); colVal.className = 'w-full lg:w-1/3 lg:sticky lg:top-[64px] lg:max-h-[calc(100vh-88px)] bg-white p-4 rounded-xl shadow-sm border border-orange-200 flex flex-col';
+      colLive.classList.remove('hidden'); colLive.className = 'w-full lg:w-2/3 flex flex-col gap-4';
+      acc.classList.remove('hidden');
+      hist.classList.remove('hidden');
+    } else if (S.subTab === 'queue') {
+      an.classList.add('hidden');
+      grid.classList.remove('hidden');
+      colVal.classList.remove('hidden'); colVal.className = 'w-full bg-white p-4 rounded-xl shadow-sm border border-orange-200 flex flex-col';
+      colLive.classList.add('hidden');
+      acc.classList.add('hidden');
+      hist.classList.add('hidden');
+    } else if (S.subTab === 'agents') {
+      an.classList.add('hidden');
+      grid.classList.remove('hidden');
+      colVal.classList.add('hidden');
+      colLive.classList.remove('hidden'); colLive.className = 'w-full flex flex-col gap-4';
+      acc.classList.remove('hidden');
+      hist.classList.add('hidden');
+    } else if (S.subTab === 'analytics') {
+      an.classList.remove('hidden');
+      grid.classList.add('hidden');
+      acc.classList.add('hidden');
+      hist.classList.add('hidden');
+    } else if (S.subTab === 'history') {
+      an.classList.add('hidden');
+      grid.classList.add('hidden');
+      acc.classList.add('hidden');
+      hist.classList.remove('hidden');
+    }
+  }
+
+  /* ─── SVG Charts ─── */
+  function renderHourlySvg(hourly) {
+    const el = $('chart-hourly');
+    const rows = Array.isArray(hourly) && hourly.length ? hourly : [];
+    if (!rows.length) { el.innerHTML = '<div class="text-xs text-slate-400">Aucune donnée horaire.</div>'; return; }
+    const maxVal = Math.max(4, ...rows.map((r) => (Number(r.chat) || 0) + (Number(r.mailPhone) || 0)));
+    const W = 500, H = 135, padL = 24, padR = 8, padT = 10, padB = 22;
+    const plotW = W - padL - padR, plotH = H - padT - padB;
+    const step = plotW / rows.length;
+    const barW = Math.max(9, Math.min(18, step * 0.62));
+
+    let grid = '';
+    for (let i = 0; i <= 2; i++) {
+      const v = Math.round((maxVal * i) / 2);
+      const y = padT + plotH - (v / maxVal) * plotH;
+      grid += '<line x1="' + padL + '" y1="' + y.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + y.toFixed(1) + '" stroke="#fed7aa" stroke-dasharray="2 3" />' +
+        '<text x="' + (padL - 5) + '" y="' + (y + 3).toFixed(1) + '" text-anchor="end" font-size="8.5" fill="#94a3b8" font-family="monospace">' + v + '</text>';
+    }
+    let bars = '';
+    rows.forEach((r, idx) => {
+      const c = Number(r.chat) || 0, m = Number(r.mailPhone) || 0, t = c + m;
+      const cx = padL + idx * step + step / 2, x = cx - barW / 2;
+      const cH = (c / maxVal) * plotH, mH = (m / maxVal) * plotH;
+      const yM = padT + plotH - mH, yC = yM - cH;
+      bars += '<g><title>' + esc(String(r.hour).padStart(2, '0') + 'h : ' + t + ' (Chat ' + c + ', Mail-Phone ' + m + ')') + '</title>';
+      if (t === 0) {
+        bars += '<rect x="' + x.toFixed(1) + '" y="' + (padT + plotH - 2) + '" width="' + barW.toFixed(1) + '" height="2" rx="1" fill="#ffedd5" />';
+      } else {
+        if (m > 0) bars += '<rect x="' + x.toFixed(1) + '" y="' + yM.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + Math.max(2, mH).toFixed(1) + '" rx="2" fill="#ec4899" />';
+        if (c > 0) bars += '<rect x="' + x.toFixed(1) + '" y="' + yC.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + Math.max(2, cH).toFixed(1) + '" rx="2" fill="#9333ea" />';
+      }
+      if (idx % 2 === 0) bars += '<text x="' + cx.toFixed(1) + '" y="' + (H - 6) + '" text-anchor="middle" font-size="8.5" fill="#64748b" font-family="monospace">' + String(r.hour).padStart(2, '0') + 'h</text>';
+      bars += '</g>';
+    });
+    el.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" class="w-full h-[135px]" role="img" aria-label="Activité horaire">' + grid + bars + '</svg>';
+  }
+
+  function renderDonutSvg(canalSplit) {
+    const el = $('chart-donut');
+    const c = Number(canalSplit && canalSplit.chat) || 0;
+    const m = Number(canalSplit && canalSplit.mailPhone) || 0;
+    const tot = c + m;
+    $('canal-meta').textContent = tot + ' dem.';
+    const R = 42, C = 2 * Math.PI * R;
+    const cL = tot > 0 ? (c / tot) * C : 0;
+    const mL = tot > 0 ? (m / tot) * C : 0;
+    const cP = tot > 0 ? Math.round((c / tot) * 100) : 0;
+    const mP = tot > 0 ? 100 - cP : 0;
+
+    let arcs = '<circle cx="56" cy="56" r="' + R + '" fill="none" stroke="#ffedd5" stroke-width="13" />';
+    if (tot > 0) {
+      if (c > 0) arcs += '<circle cx="56" cy="56" r="' + R + '" fill="none" stroke="#9333ea" stroke-width="13" stroke-dasharray="' + cL.toFixed(2) + ' ' + C.toFixed(2) + '" transform="rotate(-90 56 56)" />';
+      if (m > 0) arcs += '<circle cx="56" cy="56" r="' + R + '" fill="none" stroke="#ec4899" stroke-width="13" stroke-dasharray="' + mL.toFixed(2) + ' ' + C.toFixed(2) + '" stroke-dashoffset="' + (-cL).toFixed(2) + '" transform="rotate(-90 56 56)" />';
+    }
+    el.innerHTML =
+      '<div class="flex items-center gap-4 w-full justify-center">' +
+        '<svg viewBox="0 0 112 112" class="w-[104px] h-[104px] shrink-0">' +
+          arcs +
+          '<text x="56" y="54" text-anchor="middle" font-size="19" font-weight="800" fill="#1e293b" font-family="monospace">' + tot + '</text>' +
+          '<text x="56" y="68" text-anchor="middle" font-size="8" font-weight="700" fill="#64748b">DEMANDES</text>' +
+        '</svg>' +
+        '<div class="flex-1 space-y-2 max-w-[160px]">' +
+          '<div class="bg-purple-50 border border-purple-100 rounded-lg px-2.5 py-1.5 flex justify-between items-center text-xs">' +
+            '<span class="font-bold text-purple-800">Chat</span>' +
+            '<span class="mono font-extrabold text-slate-800">' + c + ' <span class="text-[10px] text-slate-500">(' + cP + '%)</span></span>' +
+          '</div>' +
+          '<div class="bg-pink-50 border border-pink-100 rounded-lg px-2.5 py-1.5 flex justify-between items-center text-xs">' +
+            '<span class="font-bold text-pink-800">Mail-Phone</span>' +
+            '<span class="mono font-extrabold text-slate-800">' + m + ' <span class="text-[10px] text-slate-500">(' + mP + '%)</span></span>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+  }
+
+  function renderTypesSpark(an) {
+    const t = (an && an.typeSplit) || {};
+    const items = [
+      { lbl: '3 min', color: 'bg-emerald-500', val: Number(t.p3) || 0 },
+      { lbl: '5 min', color: 'bg-orange-500', val: Number(t.p5) || 0 },
+      { lbl: '10 min', color: 'bg-blue-500', val: Number(t.p10) || 0 },
+      { lbl: '15 min', color: 'bg-purple-500', val: Number(t.p15) || 0 },
+      { lbl: 'Autre', color: 'bg-slate-400', val: Number(t.other) || 0 },
+    ];
+    const maxV = Math.max(1, ...items.map((i) => i.val));
+    $('chart-types').innerHTML = items.map((i) => {
+      const pct = Math.round((i.val / maxV) * 100);
+      return '<div class="grid grid-cols-[46px_1fr_28px] items-center gap-2 text-[11px]">' +
+        '<span class="font-bold text-slate-600">' + esc(i.lbl) + '</span>' +
+        '<div class="h-2 bg-orange-100 rounded-full overflow-hidden"><div class="h-full rounded-full ' + i.color + '" style="width:' + pct + '%"></div></div>' +
+        '<span class="mono font-bold text-right text-slate-700">' + i.val + '</span>' +
+      '</div>';
+    }).join('');
+    $('an-avg').textContent = fmtMS((an && an.avgDurationMs) || 0);
+    $('an-done').textContent = String((an && an.completedToday) || 0);
+    $('an-total').textContent = fmtHMS((an && an.totalTakenTodayMs) || 0);
+  }
+
+  function quotaBar(totalMs) {
+    const pct = Math.min(100, Math.round(((Number(totalMs) || 0) / DAILY_QUOTA_MS) * 100));
+    const barCls = totalMs > DAILY_QUOTA_MS ? 'bg-red-500' : pct >= 75 ? 'bg-amber-500' : 'bg-emerald-500';
+    return '<div class="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden mt-1" title="Quota 30 min : ' + pct + '%"><div class="h-full ' + barCls + '" style="width:' + pct + '%"></div></div>';
+  }
+
+  function renderRegistered(d) {
+    const list = Array.isArray(d.registeredAgents) ? d.registeredAgents : [];
+    const totalDir = (d.analytics && d.analytics.directoryTotal) || list.length;
+    const q = S.regSearch.trim().toLowerCase();
+    const filtered = q ? list.filter((a) => (a.name + ' ' + a.lot + ' ' + a.canal).toLowerCase().includes(q)) : list;
+    $('reg-meta').textContent = list.length + ' / ' + totalDir + ' inscrits';
+    const tb = $('reg-tbody');
+    if (!filtered.length) {
+      tb.innerHTML = '<tr><td colspan="5" class="p-4 text-center text-slate-400 text-xs">' +
+        (list.length ? 'Aucun résultat.' : 'Aucun agent inscrit avec PIN 5 chiffres.') + '</td></tr>';
+      return;
+    }
+    tb.innerHTML = filtered.map((a) => {
+      const cBadge = a.canal === 'Mail-Phone'
+        ? '<span class="bg-pink-100 text-pink-800 text-[10px] font-bold px-2 py-0.5 rounded-full">Mail-Phone</span>'
+        : '<span class="bg-purple-100 text-purple-800 text-[10px] font-bold px-2 py-0.5 rounded-full">Chat</span>';
+      const st = a.isOnline
+        ? '<span class="inline-flex items-center gap-1 text-emerald-700 font-bold text-[11px]"><span class="w-2 h-2 rounded-full bg-emerald-500"></span>En ligne</span>'
+        : '<span class="inline-flex items-center gap-1 text-slate-400 font-semibold text-[11px]"><span class="w-2 h-2 rounded-full bg-slate-300"></span>Hors ligne</span>';
+      return '<tr class="border-b border-orange-100 hover:bg-orange-50/60">' +
+        '<td class="p-2 font-bold text-slate-800">' + esc(a.name) + '</td>' +
+        '<td class="p-2 mono text-slate-600">' + esc(a.lot || '—') + '</td>' +
+        '<td class="p-2">' + cBadge + '</td>' +
+        '<td class="p-2">' + st + '</td>' +
+        '<td class="p-2 text-right"><button type="button" data-act="reset-pin" data-id="' + esc(a.id) + '" data-name="' + esc(a.name) + '" class="px-2.5 py-1 bg-amber-500 hover:bg-amber-600 text-white text-[10px] font-bold rounded-lg transition">Réinit. PIN</button></td>' +
+      '</tr>';
+    }).join('');
+  }
+
+  function renderHistory(d) {
+    const raw = Array.isArray(d.history) ? d.history : [];
+    const q = S.histSearch.trim().toLowerCase();
+    const filtered = raw.filter((r) => {
+      if (S.histCanal !== 'all' && (r.agentStatus || 'Chat') !== S.histCanal) return false;
+      if (q && !String(r.agentName || '').toLowerCase().includes(q) && !String(r.pauseType || '').toLowerCase().includes(q)) return false;
+      return true;
+    });
+    $('hist-meta').textContent = filtered.length + ' / ' + raw.length;
+    const tb = $('history-tbody');
+    if (!filtered.length) {
+      tb.innerHTML = '<tr><td colspan="6" class="p-4 text-center text-slate-400 text-xs">Aucun historique pour ce filtre.</td></tr>';
+      return;
+    }
+    tb.innerHTML = filtered.map((r) => {
+      const cBadge = r.agentStatus === 'Mail-Phone'
+        ? '<span class="bg-pink-100 text-pink-800 text-[10px] font-bold px-2 py-0.5 rounded-full">Mail-Phone</span>'
+        : '<span class="bg-purple-100 text-purple-800 text-[10px] font-bold px-2 py-0.5 rounded-full">Chat</span>';
+      const stCls = r.status === 'VALIDÉ' ? 'bg-green-100 text-green-800'
+        : r.status === 'EN COURS' ? 'bg-blue-100 text-blue-800'
+        : r.status === 'TERMINÉ' ? 'bg-slate-100 text-slate-600' : 'bg-red-100 text-red-700';
+      return '<tr class="border-b border-orange-100 hover:bg-orange-50/60">' +
+        '<td class="p-2 mono text-slate-500 whitespace-nowrap">' + esc(r.timestamp) + '</td>' +
+        '<td class="p-2 font-bold text-slate-800">' + esc(r.agentName) + '</td>' +
+        '<td class="p-2">' + cBadge + '</td>' +
+        '<td class="p-2 text-slate-700">' + esc(r.pauseType) + '</td>' +
+        '<td class="p-2 mono text-right text-slate-700">' + (r.durationMs > 0 ? esc(fmtHMS(r.durationMs)) : '—') + '</td>' +
+        '<td class="p-2 text-right"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ' + stCls + '">' + esc(r.status) + '</span></td>' +
+      '</tr>';
+    }).join('');
+  }
+
+  function renderData(d) {
+    const pending = Array.isArray(d.pending) ? d.pending : [];
+    const validated = Array.isArray(d.validated) ? d.validated : [];
+    const inProgress = Array.isArray(d.inProgress) ? d.inProgress : [];
+    const history = Array.isArray(d.history) ? d.history : [];
+    const overview = Array.isArray(d.overview) ? d.overview : [];
+    const fz = d.freezeState || {};
+    const an = d.analytics || {};
+
+    // Freeze controls
+    const chatBtn = $('freeze-chat-btn'), chatSt = $('freeze-chat-status');
+    if (fz.chat) {
+      chatBtn.className = 'px-3 py-1.5 rounded-lg font-bold text-xs transition flex items-center gap-1.5 border border-rose-500/50 bg-rose-500/20 text-rose-700 active:scale-95';
+      chatSt.textContent = 'Gelé';
+      chatSt.className = 'px-1.5 py-0.5 rounded-md text-[10px] bg-rose-500/30 text-rose-800 border border-rose-400/30';
+    } else {
+      chatBtn.className = 'px-3 py-1.5 rounded-lg font-bold text-xs transition flex items-center gap-1.5 border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 active:scale-95';
+      chatSt.textContent = 'Actif';
+      chatSt.className = 'px-1.5 py-0.5 rounded-md text-[10px] bg-emerald-500/30 text-emerald-700 border border-emerald-400/30';
+    }
+    const mailBtn = $('freeze-mail-btn'), mailSt = $('freeze-mail-status');
+    if (fz.mailPhone) {
+      mailBtn.className = 'px-3 py-1.5 rounded-lg font-bold text-xs transition flex items-center gap-1.5 border border-rose-500/50 bg-rose-500/20 text-rose-700 active:scale-95';
+      mailSt.textContent = 'Gelé';
+      mailSt.className = 'px-1.5 py-0.5 rounded-md text-[10px] bg-rose-500/30 text-rose-800 border border-rose-400/30';
+    } else {
+      mailBtn.className = 'px-3 py-1.5 rounded-lg font-bold text-xs transition flex items-center gap-1.5 border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 active:scale-95';
+      mailSt.textContent = 'Actif';
+      mailSt.className = 'px-1.5 py-0.5 rounded-md text-[10px] bg-emerald-500/30 text-emerald-700 border border-emerald-400/30';
+    }
+
+    const overtime = overview.filter((a) => a.overtimeMs > 0);
+    const available = overview.filter((a) => a.currentStatus === 'Disponible');
+
+    $('kpi-pending').textContent = pending.length;
+    $('kpi-validated').textContent = validated.length;
+    $('kpi-running').textContent = inProgress.length;
+    $('kpi-overtime').textContent = overtime.length;
+    $('kpi-avail').textContent = available.length;
+    $('kpi-online').textContent = Number(d.onlineCount) || overview.filter((a) => a.isOnline).length;
+    $('kpi-reg-sub').textContent = (Number(an.registeredCount) || 0) + ' / ' + (Number(an.directoryTotal) || 0) + ' inscrits';
+
+    $('cnt-queue').textContent = pending.length;
+    $('cnt-agents').textContent = overview.length;
+    $('cnt-history').textContent = history.length;
+
+    renderHourlySvg(an.hourly);
+    renderDonutSvg(an.canalSplit);
+    renderTypesSpark(an);
+
+    // Pending Validation Table
+    $('pending-meta').textContent = pending.length + ' demande(s)';
+    const ptb = $('pending-tbody');
+    if (!pending.length) {
+      ptb.innerHTML = '<tr><td colspan="3" class="p-6 text-center text-slate-400 text-xs">Aucune demande en attente.</td></tr>';
+    } else {
+      ptb.innerHTML = pending.map((r) => {
+        const cBadge = r.agentStatus === 'Mail-Phone'
+          ? '<span class="bg-pink-200 text-pink-800 text-[9px] font-bold px-1.5 py-0.5 rounded-full">Mail-Phone</span>'
+          : '<span class="bg-purple-200 text-purple-800 text-[9px] font-bold px-1.5 py-0.5 rounded-full">Chat</span>';
+        const bell = r.expired ? ' <i class="fa-solid fa-bell text-amber-500 text-[10px]" title="Pause expirée (non prise à temps)"></i>' : '';
+        return '<tr class="border-b border-orange-100 hover:bg-orange-50' + (r.expired ? ' bg-amber-50/70' : '') + '">' +
+          '<td class="p-2 mono text-slate-500 text-[11px] whitespace-nowrap">' + esc(shortTime(r.timestamp)) + '</td>' +
+          '<td class="p-2">' +
+            '<div class="font-bold text-slate-800 flex items-center gap-1 flex-wrap">' + esc(r.agentName) + cBadge + bell + '</div>' +
+            '<div class="text-[10px] text-slate-500">' + esc(r.pauseType) + '</div>' +
+          '</td>' +
+          '<td class="p-2 text-right whitespace-nowrap">' +
+            '<button type="button" data-act="validate" data-id="' + esc(r.id) + '" data-type="' + esc(r.pauseType) + '" data-agent="' + esc(r.agentName) + '" class="px-2 py-1 bg-green-600 hover:bg-green-700 text-white font-bold text-[10px] rounded shadow-sm transition active:scale-90 mr-1" title="Valider"><i class="fa-solid fa-check"></i></button>' +
+            '<button type="button" data-act="delete" data-id="' + esc(r.id) + '" class="px-2 py-1 bg-red-600 hover:bg-red-700 text-white font-bold text-[10px] rounded shadow-sm transition active:scale-90" title="Supprimer"><i class="fa-solid fa-times"></i></button>' +
+          '</td>' +
+        '</tr>';
+      }).join('');
+    }
+
+    // Validated list
+    $('validated-count').textContent = validated.length;
+    $('validated-list').innerHTML = !validated.length
+      ? '<div class="text-center text-slate-400 text-xs py-6">Aucune.</div>'
+      : validated.map((r) =>
+        '<div class="bg-green-50 rounded-lg p-2 flex items-center justify-between border border-green-100">' +
+          '<div class="min-w-0">' +
+            '<div class="font-bold text-slate-800 text-xs flex items-center gap-1.5 truncate">' +
+              '<span class="w-2 h-2 rounded-full bg-green-500 animate-pulse shrink-0"></span>' + esc(r.agentName) +
+            '</div>' +
+            '<div class="text-[10px] text-slate-500">' + esc(r.pauseType) + ' · ' + esc(r.agentStatus) + ' · attente <span data-wait="' + esc(r.validationUnix || 0) + '">00:00</span></div>' +
+          '</div>' +
+          '<button type="button" data-act="undo" data-id="' + esc(r.id) + '" class="px-2 py-1 bg-yellow-500 hover:bg-yellow-600 text-white font-bold text-[10px] rounded shadow-sm transition active:scale-90 shrink-0" title="Dévalider"><i class="fa-solid fa-rotate-left"></i></button>' +
+        '</div>'
+      ).join('');
+
+    // In Progress list
+    $('inprogress-count').textContent = inProgress.length;
+    $('inprogress-list').innerHTML = !inProgress.length
+      ? '<div class="text-center text-slate-400 text-xs py-6">Aucune.</div>'
+      : inProgress.map((r) =>
+        '<div class="bg-blue-50 rounded-lg p-2 flex items-center justify-between border border-blue-100">' +
+          '<div class="min-w-0">' +
+            '<div class="font-bold text-slate-800 text-xs truncate">' + esc(r.agentName) + '</div>' +
+            '<div class="text-[10px] text-slate-500">' + esc(r.pauseType) + ' · départ ' + esc(shortTime(r.startTxt || r.timestamp)) + '</div>' +
+          '</div>' +
+          '<div class="flex items-center gap-2 shrink-0">' +
+            '<span class="mono font-bold text-xs" data-run="' + esc(r.startUnix || 0) + '" data-target="' + esc(parseMin(r.pauseType)) + '">00:00</span>' +
+            '<button type="button" data-act="force-end" data-id="' + esc(r.id) + '" class="px-2 py-1 bg-red-500 hover:bg-red-600 text-white font-bold text-[10px] rounded shadow-sm transition active:scale-90" title="Forcer l\'arrêt"><i class="fa-solid fa-stop"></i></button>' +
+          '</div>' +
+        '</div>'
+      ).join('');
+
+    // Overtime list
+    $('overtime-count').textContent = overtime.length;
+    $('overtime-list').innerHTML = !overtime.length
+      ? '<div class="text-center text-slate-400 text-xs py-6">Aucun dépassement.</div>'
+      : overtime.map((a) =>
+        '<div class="bg-red-50 rounded-lg p-2 border border-red-100">' +
+          '<div class="flex items-center justify-between gap-2">' +
+            '<div class="font-bold text-slate-800 text-xs flex items-center gap-1.5 truncate">' +
+              '<span class="w-2 h-2 rounded-full ' + (a.isOnline ? 'bg-green-500 animate-pulse' : 'bg-slate-300') + ' shrink-0"></span>' +
+              esc(a.name) + (a.lot ? ' <span class="text-[9px] bg-white px-1.5 py-0.5 rounded border border-red-200 text-slate-600">' + esc(a.lot) + '</span>' : '') +
+            '</div>' +
+            '<span class="mono font-extrabold text-xs text-red-600 shrink-0">+' + esc(fmtHMS(a.overtimeMs)) + '</span>' +
+          '</div>' +
+          quotaBar(a.totalTakenMs) +
+        '</div>'
+      ).join('');
+
+    // Available list
+    $('available-count').textContent = available.length;
+    $('available-list').innerHTML = !available.length
+      ? '<div class="text-center text-slate-400 text-xs py-6 col-span-2">Aucune activité.</div>'
+      : available.map((a) =>
+        '<div class="bg-slate-50 rounded-lg p-2 border border-slate-100">' +
+          '<div class="flex items-center justify-between gap-1">' +
+            '<span class="font-semibold text-slate-700 text-xs truncate flex items-center gap-1.5">' +
+              '<span class="w-2 h-2 rounded-full ' + (a.isOnline ? 'bg-green-500 animate-pulse' : 'bg-slate-300') + ' shrink-0"></span>' + esc(a.name) +
+            '</span>' +
+            '<span class="mono font-bold text-[11px] text-slate-700 shrink-0">' + esc(fmtHMS(a.totalTakenMs)) + '</span>' +
+          '</div>' +
+          '<div class="text-[10px] text-slate-500 flex justify-between mt-0.5">' +
+            '<span>' + esc(a.lot || a.canal) + '</span><span>' + esc(a.pauseCount) + ' pause(s)</span>' +
+          '</div>' +
+          quotaBar(a.totalTakenMs) +
+        '</div>'
+      ).join('');
+
+    renderRegistered(d);
+    renderHistory(d);
+    updateTimers();
+  }
+
+  function updateTimers() {
+    const now = Date.now() + S.serverOffsetMs;
+    document.querySelectorAll('[data-wait]').forEach((el) => {
+      const ts = Number(el.getAttribute('data-wait')) || 0;
+      if (ts > 0) el.textContent = fmtMS(Math.max(0, now - ts));
+    });
+    document.querySelectorAll('[data-run]').forEach((el) => {
+      const startTs = Number(el.getAttribute('data-run')) || 0;
+      const targetMs = (Number(el.getAttribute('data-target')) || 0) * 60 * 1000;
+      if (!startTs) return;
+      const diff = targetMs - (now - startTs);
+      if (diff >= 0) {
+        el.className = 'mono font-bold text-xs text-blue-600';
+        el.textContent = fmtMS(diff);
+      } else {
+        el.className = 'mono font-bold text-xs text-red-600 animate-pulse';
+        el.textContent = '+' + fmtMS(-diff);
+      }
+    });
+  }
+
+  async function loadManagerData() {
+    if (!S.token) return;
+    try {
+      const { status, json } = await api('/api/pauses/manager/data', { method: 'POST', body: '{}' });
+      if (status === 401) {
+        S.token = '';
+        clearToken();
+        renderAuthState();
+        return;
+      }
+      if (json && json.ok && json.data) {
+        if (json.data.serverNow) S.serverOffsetMs = json.data.serverNow - Date.now();
+        S.data = json.data;
+        renderData(json.data);
+        const now = new Date();
+        const p = (n) => (n < 10 ? '0' + n : String(n));
+        $('mgr-sync-meta').textContent = 'Actualisé à ' + p(now.getHours()) + ':' + p(now.getMinutes()) + ':' + p(now.getSeconds());
+      }
+    } catch {}
+  }
+
+  async function mutate(url, payload, okMsg) {
+    if (S.busy || !S.token) return;
+    S.busy = true;
+    showLoader();
+    try {
+      const { status, json } = await api(url, { method: 'POST', body: JSON.stringify(payload || {}) });
+      if (status === 401) {
+        S.token = '';
+        clearToken();
+        renderAuthState();
+        return;
+      }
+      if (json && json.ok) {
+        let msg = okMsg;
+        if (json.data && json.data.fifoRedirected) {
+          msg = 'Pause suivante validée par ordre d\'arrivée : ' + json.data.agentName + ' (' + json.data.pauseType + ').';
+        }
+        if (msg) feedback(msg, 'ok');
+      } else {
+        feedback((json && json.data && json.data.message) || (json && json.message) || 'Action refusée.', 'err');
+      }
+      await loadManagerData();
+    } catch {
+      feedback('Erreur réseau.', 'err');
+    } finally {
+      hideLoader();
+      S.busy = false;
+    }
+  }
+
+  function startLoops() {
+    if (!S.pollTimer) {
+      S.pollTimer = setInterval(() => {
+        if (S.token && !document.hidden) loadManagerData();
+      }, 3000);
+    }
+    if (!S.tickTimer) {
+      S.tickTimer = setInterval(() => {
+        if (S.token) updateTimers();
+      }, 1000);
+    }
+  }
+
+  /* ─── Events ─── */
+  $('mgr-console').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-act]');
+    if (!btn) return;
+    const act = btn.dataset.act;
+    const id = btn.dataset.id;
+    if (act === 'validate') {
+      mutate('/api/pauses/manager/validate', {
+        requestId: id, pauseType: btn.dataset.type || '', agentName: btn.dataset.agent || '',
+      }, 'Demande validée.');
+    } else if (act === 'delete') {
+      showConfirm('Supprimer la demande', 'Êtes-vous sûr de vouloir supprimer cette demande ?', () => {
+        mutate('/api/pauses/manager/delete', { requestId: id }, 'Demande supprimée.');
+      });
+    } else if (act === 'undo') {
+      showConfirm('Dévalider la pause', 'Remettre cette pause en attente de validation ?', () => {
+        mutate('/api/pauses/manager/undo', { requestId: id }, 'Validation annulée.');
+      });
+    } else if (act === 'force-end') {
+      showConfirm('Forcer l\'arrêt de la pause', 'Mettre fin à cette pause immédiatement ?', () => {
+        mutate('/api/pauses/manager/force-end', { requestId: id }, 'Pause clôturée manuellement.');
+      });
+    } else if (act === 'reset-pin') {
+      const nm = btn.dataset.name || 'cet agent';
+      showConfirm('Réinitialiser le PIN', 'Réinitialiser le code PIN à 5 chiffres de ' + nm + ' ?', () => {
+        mutate('/api/pauses/manager/reset-agent-pin', { agentId: id }, 'Code PIN réinitialisé pour ' + nm + '.');
+      });
+    }
+  });
+
+  document.querySelectorAll('[data-sub]').forEach((b) => {
+    b.addEventListener('click', () => {
+      S.subTab = b.dataset.sub || 'overview';
+      applySubTab();
+    });
+  });
+  document.querySelectorAll('[data-hf]').forEach((b) => {
+    b.addEventListener('click', () => {
+      S.histCanal = b.dataset.hf || 'all';
+      document.querySelectorAll('[data-hf]').forEach((x) => {
+        x.className = x === b
+          ? 'hf-btn px-2.5 py-1 rounded-md text-[11px] font-bold bg-orange-500 text-white'
+          : 'hf-btn px-2.5 py-1 rounded-md text-[11px] font-bold text-slate-600 hover:bg-white';
+      });
+      if (S.data) renderHistory(S.data);
+    });
+  });
+  $('reg-search').addEventListener('input', (e) => {
+    S.regSearch = e.target.value || '';
+    if (S.data) renderRegistered(S.data);
+  });
+  $('hist-search').addEventListener('input', (e) => {
+    S.histSearch = e.target.value || '';
+    if (S.data) renderHistory(S.data);
+  });
+  $('freeze-chat-btn').addEventListener('click', () => mutate('/api/pauses/manager/toggle-freeze', { channel: 'Chat' }, 'Gel Chat mis à jour.'));
+  $('freeze-mail-btn').addEventListener('click', () => mutate('/api/pauses/manager/toggle-freeze', { channel: 'Mail-Phone' }, 'Gel Mail-Phone mis à jour.'));
+
+  $('btn-mgr-refresh').addEventListener('click', async () => {
+    const ic = $('refresh-icon');
+    ic.classList.add('fa-spin');
+    await loadManagerData();
+    ic.classList.remove('fa-spin');
+  });
+
+  $('btn-copy-agent').addEventListener('click', async () => {
+    const url = location.origin + '/pauses';
+    try {
+      await navigator.clipboard.writeText(url);
+      feedback('Lien Espace Agent copié : ' + url, 'ok');
+    } catch {
+      feedback('Lien Espace Agent : ' + url, 'ok');
+    }
+  });
+
+  $('btn-mgr-logout').addEventListener('click', async () => {
+    try { await api('/api/pauses/auth/logout', { method: 'POST', body: '{}' }); } catch {}
+    S.token = '';
+    S.data = null;
+    clearToken();
+    renderAuthState();
+  });
+
+  $('btn-mgr-pin').addEventListener('click', () => {
+    $('chg-pin-err').classList.add('hidden');
+    $('chg-pin-old').value = '';
+    $('chg-pin-new').value = '';
+    $('pin-change-modal').classList.remove('hidden');
+  });
+  $('chg-pin-cancel').addEventListener('click', () => $('pin-change-modal').classList.add('hidden'));
+  $('pin-change-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errEl = $('chg-pin-err');
+    errEl.classList.add('hidden');
+    const { json } = await api('/api/pauses/auth/change-pin', {
+      method: 'POST',
+      body: JSON.stringify({ currentPin: $('chg-pin-old').value, newPin: $('chg-pin-new').value }),
+    });
+    if (json && json.ok) {
+      $('pin-change-modal').classList.add('hidden');
+      feedback('Code PIN manager mis à jour.', 'ok');
+    } else {
+      errEl.textContent = (json && json.data && json.data.message) || 'Erreur de modification.';
+      errEl.classList.remove('hidden');
+    }
+  });
+
+  $('auth-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errEl = $('auth-err');
+    errEl.classList.add('hidden');
+    const pin = String($('auth-pin-1').value || '');
+    const isSetup = !S.configured;
+    if (isSetup) {
+      if (pin.trim().length < 6) {
+        errEl.textContent = 'Le code PIN doit contenir au moins 6 caractères.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      if (pin !== String($('auth-pin-2').value || '')) {
+        errEl.textContent = 'Les deux saisies ne correspondent pas.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+    }
+    const url = isSetup ? '/api/pauses/auth/setup-pin' : '/api/pauses/auth/login';
+    try {
+      const { json } = await api(url, { method: 'POST', body: JSON.stringify({ pin }) });
+      if (json && json.ok && json.data && json.data.token) {
+        S.token = json.data.token;
+        saveToken(S.token);
+        S.configured = true;
+        S.authSource = json.data.source || 'stored';
+        $('auth-pin-1').value = '';
+        $('auth-pin-2').value = '';
+        renderAuthState();
+        applySubTab();
+        startLoops();
+        await loadManagerData();
+      } else {
+        errEl.textContent = (json && json.data && json.data.message) || (json && json.message) || 'Code PIN incorrect.';
+        errEl.classList.remove('hidden');
+      }
+    } catch {
+      errEl.textContent = 'Erreur réseau.';
+      errEl.classList.remove('hidden');
+    }
+  });
+
+  function hideSessionSplash() {
+    const sp = $('session-splash');
+    if (sp) sp.classList.add('hidden');
+  }
+
+  /* ─── Init (session persistante sans flash d'écran PIN) ─── */
+  (async function init() {
+    S.token = loadToken();
+    try {
+      const { json } = await api('/api/pauses/auth/status', { method: 'GET' });
+      if (json && json.ok && json.data) {
+        S.configured = Boolean(json.data.configured);
+        S.authSource = json.data.source || 'none';
+        if (!json.data.authenticated) {
+          S.token = '';
+          clearToken();
+        }
+      }
+    } catch {
+      S.token = '';
+    }
+    if (S.token) {
+      await loadManagerData();
+      hideSessionSplash();
+      renderAuthState();
+      applySubTab();
+      startLoops();
+    } else {
+      hideSessionSplash();
+      renderAuthState();
+      applySubTab();
+    }
+  })();
+})();
+</script>
+</body>
+</html>

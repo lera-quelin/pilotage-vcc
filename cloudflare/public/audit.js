@@ -408,7 +408,8 @@ function applyPeriod(p) {
 }
 function syncPeriodUI() {
   const ps = $('au-period'); if (ps && ps.value !== S.period) ps.value = S.period;
-  const fi = $('au-from'); if (fi && fi.style) fi.style.display = S.period === 'custom' ? '' : 'none';
+  const fiWrap = $('au-from-wrap'); if (fiWrap && fiWrap.style) fiWrap.style.display = S.period === 'custom' ? 'inline-flex' : 'none';
+  const fi = $('au-from'); if (fi && fi.style) fi.style.display = '';
   const di = $('au-date'); if (di && di.value !== S.date) di.value = S.date;
 }
 function loadRangeData() {
@@ -760,7 +761,7 @@ function buildShell() {
       <option value="month">Ce mois</option>
       <option value="custom">Personnalisé (du - au)</option>
     </select>
-    <input id="au-from" type="date" class="au-input" style="display:none" title="Début de période" />
+    <span id="au-from-wrap" class="vcc-date-nav" style="display:none"><button type="button" class="vcc-dn-btn" onclick="window.vccStepDate('au-from',-1)" title="Jour précédent" aria-label="Début de période : jour précédent">‹</button><input id="au-from" type="date" class="au-input" title="Début de période" /><button type="button" class="vcc-dn-btn" onclick="window.vccStepDate('au-from',1)" title="Jour suivant" aria-label="Début de période : jour suivant">›</button></span>
     <input id="au-search" type="search" class="au-search" placeholder="Filtrer agent, Nice ID, détail…" aria-label="Filtrer les tables d'audit" />
     <div style="flex:1;min-width:8px"></div>
     <span id="au-sync" class="au-syncdot au-wait"><i></i>Sync…</span>
