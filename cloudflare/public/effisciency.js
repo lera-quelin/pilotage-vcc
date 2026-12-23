@@ -327,8 +327,8 @@ html[data-theme="dark"] .eff-dtag { color:color-mix(in srgb,var(--dc) 82%,#fffff
   <div class="eff-spacer"></div>
   <div class="eff-ctrl-grp">
     <select id="eff-period" class="eff-inp" aria-label="Période">${periodOpts.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>
-    <input id="eff-from" class="eff-inp" type="date" style="display:none" title="Début de période" />
-    <input id="eff-date" class="eff-inp" type="date" value="${esc(S.date || todayISO())}" title="Date de fin / cible" />
+    <span id="eff-from-wrap" class="vcc-date-nav" style="display:none"><button type="button" class="vcc-dn-btn" onclick="window.vccStepDate('eff-from',-1)" title="Jour précédent" aria-label="Début de période : jour précédent">‹</button><input id="eff-from" class="eff-inp" type="date" title="Début de période" /><button type="button" class="vcc-dn-btn" onclick="window.vccStepDate('eff-from',1)" title="Jour suivant" aria-label="Début de période : jour suivant">›</button></span>
+    <span class="vcc-date-nav"><button type="button" class="vcc-dn-btn" onclick="window.vccStepDate('eff-date',-1)" title="Jour précédent" aria-label="Jour précédent">‹</button><input id="eff-date" class="eff-inp" type="date" value="${esc(S.date || todayISO())}" title="Date de fin / cible" /><button type="button" class="vcc-dn-btn" onclick="window.vccStepDate('eff-date',1)" title="Jour suivant" aria-label="Jour suivant">›</button></span>
   </div>
   <input id="eff-search" class="eff-inp eff-search" type="search" placeholder="Filtrer un agent…" autocomplete="off" />
   <button id="eff-clear-sel" type="button" class="eff-btn eff-btn-clear hidden">Réinitialiser filtre</button>
@@ -1081,8 +1081,10 @@ html[data-theme="dark"] .eff-dtag { color:color-mix(in srgb,var(--dc) 82%,#fffff
   /* ── Périodes ── */
   function applyPeriod() {
     const today = todayISO();
+    const fiWrap = $("#eff-from-wrap");
+    if (fiWrap) fiWrap.style.display = S.period === "range" ? "inline-flex" : "none";
     const fi = $("#eff-from");
-    if (fi) fi.style.display = S.period === "range" ? "" : "none";
+    if (fi) fi.style.display = "";
     if (S.period === "today") { S.date = today; S.days = 1; }
     else if (S.period === "yesterday") { S.date = addDays(today, -1); S.days = 1; }
     else if (S.period === "d7") { S.date = today; S.days = 7; }
