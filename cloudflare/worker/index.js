@@ -1,5 +1,12 @@
 // Cloudflare Worker - État live + files + stockage portés par le Durable Object StateHub
 import { PausesHub, servePausesPage } from "./pauses.js";
+import {
+  dashboardLoginPage,
+  handleDashboardAuth,
+  isDashboardPagePath,
+  isDashboardRequestAuthorized,
+  serveDashboard,
+} from "./dashboard-auth.js";
 
 export { PausesHub };
 
@@ -759,13 +766,17 @@ export default {
     // ─── GET /health ───
     if (path === "/health") return json({ ok: true, ts: Date.now() }, 200, CORS);
 
-    // ─── Gestion de pauses : pages autonomes et API persistées dans un DO ───
+    // ─── Authentification du dashboard et pages de pauses indépendantes ───
+    if (path.startsWith("/api/dashboard/auth/")) {
+      return handleDashboardAuth(env, request);
+    }
     if (["/pauses", "/pauses-agent", "/pauses-agent.html"].includes(path)) {
       return servePausesPage(env, request, "pauses-agent.html");
     }
     if (["/admin", "/pauses/admin", "/pauses-admin", "/pauses-admin.html"].includes(path)) {
       return servePausesPage(env, request, "pauses-admin.html");
     }
+    if (isDashboardPagePath(path)) return serveDashboard(env, request);
     if (path === "/api/pauses" || path.startsWith("/api/pauses/")) {
       try {
         const response = await env.PAUSES_HUB.get(env.PAUSES_HUB.idFromName("pauses")).fetch(request);
@@ -775,6 +786,12 @@ export default {
       } catch (e) {
         return json({ ok: false, error: "pauses_hub_error", message: String(e) }, 500, CORS);
       }
+    }
+
+    const collectorAuthorized = Boolean(env.PUSH_API_KEY) && request.headers.get("X-API-Key") === env.PUSH_API_KEY;
+    if (!collectorAuthorized && !await isDashboardRequestAuthorized(env, request)) {
+      if (String(request.headers.get("accept") || "").includes("text/html")) return dashboardLoginPage(env);
+      return json({ ok: false, error: "dashboard_auth_required", message: "Authentification dashboard requise." }, 401, CORS);
     }
 
     // ─── Temps réel : état live porté par le Durable Object StateHub ───

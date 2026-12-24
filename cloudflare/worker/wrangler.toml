@@ -26,6 +26,7 @@ PUSH_API_KEY = "9ade30acf8afa537ec9d66b08b2824f6a13cd88abde9778e4a35f18a7cb291f1
 [assets]
 directory = "../public"
 binding = "ASSETS"
+run_worker_first = true
 
 # 🔥 Temps réel : Durable Object StateHub (état live en mémoire + WebSocket)
 [durable_objects]
