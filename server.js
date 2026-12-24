@@ -7,6 +7,14 @@ import * as pauseChat from './lib/pauses/chat.js';
 import { createDirectory } from './lib/pauses/directory.js';
 import { createPauseService } from './lib/pauses/service.js';
 import { createVonageBridge } from './lib/pauses/vonage.js';
+import { createWorkerAuth } from './lib/workerAuth.js';
+import {
+  createDashboardAuth,
+  formatSessionCookie,
+  getDashboardToken,
+  isDashboardPagePath,
+  renderDashboardLoginPage,
+} from './lib/dashboardAuth.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -22,11 +30,17 @@ if (WORKER_BASE.protocol !== 'https:' && WORKER_BASE.protocol !== 'http:') {
 }
 const WORKER_ORIGIN = WORKER_BASE.origin;
 
+const workerAuth = createWorkerAuth({ workerOrigin: WORKER_ORIGIN });
+const dashboardAuth = createDashboardAuth({ workerAuth });
 const pauseStore = createStore(process.env.DATA_DIR || path.join(__dirname, 'data'));
 pauseStore.load();
 const pauseDirectory = createDirectory(path.join(PUBLIC_DIR, 'assiduite.js'));
 pauseDirectory.load();
-const pauseVonage = createVonageBridge({ workerOrigin: WORKER_ORIGIN, directory: pauseDirectory });
+const pauseVonage = createVonageBridge({
+  workerOrigin: WORKER_ORIGIN,
+  directory: pauseDirectory,
+  fetchImpl: workerAuth.authFetch,
+});
 const pauseService = createPauseService({ store: pauseStore, chat: pauseChat, directory: pauseDirectory, vonage: pauseVonage });
 
 let pauseChain = Promise.resolve();
@@ -263,10 +277,12 @@ pausesRouter.post('/agent/change-pin', requireAgent, (req, res) => {
 // Agent authenticated routes (using verified Bearer token from 5-digit PIN login)
 pausesRouter.post('/agent/me', requireAgent, async (req, res) => {
   try {
-    const localData = await runSerialized(() =>
-      pauseService.getAgentRequests({ agent: req.agentSession, skipVonage: true })
-    );
-    const data = await pauseService.enrichAgentWithVonage(localData, req.agentSession);
+    const summary = await pauseVonage.getAgentVonageSummary(req.agentSession);
+    const localData = await runSerialized(() => {
+      pauseService.syncAgentWithVonage(req.agentSession, summary);
+      return pauseService.getAgentRequests({ agent: req.agentSession, skipVonage: true });
+    });
+    const data = await pauseService.enrichAgentWithVonage(localData, req.agentSession, summary);
     return res.json({ ok: true, data });
   } catch (err) {
     console.error('[pauses] agent/me error:', err?.message || err);
@@ -306,7 +322,9 @@ pausesRouter.post('/agent/start', requireAgent, async (req, res) => {
       const status = result.error === 'forbidden' ? 403 : 400;
       return res.status(status).json({ ok: false, data: result });
     }
-    const vonageSync = await pauseVonage.triggerStartPausePresence(req.agentSession);
+    const vonageSync = result.alreadyStarted
+      ? { attempted: false, ok: true, synced: true, alreadyInPause: true, description: 'Pause cafe' }
+      : await pauseVonage.triggerStartPausePresence(req.agentSession);
     return res.status(200).json({
       ok: true,
       data: { ...result, vonageSync },
@@ -327,7 +345,9 @@ pausesRouter.post('/agent/end', requireAgent, async (req, res) => {
       const status = result.error === 'forbidden' ? 403 : 400;
       return res.status(status).json({ ok: false, data: result });
     }
-    const vonageSync = await pauseVonage.triggerEndPausePresence(req.agentSession);
+    const vonageSync = result.alreadyEnded
+      ? { attempted: false, ok: true, synced: true, alreadyEndedOnVonage: true }
+      : await pauseVonage.triggerEndPausePresence(req.agentSession);
     return res.status(200).json({
       ok: true,
       data: { ...result, vonageSync },
@@ -431,9 +451,112 @@ pausesRouter.post('/manager/reset-agent-pin', requireManager, (req, res) => {
 
 app.use('/api/pauses', pausesRouter);
 
-// Proxy same-origin /api/* calls (e.g. /api/effisciency/compute, /api/audit, /api/presence)
-// to the deployed Cloudflare Worker so relative frontend fetches work in this environment.
-app.use('/api', express.raw({ type: '*/*', limit: '2mb' }), async (req, res) => {
+/* ═══════════════ DASHBOARD AUTH (welcome page + PIN session) ═══════════════ */
+function isAllowedSameOrigin(req) {
+  if (req.get('x-requested-with') === 'pilotage-vcc') return true;
+  const origin = req.get('origin');
+  const host = req.get('x-forwarded-host') || req.get('host');
+  if (!origin || !host) return false;
+  try {
+    return new URL(origin).host === host;
+  } catch {
+    return false;
+  }
+}
+
+const dashboardAuthRouter = express.Router();
+dashboardAuthRouter.use(express.json({ limit: '16kb' }));
+dashboardAuthRouter.use((_req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
+  next();
+});
+
+dashboardAuthRouter.get('/status', (req, res) => {
+  res.json(dashboardAuth.getStatus(req));
+});
+
+dashboardAuthRouter.post('/login', async (req, res) => {
+  if (!isAllowedSameOrigin(req)) {
+    return res.status(403).json({ ok: false, error: 'forbidden_origin', message: 'Requête refusée.' });
+  }
+  const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+  const pin = typeof req.body?.pin === 'string' ? req.body.pin : '';
+  const result = await dashboardAuth.loginWithPin(pin, ip);
+  if (!result.ok) {
+    return res.status(result.status || 401).json({
+      ok: false,
+      error: result.error || 'auth_failed',
+      message: result.message || 'Code PIN incorrect.',
+    });
+  }
+  res.setHeader('Set-Cookie', formatSessionCookie(result.session.token, req));
+  return res.json({
+    ok: true,
+    data: {
+      authenticated: true,
+      expiresAt: result.session.expiresAt,
+    },
+  });
+});
+
+dashboardAuthRouter.post('/logout', (req, res) => {
+  if (!isAllowedSameOrigin(req)) {
+    return res.status(403).json({ ok: false, error: 'forbidden_origin', message: 'Requête refusée.' });
+  }
+  dashboardAuth.logout(req);
+  res.setHeader('Set-Cookie', formatSessionCookie('', req, 0));
+  return res.json({ ok: true, data: { authenticated: false } });
+});
+
+app.use('/api/dashboard/auth', dashboardAuthRouter);
+
+// Backward-compatible safe status route (no secrets or cookie values exposed).
+app.get('/api/worker-auth/status', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const st = workerAuth.getStatus();
+  res.json({
+    ...st,
+    dashboardAuthenticated: dashboardAuth.isRequestAuthorized(req),
+  });
+});
+
+// Proxy allowlisted same-origin requests to the deployed Cloudflare Worker,
+// gated by a valid dashboard session and attaching the server-side Worker cookie.
+const WORKER_PROXY_PREFIXES = [
+  '/state',
+  '/timelines',
+  '/tl_arch',
+  '/day_arch',
+  '/action_batch',
+  '/automation',
+  '/mail_manual',
+  '/mail_hist',
+  '/flash_qs',
+  '/alerts',
+  '/previsions',
+  '/api/',
+];
+
+function isProxiedWorkerPath(pathname) {
+  if (!pathname || pathname === '/state/ws' || pathname.startsWith('/api/dashboard/auth')) return false;
+  return WORKER_PROXY_PREFIXES.some((prefix) =>
+    prefix.endsWith('/') ? pathname.startsWith(prefix) : (pathname === prefix || pathname.startsWith(prefix + '/'))
+  );
+}
+
+const rawProxyParser = express.raw({ type: '*/*', limit: '2mb' });
+app.use((req, res, next) => {
+  if (!isProxiedWorkerPath(req.path)) return next();
+  return rawProxyParser(req, res, next);
+}, async (req, res, next) => {
+  if (!isProxiedWorkerPath(req.path)) return next();
+  if (!dashboardAuth.isRequestAuthorized(req)) {
+    return res.status(401).json({
+      ok: false,
+      error: 'dashboard_auth_required',
+      message: 'Authentification dashboard requise.',
+    });
+  }
   try {
     const targetUrl = new URL(req.originalUrl, WORKER_ORIGIN);
     if (targetUrl.origin !== WORKER_ORIGIN) {
@@ -448,13 +571,18 @@ app.use('/api', express.raw({ type: '*/*', limit: '2mb' }), async (req, res) => 
       headers['Content-Type'] = contentType;
     }
 
-    const hasBody = !['GET', 'HEAD'].includes(req.method) && req.body && req.body.length > 0;
-    const upstream = await fetch(targetUrl.toString(), {
+    const hasBody = !['GET', 'HEAD'].includes(req.method) && Buffer.isBuffer(req.body) && req.body.length > 0;
+    const upstream = await workerAuth.authFetch(targetUrl.toString(), {
       method: req.method,
       headers,
       body: hasBody ? req.body : undefined,
       signal: AbortSignal.timeout(25000),
     });
+
+    if (upstream.status === 401 && !workerAuth.isConfigured()) {
+      dashboardAuth.deleteSession(getDashboardToken(req));
+      res.setHeader('Set-Cookie', formatSessionCookie('', req, 0));
+    }
 
     const upstreamContentType = upstream.headers.get('content-type') || 'application/json';
     const body = Buffer.from(await upstream.arrayBuffer());
@@ -482,7 +610,11 @@ app.get(['/admin', '/pauses/admin', '/pauses-admin', '/pauses-admin.html'], (_re
   res.sendFile(path.join(PUBLIC_DIR, 'pauses-admin.html'));
 });
 
-function sendWfmDashboard(_req, res) {
+function sendWfmDashboard(req, res) {
+  if (!dashboardAuth.isRequestAuthorized(req)) {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    return res.status(200).type('html').send(renderDashboardLoginPage({ configured: true }));
+  }
   try {
     const htmlPath = path.join(PUBLIC_DIR, 'index.html');
     const html = fs.readFileSync(htmlPath, 'utf8');
@@ -496,9 +628,9 @@ function sendWfmDashboard(_req, res) {
   }
 }
 
-app.get(['/', '/index.html'], sendWfmDashboard);
+app.get(['/', '/index.html', '/dashboard', '/dashboard.html'], sendWfmDashboard);
 
-// Serve static frontend assets from cloudflare/public (with index disabled so / goes through WFM injector).
+// Serve static frontend assets from cloudflare/public (with index disabled so / goes through auth gate).
 app.use(
   express.static(PUBLIC_DIR, {
     index: false,
@@ -510,12 +642,25 @@ app.use(
   })
 );
 
-// SPA fallback for hash/path navigation to index.html.
-app.get('*', sendWfmDashboard);
+// SPA fallback for hash/path navigation.
+app.get('*', (req, res, next) => {
+  if (isDashboardPagePath(req.path) || String(req.get('accept') || '').includes('text/html')) {
+    return sendWfmDashboard(req, res);
+  }
+  return next();
+});
 
 app.listen(PORT, HOST, () => {
   console.log(`Pilotage VCC server running on http://${HOST}:${PORT}`);
   if (!pauseChat.isConfigured()) {
     console.log('[pauses] GCHAT_WEBHOOK_URL non définie : notifications Google Chat désactivées.');
+  }
+  if (workerAuth.isConfigured()) {
+    workerAuth.ensureEnvLogin().then((r) => {
+      if (r.ok) console.log('[worker-auth] Session Worker initialisée depuis DASHBOARD_PIN.');
+      else console.warn('[worker-auth] Échec connexion Worker depuis DASHBOARD_PIN:', r.message);
+    }).catch(() => {});
+  } else {
+    console.log('[worker-auth] DASHBOARD_PIN non définie : saisie du PIN requise depuis l’interface.');
   }
 });

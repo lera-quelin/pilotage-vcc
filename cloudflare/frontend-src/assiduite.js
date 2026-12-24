@@ -2238,7 +2238,8 @@ function detailHtml(r) {
   const live = (isToday && s) ? `<div class="as-detail-live">Aujourd'hui (Vonage) · 1ʳᵉ connexion <b>${new Date(t.first).toLocaleTimeString('fr-FR', { timeZone: tz, hour: '2-digit', minute: '2-digit' })}</b> · Prêt ${fmtMsShort(s.ready_ms)} · Appel ${fmtMsShort(s.connected_ms)} · Wrap ${fmtMsShort(s.wrap_ms)} · Pause ${s.has_pause ? fmtMsShort(s.pause_ms) + ' (' + s.pause_count + 'x)' : 'aucune'}</div>` : '';
   /* Panneau RÉALISÉ (Timelines, calcul serveur /api/assiduite/compute) : mêmes
      conventions que le panneau planning - ce que l'agent a réellement fait. */
-  const RC = { green: '#22c55e', amber: '#f59e0b', blue: '#3b82f6', violet: '#8b5cf6', cyan: '#06b6d4', rose: '#f43f5e', orange: '#f97316', gray: '#94a3b8', slate: '#64748b' };
+  const RC = { green: '#22c55e', amber: '#f59e0b', blue: '#3b82f6', violet: '#8b5cf6', cyan: '#06b6d4', rose: '#f43f5e', crimson: '#dc2626', orange: '#f97316', gray: '#94a3b8', slate: '#64748b' };
+  const isRejectedRow = (x) => /rejet|reject/i.test(`${x.l || ''} ${x.rn || ''} ${x.rs || ''} ${x.rr || ''}`);
   const realLabel = (x) => {
     const m = x.m || '', l = x.l || '', c = x.c || '';
     const meta = `${l} ${x.rn || ''} ${x.rs || ''} ${x.rr || ''}`;
@@ -2254,81 +2255,136 @@ function detailHtml(r) {
       if (isWrap) return 'Wrap-up (Mail)';
       return 'En traitement mails';
     }
+    if (isRejected) return 'Rejeté';
+    if (isNotAccepted || c === 'rose') return 'Non répondu';
+    if (isRinging) return 'Sonnerie';
+    if (isWrap) return 'Wrap-up';
     if (m === 'Phone' || /^En appel/i.test(l)) {
-      if (isRejected) return 'Rejeté';
-      if (isNotAccepted || c === 'rose') return 'Non répondu';
-      if (isRinging) return 'Sonnerie';
-      if (isWrap) return 'Wrap-up';
       if (x.dir === 'Inbound') return 'En appel entrant';
       if (x.dir === 'Outbound') return 'En appel sortant';
       return l || 'En appel';
     }
-    if (isRejected) return l || 'Rejeté';
     return l || (x.lo ? 'Déconnecté' : '-');
+  };
+  const realPrio = (e) => {
+    if (!e || e.lo || e.c === 'gray') return 10;
+    const c = e.c || '';
+    const l = String(e.l || '');
+    if (c === 'blue') return /case[\s-]*sf/i.test(String(e.m || '') + ' ' + String(e.q || '')) ? 85 : 90;
+    if (c === 'violet') return 80;
+    if (c === 'cyan') return 70;
+    if (e.p || c === 'amber') return 60;
+    if (c === 'orange') return 50;
+    if (c === 'rose') return 40;
+    if (e.w || c === 'green') return 30;
+    if (/sonnerie|ring|alert/i.test(l)) return 70;
+    if (/wrap|acw/i.test(l)) return 80;
+    if (/non r[ée]pondu|not ?accepted|rejet|reject|no ?answer/i.test(l)) return 40;
+    if (/en appel|connected|traitement/i.test(l)) return 85;
+    if (/ready|pr[êe]t/i.test(l)) return 30;
+    return 20;
+  };
+  const isInterEv = (e) => {
+    if (!e || e.lo) return false;
+    const c = e.c || '';
+    if (c === 'cyan' || c === 'rose' || c === 'blue' || c === 'violet' || e.m) return true;
+    return /sonnerie|ring|alert|non r[ée]pondu|not ?accepted|rejet|reject|no ?answer|en appel|connected|wrap|acw|traitement/i.test(String(e.l || ''));
+  };
+  const buildDetailedRealSegs = (rawEvs, d0, d1, nowMs, fmtHmsFn) => {
+    const parsed = [];
+    for (const e of (rawEvs || [])) {
+      if (!e || !e.s) continue;
+      const sMs = Date.parse(e.s);
+      if (isNaN(sMs)) continue;
+      const rawDur = Math.max(0, Number(e.d) || 0);
+      parsed.push({ e, sMs, rawDur });
+    }
+    if (!parsed.length) return [];
+    parsed.sort((x, y) => x.sMs - y.sMs);
+    const evs = [];
+    let lastPresIdx = -1, lastInterIdx = -1;
+    parsed.forEach(({ e }, idx) => {
+      if (e.lo) return;
+      if (isInterEv(e)) lastInterIdx = idx;
+      else lastPresIdx = idx;
+    });
+    parsed.forEach(({ e, sMs, rawDur }, idx) => {
+      if (e.lo && rawDur === 0) return;
+      const isLastTrack = isInterEv(e) ? idx === lastInterIdx : idx === lastPresIdx;
+      const isLive = rawDur === 0 && isLastTrack && sMs <= nowMs;
+      const endMs = rawDur > 0 ? sMs + rawDur : (isLive ? Math.max(sMs, nowMs) : sMs);
+      const a = Math.max(sMs, d0), b = Math.min(endMs, d1);
+      const minMs = isInterEv(e) ? 500 : 1000;
+      if (!isLive && b - a < minMs) return;
+      if (b < a) return;
+      evs.push([a, b, e, isLive]);
+    });
+    const work = evs.filter(x => !x[2].lo);
+    if (!work.length) return [];
+    const fw = Math.min(...work.map(x => x[0])), lw = Math.max(...work.map(x => x[1]));
+    for (let i = evs.length - 1; i >= 0; i--) {
+      const x = evs[i];
+      if (x[2].lo && !(x[0] < lw && x[1] > fw)) evs.splice(i, 1);
+    }
+    const cuts = [...new Set(evs.flatMap(x => [x[0], x[1]]))].sort((x, y) => x - y);
+    const pieces = [];
+    let active = [], nxt = 0;
+    for (let k = 0; k < cuts.length - 1; k++) {
+      const t0 = cuts[k], t1 = cuts[k + 1];
+      while (nxt < evs.length && evs[nxt][0] <= t0) active.push(evs[nxt++]);
+      active = active.filter(x => x[1] > t0);
+      if (!active.length) continue;
+      let best = active[0];
+      for (const x of active) {
+        const px = realPrio(x[2]), pb = realPrio(best[2]);
+        if (px > pb || (px === pb && x[0] > best[0])) best = x;
+      }
+      const last = pieces[pieces.length - 1];
+      if (last && last.ev === best && last.b === t0) last.b = t1;
+      else pieces.push({ a: t0, b: t1, ev: best });
+    }
+    const out = [];
+    const liveEdge = Math.min(nowMs, d1);
+    for (const { a, b, ev } of pieces) {
+      const e = ev[2];
+      const pieceLive = !!ev[3] && b >= liveEdge;
+      const inter = isInterEv(e);
+      if (!pieceLive && b - a < (inter ? 500 : 1000)) continue;
+      const p = out[out.length - 1];
+      const l = e.l || (e.lo ? 'Déconnecté' : '');
+      if (p) {
+        const sameMeta = p.l === l && p.lo === !!e.lo && p.p === !!e.p && p.c === (e.c || '') &&
+          p.m === (e.m || '') && p.dir === (e.dir || '') &&
+          p.rn === (e.rn || '') && p.rs === (e.rs || '') && p.rr === (e.rr || '');
+        const canMerge = inter ? (p._ev === ev && a <= p._e) : (sameMeta && a - p._e <= 10000);
+        if (canMerge) { p._e = Math.max(p._e, b); p._live = pieceLive; continue; }
+      }
+      out.push({ _ev: ev, _s: a, _e: b, _live: pieceLive, l, p: !!e.p, lo: !!e.lo, c: e.c || '', m: e.m || '', dir: e.dir || '', rn: e.rn || '', rs: e.rs || '', rr: e.rr || '' });
+      if (out.length >= 500) break;
+    }
+    return out.map(x => ({
+      s: fmtHmsFn(x._s),
+      e: x._live ? 'en cours' : fmtHmsFn(x._e),
+      _durSec: Math.round((x._e - x._s) / 1000),
+      _live: x._live,
+      l: x.l, p: x.p, lo: x.lo, c: x.c, m: x.m, dir: x.dir, rn: x.rn, rs: x.rs, rr: x.rr,
+    }));
   };
   /* Heures réalisées en HH:MM:SS (HH:MM toléré) → durée en h:mm:ss */
   const secOf = (hm) => { const m = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(hm || ''); return m ? (+m[1]) * 3600 + (+m[2]) * 60 + (+(m[3] || 0)) : null; };
   const fmtSecs = (s) => { if (s == null || isNaN(s)) return '-'; const a = Math.abs(Math.round(s)); return `${Math.floor(a / 3600)}:${pad(Math.floor((a % 3600) / 60))}:${pad(a % 60)}`; };
   const fmtHms = (ms) => new Date(ms).toLocaleTimeString('fr-FR', { timeZone: tz, hour: '2-digit', minute: '2-digit', second: '2-digit' });
   const nowMs = Date.now();
-  const realList = (r.real || []).slice();
+  let realList = (r.real || []).slice();
 
-  /* Fallback local pour la journée en cours : si le serveur renvoie real=[] (ex. segments
-     courts < 30 s ou état encore ouvert d=0), afficher les événements réels du jour
-     reçus dans les Timelines (y compris l'état en cours) sans attendre de redéploiement. */
+  /* Pour la journée en cours, reconstruire la chronologie séquentielle détaillée
+     directement depuis les Timelines brutes (t.evs) : préserve les sonneries
+     (cyan), non répondus (rose) et rejetés (rouge) séparément sans fusion
+     grossière ni dépendance au déploiement serveur. */
   if (isToday && t && Array.isArray(t.evs) && t.evs.length) {
     const d0 = toAbs(S.date, 0, tz), d1 = toAbs(S.date, 1440, tz);
-    const localEvs = t.evs.filter(e => !e.lo && e.s).map(e => {
-      const sMs = Date.parse(e.s);
-      const durMs = Math.max(0, Number(e.d) || 0);
-      return { e, sMs, durMs };
-    }).filter(x => !isNaN(x.sMs) && x.sMs >= d0 && x.sMs < d1).sort((a, b) => a.sMs - b.sMs);
-
-    if (!realList.length) {
-      localEvs.forEach(({ e, sMs, durMs }, idx) => {
-        const isOpen = durMs === 0 && idx === localEvs.length - 1;
-        if (!isOpen && durMs < 1000) return;
-        const endMs = isOpen ? Math.max(sMs, nowMs) : sMs + durMs;
-        realList.push({
-          s: fmtHms(sMs),
-          e: isOpen ? 'en cours' : fmtHms(endMs),
-          _durSec: Math.round((endMs - sMs) / 1000),
-          l: e.l || '',
-          p: !!e.p,
-          lo: false,
-          c: e.c || '',
-          m: e.m || '',
-          dir: e.dir || '',
-          rn: e.rn || '',
-          rs: e.rs || '',
-          rr: e.rr || '',
-          _live: isOpen,
-        });
-      });
-    } else {
-      const lastLocal = localEvs[localEvs.length - 1];
-      if (lastLocal && lastLocal.durMs === 0) {
-        const startTxt = fmtHms(lastLocal.sMs);
-        const alreadyShown = realList.some(x => x.s === startTxt && x.l === (lastLocal.e.l || ''));
-        if (!alreadyShown) {
-          realList.push({
-            s: startTxt,
-            e: 'en cours',
-            _durSec: Math.max(0, Math.round((nowMs - lastLocal.sMs) / 1000)),
-            l: lastLocal.e.l || '',
-            p: !!lastLocal.e.p,
-            lo: false,
-            c: lastLocal.e.c || '',
-            m: lastLocal.e.m || '',
-            dir: lastLocal.e.dir || '',
-            rn: lastLocal.e.rn || '',
-            rs: lastLocal.e.rs || '',
-            rr: lastLocal.e.rr || '',
-            _live: true,
-          });
-        }
-      }
-    }
+    const detailed = buildDetailedRealSegs(t.evs.concat(t.loEvs || []), d0, d1, nowMs, fmtHms);
+    if (detailed.length) realList = detailed;
   }
 
   const realRows = realList.map(x => {
@@ -2339,7 +2395,8 @@ function detailHtml(r) {
       dur = (a != null && b != null) ? fmtSecs(b >= a ? b - a : b + 86400 - a) : '-';
     }
     const endTxt = x._live ? '<span class="as-muted">en cours</span>' : esc(x.e);
-    return `<tr><td>${esc(x.s)} → ${endTxt}</td><td><span style="display:inline-block;width:7px;height:7px;border-radius:2px;background:${RC[x.c] || '#94a3b8'};margin-right:5px"></span>${esc(realLabel(x))}${x.p ? ' <span class="as-muted">· pause</span>' : ''}</td><td class="as-c">${dur}</td></tr>`;
+    const dotColor = (isRejectedRow(x) && (x.c === 'rose' || !x.c)) ? RC.crimson : (RC[x.c] || '#94a3b8');
+    return `<tr><td>${esc(x.s)} → ${endTxt}</td><td><span style="display:inline-block;width:7px;height:7px;border-radius:2px;background:${dotColor};margin-right:5px"></span>${esc(realLabel(x))}${x.p ? ' <span class="as-muted">· pause</span>' : ''}</td><td class="as-c">${dur}</td></tr>`;
   });
   const sc = ASRV.cache.get(S.date);
   const tlLoaded = (isToday && S.tl.ok) || !!(sc && sc.rows && !sc.failed) || !!t;
