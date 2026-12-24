@@ -870,13 +870,16 @@
       ? '<div class="text-center text-slate-400 text-xs py-6">Aucune.</div>'
       : inProgress.map((r) => {
         const isLiveVonage = r.source === 'vonage_live';
+        const withoutValidationBadge = r.withoutValidation
+          ? '<span class="px-1.5 py-0.5 bg-red-600 text-white text-[9px] font-bold rounded">sans validation</span>'
+          : '';
         const timerHtml = '<span class="mono font-bold text-xs text-yellow-500" data-elapsed="' + esc(r.startUnix || 0) + '">00:00:00</span>';
         const actHtml = isLiveVonage
           ? '<span class="px-2 py-0.5 bg-slate-100 text-slate-600 font-bold text-[10px] rounded">Vonage</span>'
           : '<button type="button" data-act="force-end" data-id="' + esc(r.id) + '" class="px-2 py-1 bg-red-500 hover:bg-red-600 text-white font-bold text-[10px] rounded shadow-sm transition active:scale-90" title="Forcer l\'arrêt"><i class="fa-solid fa-stop"></i></button>';
         return '<div class="bg-blue-50 rounded-lg p-2 flex items-center justify-between border border-blue-100">' +
           '<div class="min-w-0">' +
-            '<div class="font-bold text-slate-800 text-xs truncate">' + esc(r.agentName) + '</div>' +
+            '<div class="font-bold text-slate-800 text-xs truncate flex items-center gap-1.5">' + esc(r.agentName) + withoutValidationBadge + '</div>' +
             '<div class="text-[10px] text-slate-500">' + esc(r.pauseType) + ' · départ ' + esc(shortTime(r.startTxt || r.timestamp)) + '</div>' +
           '</div>' +
           '<div class="flex items-center gap-2 shrink-0">' +

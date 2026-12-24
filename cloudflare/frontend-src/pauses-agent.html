@@ -1252,7 +1252,7 @@
 
     const live = vonageData && vonageData.liveState;
     const isLiveOnly = activePause.source === 'vonage_live';
-    const pendingReq = activePause.pendingRequest || null;
+    const pendingReq = activePause.withoutValidation ? null : activePause.pendingRequest || null;
     const pendingId = pendingReq && pendingReq.id ? String(pendingReq.id) : '';
     const useVonageTimer = Boolean(
       activePause.status === 'EN COURS' &&
@@ -1263,6 +1263,9 @@
     );
     const effectiveStartMs = useVonageTimer ? Number(live.startedAtMs) : Number(activePause.unixStart || 0);
     const effectiveSource = useVonageTimer ? 'vonage' : (isLiveOnly ? 'vonage' : 'local');
+    const withoutValidationBadge = activePause.withoutValidation
+      ? '<span class="inline-block mb-3 px-2.5 py-1 bg-red-600 text-white text-xs font-bold rounded-full">sans validation</span>'
+      : '';
 
     const changed =
       STATE.currentActivePauseId !== activePause.id ||
@@ -1327,7 +1330,7 @@
         const pendingBanner = pendingReq
           ? '<div class="text-xs font-sans bg-amber-50 text-amber-800 border border-amber-200 rounded-xl px-3 py-2 mb-3 font-semibold">Pause détectée sur Vonage — demande <b>' + esc(pendingReq.pauseType) + '</b> toujours en attente de validation manager.</div>'
           : '';
-        display.innerHTML = autoStartBanner + pendingBanner + '<div id="countdown-timer-line"></div>';
+        display.innerHTML = autoStartBanner + withoutValidationBadge + pendingBanner + '<div id="countdown-timer-line"></div>';
         startCountdown(effectiveStartMs, activePause.pauseType, effectiveSource, isLiveOnly);
         actionsDiv.innerHTML =
           '<button type="button" onclick="agentReturnPause(\'' + esc(activePause.id) + '\', this)" class="px-6 py-2 bg-red-600 text-white rounded-xl font-semibold hover:bg-red-700 transition duration-150 active:scale-90 disabled:opacity-50 disabled:cursor-wait">' +
