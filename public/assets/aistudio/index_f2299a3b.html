@@ -1,0 +1,1645 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gestion des Pauses</title>
+    <link rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAGXRFWHRTb2Z0d2FyZQBBZG9iZSBJbWFnZVJlYWR5ccllPAAAAHVJREFUeNpi/P//P8NBE9D4g1A8gABiS6h5UoA5A2Y0gBjj06BVA4h1N8A8A1g0AMQ3ACIMNIG5QIC5gIYA9B0g5gJjDLA0C+BmIAoYkLhALAAX5APEEsSABfANB8gEghFkAJC5s1HwAAwYAAxjH3v1h1yRAAAAAElFTkSuQmCC">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+</head>
+<body class="bg-orange-50 min-h-screen font-sans">
+
+    <!-- GLOBAL ACTION LOADER -->
+    <div id="global-loader" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-[100] hidden items-center justify-center transition-opacity duration-150">
+        <div class="bg-white p-6 rounded-2xl shadow-xl flex flex-col items-center space-y-3">
+            <i class="fa-solid fa-circle-notch fa-spin text-orange-500 text-3xl"></i>
+            <span class="text-sm font-bold text-slate-700">Traitement en cours...</span>
+        </div>
+    </div>
+
+    <!-- NAVIGATION -->
+    <nav class="bg-red-800 text-white shadow-md sticky top-0 z-30">
+        <div class="max-w-[1600px] mx-auto px-4 py-2 flex justify-between items-center">
+            <div class="flex items-center space-x-3">
+                <i class="fa-solid fa-mug-saucer text-orange-400 text-xl"></i>
+                <span class="font-bold text-base hidden sm:block">Centre de Gestion des Pauses</span>
+            </div>
+            <div class="flex space-x-1">
+                <button id="nav-dashboard" onclick="switchView('dashboard', this)" class="px-3 py-1 text-sm rounded-lg font-medium transition duration-150 active:scale-90 text-orange-100 hover:bg-red-700 bg-red-700/50 disabled:opacity-50 disabled:cursor-wait">
+                    <i class="fa-solid fa-gauge-high mr-1"></i> Tableau de bord
+                </button>
+                <button id="nav-agent" onclick="switchView('agent', this)" class="px-3 py-1 text-sm rounded-lg font-medium transition duration-150 active:scale-90 text-orange-100 hover:bg-red-700 bg-red-700/50 disabled:opacity-50 disabled:cursor-wait">
+                    <i class="fa-solid fa-headset mr-1"></i> Espace Agent
+                </button>
+                <button id="nav-manager" onclick="openManagerPinModal()" class="px-3 py-1 text-sm rounded-lg font-medium transition duration-150 active:scale-90 text-orange-100 hover:bg-red-700 bg-red-700/50 disabled:opacity-50 disabled:cursor-wait">
+                    <i class="fa-solid fa-user-gear mr-1"></i> Espace Manager
+                </button>
+            </div>
+        </div>
+    </nav>
+
+    <!-- MODAL PIN -->
+    <div id="pin-modal" class="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center hidden z-40">
+        <div class="bg-white p-6 rounded-2xl shadow-xl w-80 text-center space-y-4">
+            <div id="modal-content-form">
+                <div class="text-red-500 text-3xl mb-2"><i class="fa-solid fa-lock"></i></div>
+                <h3 class="font-bold text-lg text-slate-800">Accès Espace Manager</h3>
+                <p class="text-xs text-slate-500 mb-4">Entrez le code PIN pour déverrouiller la vue manager.</p>
+                <form onSubmit="return false;">
+                    <input type="password" id="pin-input" placeholder="Code PIN" onkeydown="handlePinKeydown(event)" class="w-full text-center tracking-widest text-lg px-4 py-2 border rounded-xl focus:outline-none focus:ring-2 focus:ring-orange-500 mb-2">
+                </form>
+                <div id="pin-error" class="text-xs text-red-600 hidden mb-2">Code PIN incorrect</div>
+                <div class="flex space-x-2">
+                    <button onclick="closePinModal()" class="w-1/2 py-2 bg-slate-200 text-slate-700 rounded-xl font-semibold text-sm transition duration-150 active:scale-90 disabled:opacity-50 disabled:cursor-wait">Annuler</button>
+                    <button onclick="verifyPinWithAnimation(this)" class="w-1/2 py-2 bg-orange-500 text-white rounded-xl font-semibold text-sm transition duration-150 active:scale-90 disabled:opacity-50 disabled:cursor-wait">Entrer</button>
+                </div>
+            </div>
+            <div id="modal-loading" class="hidden py-6 space-y-3">
+                <i class="fa-solid fa-spinner fa-spin text-orange-500 text-4xl"></i>
+                <p class="text-sm font-semibold text-slate-700">Vérification du code PIN...</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL CONFIRMATION -->
+    <div id="confirm-modal" class="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center hidden z-50">
+        <div class="bg-white p-6 rounded-2xl shadow-xl w-96 text-center space-y-4">
+            <div class="text-red-500 text-4xl mb-2"><i class="fa-solid fa-triangle-exclamation"></i></div>
+            <h3 id="confirm-modal-title" class="font-bold text-lg text-slate-800">Confirmer l'action</h3>
+            <p id="confirm-modal-text" class="text-sm text-slate-500 mb-4">Êtes-vous sûr de vouloir effectuer cette action ?</p>
+            <div class="flex space-x-2 pt-2">
+                <button id="confirm-cancel-btn" class="w-1/2 py-2.5 bg-slate-200 text-slate-700 rounded-xl font-semibold text-sm transition duration-150 active:scale-90">Non, fermer</button>
+                <button id="confirm-validate-btn" class="w-1/2 py-2.5 bg-red-500 text-white rounded-xl font-semibold text-sm transition duration-150 active:scale-90">Oui, confirmer</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="mx-auto px-4 py-2">
+
+        <div class="flex justify-between items-center mb-2 gap-4">
+            <div class="flex-1 flex justify-start items-center gap-2">
+                <button id="dash-refresh-btn" onclick="manualRefreshDashboard(this)" class="hidden w-full max-w-[200px] px-3.5 py-2 text-xs bg-red-800 hover:bg-red-700 text-white font-semibold rounded-xl shadow-sm items-center justify-center gap-2 transition duration-150 active:scale-90 disabled:opacity-50 disabled:cursor-wait">
+                    <i class="fa-solid fa-arrows-rotate"></i> Actualiser
+                </button>
+                <button id="status-toggle" onclick="toggleAgentStatus()" class="hidden w-full max-w-[200px] text-xs font-semibold px-3 py-2 rounded-xl border flex items-center justify-center gap-1.5 shadow-sm transition duration-150 active:scale-90">
+                    <!-- Rempli par JS -->
+                </button>
+            </div>
+            <div class="flex-1 flex justify-end">
+                <span id="connected-user" class="w-full max-w-[200px] text-xs font-semibold bg-white text-orange-700 px-3 py-2 rounded-xl border border-orange-200 flex items-center justify-center gap-1.5 shadow-sm overflow-hidden whitespace-nowrap">
+                    <i class="fa-solid fa-circle-notch fa-spin text-orange-500"></i> Chargement...
+                </span>
+            </div>
+        </div>
+
+        <!-- VUE DASHBOARD -->
+        <div id="view-dashboard" class="max-w-7xl mx-auto space-y-4 hidden">
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div class="bg-white p-4 rounded-xl shadow-sm border border-orange-200">
+                    <div class="flex items-center justify-between mb-1">
+                        <span class="text-sm font-semibold text-slate-500">En attentes de validation</span>
+                        <i class="fa-solid fa-clock text-red-500 text-sm"></i>
+                    </div>
+                    <div id="dash-pending-count" class="text-3xl font-bold text-slate-800 mt-1"><i class="fa-solid fa-spinner fa-spin text-slate-300 text-2xl"></i></div>
+                </div>
+                <div class="bg-white p-4 rounded-xl shadow-sm border border-orange-200">
+                    <div class="flex items-center justify-between mb-1">
+                        <span class="text-sm font-semibold text-slate-500">Validées (en attente de départ)</span>
+                        <i class="fa-solid fa-circle-check text-orange-500 text-sm"></i>
+                    </div>
+                    <div id="dash-validated-count" class="text-3xl font-bold text-slate-800 mt-1"><i class="fa-solid fa-spinner fa-spin text-slate-300 text-2xl"></i></div>
+                </div>
+                <div class="bg-white p-4 rounded-xl shadow-sm border border-orange-200">
+                    <div class="flex items-center justify-between mb-1">
+                        <span class="text-sm font-semibold text-slate-500">Actuellement en Pause</span>
+                        <i class="fa-solid fa-mug-hot text-orange-500 text-sm"></i>
+                    </div>
+                    <div id="dash-inprogress-count" class="text-3xl font-bold text-slate-800 mt-1"><i class="fa-solid fa-spinner fa-spin text-slate-300 text-2xl"></i></div>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div class="bg-white p-4 rounded-xl shadow-sm border border-orange-200">
+                    <h3 class="text-sm font-bold text-slate-800 mb-2 flex items-center gap-2"><i class="fa-solid fa-hourglass-half text-red-500 text-sm"></i> Demandes en attente</h3>
+                    <div id="dashboard-pending-list" class="space-y-1 text-sm text-slate-600 flex items-center justify-center py-4 text-slate-400 text-xs">
+                        <i class="fa-solid fa-circle-notch fa-spin mr-2"></i> Chargement...
+                    </div>
+                </div>
+                <div class="bg-white p-4 rounded-xl shadow-sm border border-orange-200">
+                    <h3 class="text-sm font-bold text-slate-800 mb-2 flex items-center gap-2"><i class="fa-solid fa-circle-check text-orange-500 text-sm"></i> Validées (en attente de départ)</h3>
+                    <div id="dashboard-validated-list" class="space-y-1 text-sm text-slate-600 flex items-center justify-center py-4 text-slate-400 text-xs">
+                        <i class="fa-solid fa-circle-notch fa-spin mr-2"></i> Chargement...
+                    </div>
+                </div>
+                <div class="bg-white p-4 rounded-xl shadow-sm border border-orange-200">
+                    <h3 class="text-sm font-bold text-slate-800 mb-2 flex items-center gap-2"><i class="fa-solid fa-stopwatch text-orange-500 text-sm"></i> Pauses en cours</h3>
+                    <div id="dashboard-inprogress-list" class="space-y-1 text-sm text-slate-600 flex items-center justify-center py-4 text-slate-400 text-xs">
+                        <i class="fa-solid fa-circle-notch fa-spin mr-2"></i> Chargement...
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ESPACE AGENT -->
+        <div id="view-agent" class="max-w-7xl mx-auto space-y-6">
+            <div id="daily-summary-card" class="bg-white p-6 rounded-2xl shadow-sm border border-orange-200">
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-6 items-center text-center">
+                    <div class="border-b md:border-b-0 md:border-r border-slate-100 pb-4 md:pb-0">
+                        <span class="text-xs font-bold text-slate-500 uppercase tracking-widest">Temps pris aujourd'hui</span>
+                        <div id="taken-time" class="text-4xl font-bold mt-1 font-mono text-red-600">00:00:00</div>
+                    </div>
+                    <div class="pt-4 md:pt-0">
+                        <span class="text-xs font-bold text-slate-500 uppercase tracking-widest">Temps restant</span>
+                        <div id="remaining-time" class="text-4xl font-bold mt-1 font-mono text-emerald-600">00:30:00</div>
+                    </div>
+                </div>
+                <div id="overtime-status" class="mt-5 pt-4 border-t border-slate-100 text-center text-sm font-bold text-emerald-600 flex items-center justify-center gap-2">
+                    <i class="fa-solid fa-medal text-lg"></i> Bravo, aucun dépassement aujourd'hui !
+                </div>
+            </div>
+
+            <div id="active-pause-panel" class="bg-white p-6 rounded-2xl shadow-sm border border-orange-200 hidden">
+                <div id="no-pause-message" class="text-center text-slate-500 text-sm py-4 hidden">
+                    <i class="fa-solid fa-mug-saucer text-3xl text-orange-400 mb-3 block"></i>
+                    <span class="font-semibold text-slate-700">Aucune pause en cours</span><br>
+                    Vous pouvez faire une demande juste en dessous !
+                </div>
+                <div id="active-pause-content" class="hidden">
+                    <h3 class="text-md font-bold text-slate-800 mb-3 flex items-center gap-2">
+                        <i class="fa-solid fa-stopwatch-20 text-orange-500"></i> Ma Pause
+                    </h3>
+                    <div id="countdown-display" class="text-3xl text-center my-4 font-mono font-bold text-slate-800"></div>
+                    <div id="active-pause-actions" class="flex justify-center gap-3 flex-wrap items-center"></div>
+                </div>
+            </div>
+
+            <div id="request-pause-box" class="bg-white p-6 rounded-2xl shadow-sm border border-orange-200">
+                <div class="mb-4">
+                    <h2 class="text-xl font-bold text-slate-800 flex items-center">
+                        <i class="fa-solid fa-bell-concierge text-orange-500 mr-2"></i> Faire une demande de pause
+                    </h2>
+                </div>
+                <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+                    <button onclick="submitPause('Pause 3 min', this)" class="p-3 rounded-xl border hover:border-orange-500 hover:bg-orange-50 transition duration-150 active:scale-90 font-bold text-slate-800 disabled:opacity-50 disabled:cursor-wait">3 min</button>
+                    <button onclick="submitPause('Pause 5 min', this)" class="p-3 rounded-xl border hover:border-orange-500 hover:bg-orange-50 transition duration-150 active:scale-90 font-bold text-slate-800 disabled:opacity-50 disabled:cursor-wait">5 min</button>
+                    <button onclick="submitPause('Pause 10 min', this)" class="p-3 rounded-xl border hover:border-orange-500 hover:bg-orange-50 transition duration-150 active:scale-90 font-bold text-slate-800 disabled:opacity-50 disabled:cursor-wait">10 min</button>
+                    <button onclick="submitPause('Pause 15 min', this)" class="p-3 rounded-xl border hover:border-orange-500 hover:bg-orange-50 transition duration-150 active:scale-90 font-bold text-slate-800 disabled:opacity-50 disabled:cursor-wait">15 min</button>
+                </div>
+                <div class="flex gap-2">
+                    <input type="text" id="custom-pause" placeholder="Autre (ex: Pause 12 min)" class="flex-1 px-4 py-2 border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-orange-500">
+                    <button onclick="submitCustomPause(this)" class="px-5 py-2 bg-red-800 text-white rounded-xl text-sm font-semibold hover:bg-red-700 transition duration-150 active:scale-90 disabled:opacity-50 disabled:cursor-wait">Valider saisie</button>
+                </div>
+                <div id="agent-feedback" class="mt-4 hidden p-3 rounded-xl text-sm text-center"></div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div class="bg-white p-6 rounded-2xl shadow-sm border border-orange-200">
+                    <div class="flex justify-between items-center mb-3">
+                        <h3 class="text-md font-bold text-slate-800 flex items-center gap-2"><i class="fa-solid fa-list-check text-orange-500"></i> File d'attente générale</h3>
+                        <button onclick="manualRefreshQueue(this)" class="p-2 text-xs text-orange-600 hover:bg-orange-50 rounded-lg transition duration-150 active:scale-90 font-semibold disabled:opacity-50 disabled:cursor-wait" title="Actualiser">
+                            <i id="queue-refresh-icon" class="fa-solid fa-arrows-rotate"></i>
+                        </button>
+                    </div>
+                    <div id="public-queue" class="py-6 text-center text-slate-400 text-sm flex items-center justify-center space-x-2">
+                        <i class="fa-solid fa-circle-notch fa-spin text-orange-500"></i>
+                        <span>Chargement de la file...</span>
+                    </div>
+                </div>
+                <div class="bg-white p-6 rounded-2xl shadow-sm border border-orange-200">
+                    <h3 class="text-md font-bold text-slate-800 mb-3 flex items-center gap-2"><i class="fa-solid fa-clock-rotate-left text-orange-500"></i> Mes dernières demandes</h3>
+                    <div id="agent-history" class="py-6 text-center text-slate-400 text-sm flex items-center justify-center space-x-2">
+                        <i class="fa-solid fa-circle-notch fa-spin text-orange-500"></i>
+                        <span>Chargement de l'historique...</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ESPACE MANAGER (Dashboard Ops Compact) -->
+        <div id="view-manager" class="max-w-[1600px] mx-auto hidden relative space-y-4">
+            <div id="manager-page-loader" class="absolute inset-0 bg-white/70 backdrop-blur-xs z-20 flex flex-col items-center justify-center rounded-2xl transition-all duration-300 opacity-0 pointer-events-none">
+                <div class="bg-white p-4 rounded-2xl shadow-xl border border-orange-100 flex items-center space-x-3">
+                    <i class="fa-solid fa-circle-notch fa-spin text-orange-500 text-2xl"></i>
+                    <span class="text-sm font-bold text-slate-700">Actualisation...</span>
+                </div>
+            </div>
+
+            <!-- BANDEAU GEL DES PAUSES -->
+            <div class="bg-white p-3 rounded-xl shadow-sm border border-orange-200 flex items-center justify-between gap-3 flex-wrap">
+                <div class="flex items-center gap-2">
+                    <i class="fa-solid fa-snowflake text-sky-500 text-lg"></i>
+                    <div>
+                        <div class="text-xs font-bold text-slate-800">Gel des pauses</div>
+                        <div class="text-[10px] text-slate-400">Suspend les nouvelles demandes en cas de hausse de flux</div>
+                    </div>
+                </div>
+                <div class="flex gap-2">
+                    <button id="freeze-chat-btn" onclick="toggleFreeze('Chat')" class="px-3 py-1.5 rounded-lg font-bold text-xs transition flex items-center gap-1.5 border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 active:scale-90 disabled:opacity-50 disabled:cursor-wait">
+                        <i class="fa-solid fa-comments"></i>
+                        <span>Chat</span>
+                        <span id="freeze-chat-status" class="px-1.5 py-0.5 rounded-md text-[9px] bg-emerald-500/30 text-emerald-700 border border-emerald-400/30">Actif</span>
+                    </button>
+                    <button id="freeze-mail-btn" onclick="toggleFreeze('Mail-Phone')" class="px-3 py-1.5 rounded-lg font-bold text-xs transition flex items-center gap-1.5 border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 active:scale-90 disabled:opacity-50 disabled:cursor-wait">
+                        <i class="fa-solid fa-phone"></i>
+                        <span>Mail / Phone</span>
+                        <span id="freeze-mail-status" class="px-1.5 py-0.5 rounded-md text-[9px] bg-emerald-500/30 text-emerald-700 border border-emerald-400/30">Actif</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- CONTENEUR FLEX PRINCIPAL -->
+            <div class="flex flex-col lg:flex-row gap-4">
+                
+                <!-- COLONNE GAUCHE : Validation Manager (Étendue vers le bas, Sticky) -->
+                <div class="lg:w-1/3 lg:sticky lg:top-[80px] lg:h-[calc(100vh-100px)] bg-white p-4 rounded-xl shadow-sm border border-orange-200 flex flex-col">
+                    <div class="flex justify-between items-center mb-2 pb-2 border-b border-orange-100">
+                        <h3 class="text-xs font-bold text-slate-800 flex items-center gap-2"><i class="fa-solid fa-bell-concierge text-orange-500 text-[10px]"></i> Validation Manager</h3>
+                        <button onclick="triggerRefreshManager(this)" class="px-2 py-0.5 text-[10px] bg-red-800 hover:bg-red-700 text-white font-semibold rounded-lg shadow-sm flex items-center gap-1 transition duration-150 active:scale-90 disabled:opacity-50 disabled:cursor-wait">
+                            <i id="refresh-icon" class="fa-solid fa-arrows-rotate"></i>
+                        </button>
+                    </div>
+                    <div class="flex-1 overflow-y-auto">
+                        <table class="w-full text-left border-collapse text-[10px]">
+                            <thead class="sticky top-0">
+                                <tr class="border-b border-orange-200 text-slate-500 bg-orange-50">
+                                    <th class="p-1.5">Heure</th>
+                                    <th class="p-1.5">Agent</th>
+                                    <th class="p-1.5 text-right">Action</th>
+                                </tr>
+                            </thead>
+                            <tbody id="manager-table-body">
+                                <tr><td colspan="3" class="p-4 text-center text-slate-400 text-[10px]"><i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Chargement...</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- COLONNE DROITE : Le reste -->
+                <div class="lg:w-2/3 flex flex-col gap-4">
+                    
+                    <!-- Row 1: Validé + En Pause -->
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <!-- Validé -->
+                        <div class="bg-white p-3 rounded-xl shadow-sm border border-green-200 flex flex-col min-h-[200px] max-h-[400px]">
+                            <div class="flex justify-between items-center mb-2 pb-2 border-b border-green-100">
+                                <h3 class="text-[11px] font-bold text-slate-800 flex items-center gap-2"><i class="fa-solid fa-circle-check text-green-500 text-[10px]"></i> Validées (à départ)</h3>
+                                <span id="mgr-validated-count" class="bg-green-100 text-green-800 text-[9px] font-bold px-2 py-0.5 rounded-full">0</span>
+                            </div>
+                            <div id="mgr-validated-list" class="space-y-1.5 flex-1 overflow-y-auto text-[10px] pr-1">
+                                <div class="text-center text-slate-400 text-[10px] py-4"><i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Chargement...</div>
+                            </div>
+                        </div>
+
+                        <!-- En Pause -->
+                        <div class="bg-white p-3 rounded-xl shadow-sm border border-blue-200 flex flex-col min-h-[200px] max-h-[400px]">
+                            <div class="flex justify-between items-center mb-2 pb-2 border-b border-blue-100">
+                                <h3 class="text-[11px] font-bold text-slate-800 flex items-center gap-2"><i class="fa-solid fa-mug-hot text-blue-500 text-[10px]"></i> Actuellement en Pause</h3>
+                                <span id="mgr-inprogress-count" class="bg-blue-100 text-blue-800 text-[9px] font-bold px-2 py-0.5 rounded-full">0</span>
+                            </div>
+                            <div id="mgr-inprogress-list" class="space-y-1.5 flex-1 overflow-y-auto text-[10px] pr-1">
+                                <div class="text-center text-slate-400 text-[10px] py-4"><i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Chargement...</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Row 2: Dépassement + Disponibles -->
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <!-- Dépassement -->
+                        <div class="bg-white p-3 rounded-xl shadow-sm border border-red-200 flex flex-col min-h-[200px] max-h-[400px]">
+                            <div class="flex justify-between items-center mb-2 pb-2 border-b border-red-100">
+                                <h3 class="text-[11px] font-bold text-slate-800 flex items-center gap-2"><i class="fa-solid fa-triangle-exclamation text-red-500 text-[10px]"></i> Dépassement (> 30 min)</h3>
+                                <span id="mgr-overtime-count" class="bg-red-100 text-red-800 text-[9px] font-bold px-2 py-0.5 rounded-full">0</span>
+                            </div>
+                            <div id="mgr-overtime-list" class="grid grid-cols-1 gap-1.5 text-[10px] flex-1 overflow-y-auto pr-1 content-start">
+                                <div class="text-center text-slate-400 text-[10px] py-2"><i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Chargement...</div>
+                            </div>
+                        </div>
+
+                        <!-- Disponibles -->
+                        <div class="bg-white p-3 rounded-xl shadow-sm border border-slate-200 flex flex-col min-h-[200px] max-h-[400px]">
+                            <div class="flex justify-between items-center mb-2 pb-2 border-b border-slate-100">
+                                <h3 class="text-[11px] font-bold text-slate-800 flex items-center gap-2"><i class="fa-solid fa-user-check text-slate-500 text-[10px]"></i> Disponibles</h3>
+                                <span id="mgr-available-count" class="bg-slate-100 text-slate-800 text-[9px] font-bold px-2 py-0.5 rounded-full">0</span>
+                            </div>
+                            <div id="mgr-available-list" class="grid grid-cols-2 md:grid-cols-3 gap-1.5 text-[10px] flex-1 overflow-y-auto pr-1 content-start">
+                                <div class="text-center text-slate-400 text-[10px] py-2 col-span-2 md:col-span-3"><i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Chargement...</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Historique (En bas de Disponibles, pleine largeur) -->
+                    <div class="bg-white p-3 rounded-xl shadow-sm border border-orange-200 flex flex-col min-h-[200px] max-h-[500px]">
+                        <div class="flex justify-between items-center mb-2 pb-2 border-b border-orange-100">
+                            <h3 class="text-[11px] font-bold text-slate-800 flex items-center gap-2"><i class="fa-solid fa-clock-rotate-left text-orange-500 text-[10px]"></i> Historique validées</h3>
+                        </div>
+                        <div class="flex-1 overflow-y-auto">
+                            <table class="w-full text-left border-collapse text-[10px]">
+                                <thead class="sticky top-0">
+                                    <tr class="border-b border-orange-200 text-slate-500 bg-orange-50">
+                                        <th class="p-1.5">Heure</th>
+                                        <th class="p-1.5">Agent</th>
+                                        <th class="p-1.5">Type</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="manager-history-body">
+                                    <tr><td colspan="3" class="p-4 text-center text-slate-400 text-[10px]"><i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Chargement...</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let countdownInterval = null;
+        let currentActivePauseId = null;
+        let currentActivePauseStatus = null;
+        let currentActivePauseValidationUnix = null;
+        let audioCtx = null;
+        let beepInterval = null;
+        let confirmCallback = null;
+        let statusToggleCooldown = false; 
+
+        window.onload = function() {
+            setActiveNavButton('agent');
+            refreshAgentData();
+            setInterval(refreshAgentData, 3000); 
+            setInterval(updateDashCountdowns, 333); 
+            setInterval(updateManagerCountdowns, 333); 
+            setInterval(autoRefreshManager, 3000); 
+            setInterval(updateAgentWarnings, 1000); 
+
+            document.getElementById('confirm-cancel-btn').addEventListener('click', closeConfirmModal);
+            document.getElementById('confirm-validate-btn').addEventListener('click', function() {
+                if (confirmCallback) confirmCallback();
+                closeConfirmModal();
+            });
+        }
+
+        function showGlobalLoader() {
+            const loader = document.getElementById('global-loader');
+            loader.classList.remove('hidden');
+            loader.classList.add('flex');
+        }
+
+        function hideGlobalLoader() {
+            const loader = document.getElementById('global-loader');
+            loader.classList.add('hidden');
+            loader.classList.remove('flex');
+        }
+
+        function showConfirmModal(title, text, callback) {
+            document.getElementById('confirm-modal-title').textContent = title;
+            document.getElementById('confirm-modal-text').textContent = text;
+            confirmCallback = callback;
+            document.getElementById('confirm-modal').classList.remove('hidden');
+        }
+
+        function closeConfirmModal() {
+            document.getElementById('confirm-modal').classList.add('hidden');
+            confirmCallback = null;
+        }
+
+        function setActiveNavButton(view) {
+            const btns = {
+                'dashboard': document.getElementById('nav-dashboard'),
+                'agent': document.getElementById('nav-agent'),
+                'manager': document.getElementById('nav-manager')
+            };
+            
+            for (let key in btns) {
+                if (key === view) {
+                    btns[key].classList.remove('text-orange-100', 'hover:bg-red-700', 'bg-red-700/50');
+                    btns[key].classList.add('bg-orange-500', 'text-white');
+                } else {
+                    btns[key].classList.add('text-orange-100', 'hover:bg-red-700', 'bg-red-700/50');
+                    btns[key].classList.remove('bg-orange-500', 'text-white');
+                }
+            }
+        }
+
+        function switchView(view, btnElement) {
+            showGlobalLoader();
+            const navBtns = document.querySelectorAll('nav button');
+            navBtns.forEach(b => b.disabled = true);
+            if(btnElement) {
+                btnElement.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Chargement...`;
+            }
+
+            setTimeout(() => {
+                document.getElementById('view-agent').classList.add('hidden');
+                document.getElementById('view-manager').classList.add('hidden');
+                document.getElementById('view-dashboard').classList.add('hidden');
+
+                document.getElementById('view-' + view).classList.remove('hidden');
+
+                const dashRefreshBtn = document.getElementById('dash-refresh-btn');
+                const statusToggle = document.getElementById('status-toggle');
+                
+                if (view === 'dashboard') {
+                    dashRefreshBtn.classList.remove('hidden');
+                    dashRefreshBtn.classList.add('flex');
+                    statusToggle.classList.add('hidden');
+                    loadDashboardData(true, hideGlobalLoader);
+                } else if (view === 'manager') {
+                    dashRefreshBtn.classList.add('hidden');
+                    dashRefreshBtn.classList.remove('flex');
+                    statusToggle.classList.add('hidden');
+                    loadManagerData(false, hideGlobalLoader);
+                } else {
+                    dashRefreshBtn.classList.add('hidden');
+                    dashRefreshBtn.classList.remove('flex');
+                    statusToggle.classList.remove('hidden');
+                    refreshAgentData(); 
+                    hideGlobalLoader();
+                }
+
+                document.getElementById('nav-dashboard').innerHTML = `<i class="fa-solid fa-gauge-high mr-1"></i> Tableau de bord`;
+                document.getElementById('nav-agent').innerHTML = `<i class="fa-solid fa-headset mr-1"></i> Espace Agent`;
+                document.getElementById('nav-manager').innerHTML = `<i class="fa-solid fa-user-gear mr-1"></i> Espace Manager`;
+                
+                setActiveNavButton(view);
+                
+                navBtns.forEach(b => b.disabled = false);
+            }, 300);
+        }
+
+        function initAudio() {
+            if(!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            if(audioCtx.state === 'suspended') audioCtx.resume();
+        }
+
+        function playValidationMelody() {
+            if(!audioCtx) initAudio();
+            if(!audioCtx) return;
+            const notes = [523.25, 659.25, 783.99]; 
+            notes.forEach((freq, index) => {
+                let osc = audioCtx.createOscillator();
+                let gain = audioCtx.createGain();
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.type = 'sine';
+                osc.frequency.value = freq;
+                
+                let start = audioCtx.currentTime + index * 0.15;
+                gain.gain.setValueAtTime(0, start);
+                gain.gain.linearRampToValueAtTime(0.4, start + 0.02);
+                gain.gain.exponentialRampToValueAtTime(0.001, start + 0.14);
+                
+                osc.start(start);
+                osc.stop(start + 0.15);
+            });
+        }
+
+        function playBeep() {
+            if(!audioCtx) return;
+            if(beepInterval) return; 
+            beepInterval = setInterval(() => {
+                let osc = audioCtx.createOscillator();
+                let gain = audioCtx.createGain();
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.frequency.value = 850;
+                gain.gain.setValueAtTime(1, audioCtx.currentTime);
+                osc.start(audioCtx.currentTime);
+                osc.stop(audioCtx.currentTime + 0.15);
+            }, 500);
+        }
+
+        function stopBeep() {
+            if(beepInterval) {
+                clearInterval(beepInterval);
+                beepInterval = null;
+            }
+        }
+
+        function formatTime(ms) {
+            if (isNaN(ms) || ms < 0) ms = 0;
+            const totalSeconds = Math.floor(ms / 1000); 
+            const hours = Math.floor(totalSeconds / 3600);
+            const minutes = Math.floor((totalSeconds % 3600) / 60);
+            const seconds = totalSeconds % 60;
+            return `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+        }
+
+        function cleanDisplayName(name) {
+            if (!name) return "";
+            let str = String(name).trim();
+            if (str.length <= 1) return str;
+            return str.substring(1).replace(/^[.\s]+/, '').trim();
+        }
+
+        function applyStatusVisuals(status) {
+            const btn = document.getElementById('status-toggle');
+            if (!btn) return;
+            if (btn.dataset.status === status && !btn.disabled) return; 
+
+            if (status === 'Chat') {
+                btn.innerHTML = `<span class="w-2 h-2 rounded-full bg-purple-500"></span> Chat`;
+                btn.className = "w-full max-w-[200px] text-xs font-semibold px-3 py-2 rounded-xl border flex items-center justify-center gap-1.5 shadow-sm transition duration-150 active:scale-90 bg-purple-100 text-purple-800 border-purple-200";
+            } else if (status === 'Mail-Phone') {
+                btn.innerHTML = `<span class="w-2 h-2 rounded-full bg-pink-500"></span> Mail-Phone`;
+                btn.className = "w-full max-w-[200px] text-xs font-semibold px-3 py-2 rounded-xl border flex items-center justify-center gap-1.5 shadow-sm transition duration-150 active:scale-90 bg-pink-100 text-pink-800 border-pink-200";
+            } else if (status === 'Manager') {
+                btn.innerHTML = `<span class="w-2 h-2 rounded-full bg-orange-500"></span> Manager`;
+                btn.className = "w-full max-w-[200px] text-xs font-semibold px-3 py-2 rounded-xl border flex items-center justify-center gap-1.5 shadow-sm transition duration-150 active:scale-90 bg-orange-100 text-orange-800 border-orange-200";
+            }
+            btn.dataset.status = status;
+        }
+
+        function toggleAgentStatus() {
+            const btn = document.getElementById('status-toggle');
+            if (btn.disabled) return;
+
+            let currentStatus = btn.dataset.status || 'Chat';
+            let newStatus;
+            if (currentStatus === 'Chat') {
+                newStatus = 'Mail-Phone';
+            } else if (currentStatus === 'Mail-Phone') {
+                newStatus = 'Chat';
+            } else if (currentStatus === 'Manager') {
+                newStatus = 'Chat';
+            }
+
+            showGlobalLoader();
+            statusToggleCooldown = true; 
+            btn.disabled = true;
+            btn.classList.add('cursor-wait');
+            btn.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> Mise à jour...`;
+
+            google.script.run
+                .withSuccessHandler(function(res) {
+                    applyStatusVisuals(newStatus);
+                    btn.disabled = false;
+                    btn.classList.remove('cursor-wait');
+                    hideGlobalLoader();
+                    setTimeout(() => { statusToggleCooldown = false; }, 3000); 
+                })
+                .withFailureHandler(function() {
+                    alert("Erreur lors du changement de statut.");
+                    applyStatusVisuals(currentStatus);
+                    btn.disabled = false;
+                    btn.classList.remove('cursor-wait');
+                    hideGlobalLoader();
+                    statusToggleCooldown = false;
+                })
+                .setAgentStatus(newStatus);
+        }
+
+        function startCountdown(unixStart, pauseTypeStr, reqId) {
+            clearInterval(countdownInterval);
+            stopBeep();
+            const startMs = Number(unixStart);
+            if (isNaN(startMs) || startMs === 0) {
+                document.getElementById('countdown-display').innerHTML = `<span class="text-red-600 font-bold">Erreur: Heure de départ manquante.</span>`;
+                return;
+            }
+            const match = String(pauseTypeStr).match(/(\d+)/);
+            const durationMin = match ? parseInt(match[1]) : 5; 
+            const endTime = startMs + (durationMin * 60 * 1000);
+            const display = document.getElementById('countdown-display');
+            countdownInterval = setInterval(() => {
+                const now = Date.now();
+                let diff = endTime - now;
+                if (diff <= 0) {
+                    display.innerHTML = `<div class="text-red-600 font-bold animate-pulse"><i class="fa-solid fa-triangle-exclamation mr-2"></i> Dépassement : ${formatTime(-diff)}</div>`;
+                    playBeep();
+                } else {
+                    display.innerHTML = `<div class="text-purple-600"><i class="fa-solid fa-stopwatch mr-2"></i> Temps de pause restant : ${formatTime(diff)}</div>`;
+                }
+            }, 1000);
+        }
+
+        function updateAgentWarnings() {
+            if(document.getElementById('view-agent').classList.contains('hidden')) return;
+            if(currentActivePauseStatus !== 'VALIDÉ' || !currentActivePauseValidationUnix) {
+                const existingWarn = document.getElementById('agent-warning-display');
+                if (existingWarn) existingWarn.remove();
+                return;
+            }
+            
+            const valTime = Number(currentActivePauseValidationUnix);
+            const diff = Date.now() - valTime;
+            const display = document.getElementById('countdown-display');
+            
+            if (diff > 60 * 60 * 1000) { // 1 heure
+                const timeLeft = 65 * 60 * 1000 - diff;
+                const minsLeft = Math.max(0, Math.floor(timeLeft / 60000));
+                const secsLeft = Math.max(0, Math.floor((timeLeft % 60000) / 1000));
+                
+                const warningHtml = `<div id="agent-warning-display" class="text-red-600 font-bold animate-pulse text-sm mt-2"><i class="fa-solid fa-bell mr-1"></i> Expire bientôt ! Plus que ${minsLeft.toString().padStart(2, '0')}:${secsLeft.toString().padStart(2, '0')}.</div>`;
+                
+                const warningEl = document.getElementById('agent-warning-display');
+                if (warningEl) {
+                    warningEl.innerHTML = `<i class="fa-solid fa-bell mr-1"></i> Expire bientôt ! Plus que ${minsLeft.toString().padStart(2, '0')}:${secsLeft.toString().padStart(2, '0')}.`;
+                } else {
+                    display.insertAdjacentHTML('beforeend', warningHtml);
+                }
+            } else {
+                const warningEl = document.getElementById('agent-warning-display');
+                if (warningEl) warningEl.remove();
+            }
+        }
+
+        function updateDailySummary(data) {
+            const takenMs = data.totalTakenMs || 0;
+            const limitMs = data.dailyLimitMs || (30 * 60 * 1000);
+            document.getElementById('taken-time').textContent = formatTime(takenMs);
+            const overtimeMs = takenMs - limitMs;
+            const remainingMs = limitMs - takenMs;
+            const remainingEl = document.getElementById('remaining-time');
+            const statusEl = document.getElementById('overtime-status');
+            if (overtimeMs > 0) {
+                remainingEl.textContent = "00:00:00";
+                remainingEl.classList.remove('text-emerald-600');
+                remainingEl.classList.add('text-red-600', 'animate-pulse');
+                statusEl.className = "mt-5 pt-4 border-t border-slate-100 text-center text-base font-bold text-red-600 flex items-center justify-center gap-2 animate-pulse";
+                statusEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation text-lg"></i> Dépassement : ${formatTime(overtimeMs)}`;
+            } else {
+                remainingEl.textContent = formatTime(remainingMs);
+                remainingEl.classList.add('text-emerald-600');
+                remainingEl.classList.remove('text-red-600', 'animate-pulse');
+                statusEl.className = "mt-5 pt-4 border-t border-slate-100 text-center text-sm font-bold text-emerald-600 flex items-center justify-center gap-2";
+                statusEl.innerHTML = `<i class="fa-solid fa-medal text-lg"></i> Bravo, aucun dépassement aujourd'hui !`;
+            }
+        }
+
+        function updateActivePausePanel(activePause) {
+            const panel = document.getElementById('active-pause-panel');
+            const actionsDiv = document.getElementById('active-pause-actions');
+            const display = document.getElementById('countdown-display');
+            const noPauseMsg = document.getElementById('no-pause-message');
+            const contentDiv = document.getElementById('active-pause-content');
+
+            if (!activePause || !activePause.id || (activePause.status !== 'EN ATTENTE' && activePause.status !== 'VALIDÉ' && activePause.status !== 'EN COURS')) {
+                clearInterval(countdownInterval);
+                stopBeep();
+                currentActivePauseId = null;
+                currentActivePauseStatus = null;
+                currentActivePauseValidationUnix = null;
+                panel.classList.remove('hidden');
+                contentDiv.classList.add('hidden');
+                noPauseMsg.classList.remove('hidden');
+                return;
+            }
+
+            panel.classList.remove('hidden');
+            contentDiv.classList.remove('hidden');
+            noPauseMsg.classList.add('hidden');
+
+            if (currentActivePauseId !== activePause.id || currentActivePauseStatus !== activePause.status) {
+                let previousStatus = currentActivePauseStatus;
+                currentActivePauseId = activePause.id;
+                currentActivePauseStatus = activePause.status;
+                currentActivePauseValidationUnix = activePause.validationUnix;
+
+                if (activePause.status === 'EN ATTENTE') {
+                    clearInterval(countdownInterval);
+                    stopBeep();
+                    display.innerHTML = `<span class="text-orange-600 font-bold"><i class="fa-solid fa-hourglass-half mr-2"></i>Demande en attente de validation...</span>`;
+                    actionsDiv.innerHTML = `
+                        <button onclick="agentCancelPause('${activePause.id}', this)" class="px-4 py-2 bg-slate-100 text-slate-500 rounded-xl font-semibold hover:bg-slate-200 transition duration-150 active:scale-90 text-xs disabled:opacity-50 disabled:cursor-wait">
+                            <i class="fa-solid fa-xmark mr-1"></i>Annuler
+                        </button>`;
+                } else if (activePause.status === 'VALIDÉ') {
+                    clearInterval(countdownInterval);
+                    stopBeep();
+                    if (previousStatus !== 'VALIDÉ') {
+                        playValidationMelody();
+                    }
+                    display.innerHTML = `<span class="text-orange-600 font-bold"><i class="fa-solid fa-thumbs-up mr-2"></i>Pause validée ! Prêt à partir.</span>`;
+                    actionsDiv.innerHTML = `
+                        <button onclick="agentLeavePause('${activePause.id}', this)" class="px-6 py-2 bg-green-600 text-white rounded-xl font-semibold hover:bg-green-700 transition duration-150 active:scale-90 disabled:opacity-50 disabled:cursor-wait">
+                            <i class="fa-solid fa-arrow-right-from-bracket mr-2"></i>Je pars en pause
+                        </button>
+                        <button onclick="agentCancelPause('${activePause.id}', this)" class="px-4 py-2 bg-slate-100 text-slate-500 rounded-xl font-semibold hover:bg-slate-200 transition duration-150 active:scale-90 text-xs disabled:opacity-50 disabled:cursor-wait">
+                            <i class="fa-solid fa-xmark mr-1"></i>Annuler
+                        </button>`;
+                } else if (activePause.status === 'EN COURS') {
+                    startCountdown(activePause.unixStart, activePause.pauseType, activePause.id);
+                    actionsDiv.innerHTML = `
+                        <button onclick="agentReturnPause('${activePause.id}', this)" class="px-6 py-2 bg-red-600 text-white rounded-xl font-semibold hover:bg-red-700 transition duration-150 active:scale-90 disabled:opacity-50 disabled:cursor-wait">
+                            <i class="fa-solid fa-arrow-right-to-bracket mr-2"></i>Je reviens de pause
+                        </button>`;
+                }
+            }
+        }
+
+        function agentLeavePause(id, btnElement) {
+            showGlobalLoader();
+            initAudio(); 
+            if(btnElement) {
+                btnElement.disabled = true;
+                btnElement.classList.add('cursor-wait');
+                btnElement.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin mr-2"></i>Départ...`;
+            }
+            google.script.run
+                .withSuccessHandler(function(res) {
+                    hideGlobalLoader();
+                    if(res.success) {
+                        refreshAgentData();
+                    } else {
+                        if(btnElement) {
+                            btnElement.disabled = false;
+                            btnElement.classList.remove('cursor-wait');
+                            btnElement.innerHTML = `<i class="fa-solid fa-arrow-right-from-bracket mr-2"></i>Je pars en pause`;
+                        }
+                        alert("Erreur: Impossible de démarrer la pause.");
+                    }
+                })
+                .withFailureHandler(function() {
+                    hideGlobalLoader();
+                    if(btnElement) {
+                        btnElement.disabled = false;
+                        btnElement.classList.remove('cursor-wait');
+                        btnElement.innerHTML = `<i class="fa-solid fa-arrow-right-from-bracket mr-2"></i>Je pars en pause`;
+                    }
+                    alert("Erreur serveur: Impossible de démarrer la pause.");
+                })
+                .startPause(id);
+        }
+
+        function agentReturnPause(id, btnElement) {
+            showGlobalLoader();
+            if(btnElement) {
+                btnElement.disabled = true;
+                btnElement.classList.add('cursor-wait');
+                btnElement.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin mr-2"></i>Retour...`;
+            }
+            google.script.run
+                .withSuccessHandler(function(res) {
+                    hideGlobalLoader();
+                    if(res.success) {
+                        clearInterval(countdownInterval);
+                        stopBeep();
+                        currentActivePauseId = null;
+                        currentActivePauseStatus = null;
+                        if(res.durationMs !== undefined) {
+                            const durMin = Math.floor(res.durationMs / 60000);
+                            const durSec = Math.floor((res.durationMs % 60000) / 1000);
+                            const feedback = document.getElementById('agent-feedback');
+                            feedback.className = "mt-4 p-3 rounded-xl text-sm text-center bg-green-100 text-green-800 border border-green-200";
+                            feedback.innerHTML = `<i class="fa-solid fa-circle-check mr-2"></i>Pause terminée ! Durée totale : <b>${durMin}m ${durSec.toString().padStart(2, '0')}s</b>`;
+                            feedback.classList.remove('hidden');
+                        }
+                        refreshAgentData();
+                    } else {
+                        if(btnElement) {
+                            btnElement.disabled = false;
+                            btnElement.classList.remove('cursor-wait');
+                            btnElement.innerHTML = `<i class="fa-solid fa-arrow-right-to-bracket mr-2"></i>Je reviens de pause`;
+                        }
+                        alert("Erreur: Impossible de terminer la pause.");
+                    }
+                })
+                .withFailureHandler(function() {
+                    hideGlobalLoader();
+                    if(btnElement) {
+                        btnElement.disabled = false;
+                        btnElement.classList.remove('cursor-wait');
+                        btnElement.innerHTML = `<i class="fa-solid fa-arrow-right-to-bracket mr-2"></i>Je reviens de pause`;
+                    }
+                    alert("Erreur serveur: Impossible de terminer la pause.");
+                })
+                .endPause(id);
+        }
+
+        function agentCancelPause(id, btnElement) {
+            showConfirmModal("Annuler la pause", "Voulez-vous vraiment annuler cette pause ?", function() {
+                showGlobalLoader();
+                if(btnElement) {
+                    btnElement.disabled = true;
+                    btnElement.classList.add('cursor-wait');
+                    btnElement.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin mr-1"></i>`;
+                }
+                google.script.run
+                    .withSuccessHandler(function(res) {
+                        hideGlobalLoader();
+                        if(res.success) {
+                            clearInterval(countdownInterval);
+                            stopBeep();
+                            currentActivePauseId = null;
+                            currentActivePauseStatus = null;
+                            refreshAgentData();
+                        }
+                    })
+                    .withFailureHandler(function() {
+                        hideGlobalLoader();
+                        if(btnElement) {
+                            btnElement.disabled = false;
+                            btnElement.classList.remove('cursor-wait');
+                            btnElement.innerHTML = `<i class="fa-solid fa-xmark mr-1"></i>Annuler`;
+                        }
+                        alert("Erreur serveur: Impossible d'annuler la pause.");
+                    })
+                    .cancelPause(id);
+            });
+        }
+
+        function updateDashCountdowns() {
+            if(document.getElementById('view-dashboard').classList.contains('hidden')) return;
+            document.querySelectorAll('.dash-countdown').forEach(el => {
+                const startMs = Number(el.dataset.unixstart);
+                if (isNaN(startMs) || startMs === 0) return;
+                const pauseType = el.dataset.pausetype;
+                const match = String(pauseType).match(/(\d+)/);
+                const durationMin = match ? parseInt(match[1]) : 5;
+                const endTime = startMs + (durationMin * 60 * 1000);
+                let diff = endTime - Date.now();
+                if (diff <= 0) {
+                    el.innerHTML = `<span class="text-red-500 font-bold"><i class="fa-solid fa-triangle-exclamation mr-1"></i> ${formatTime(-diff)}</span>`;
+                } else {
+                    el.innerHTML = `<span class="text-orange-500 font-bold"><i class="fa-solid fa-stopwatch mr-1"></i> ${formatTime(diff)}</span>`;
+                }
+            });
+        }
+
+        function updateManagerCountdowns() {
+            if(document.getElementById('view-manager').classList.contains('hidden')) return;
+            document.querySelectorAll('.mgr-countdown').forEach(el => {
+                const startMs = Number(el.dataset.unixstart);
+                if (isNaN(startMs) || startMs === 0) return; 
+                const pauseType = el.dataset.pausetype;
+                const match = String(pauseType).match(/(\d+)/);
+                const durationMin = match ? parseInt(match[1]) : 5;
+                const endTime = startMs + (durationMin * 60 * 1000);
+                let diff = endTime - Date.now();
+                if (diff <= 0) {
+                    el.innerHTML = `<span class="text-red-500 font-bold text-[9px] animate-pulse"><i class="fa-solid fa-triangle-exclamation mr-1"></i> ${formatTime(-diff)}</span>`;
+                } else {
+                    el.innerHTML = `<span class="text-blue-500 font-bold text-[9px]"><i class="fa-solid fa-stopwatch mr-1"></i> ${formatTime(diff)}</span>`;
+                }
+            });
+        }
+
+        function loadDashboardData(showSpinners = false, callback = null) {
+            if(showSpinners) {
+                document.getElementById('dash-pending-count').innerHTML = `<i class="fa-solid fa-spinner fa-spin text-slate-300 text-2xl"></i>`;
+                document.getElementById('dash-validated-count').innerHTML = `<i class="fa-solid fa-spinner fa-spin text-slate-300 text-2xl"></i>`;
+                document.getElementById('dash-inprogress-count').innerHTML = `<i class="fa-solid fa-spinner fa-spin text-slate-300 text-2xl"></i>`;
+                
+                document.getElementById('dashboard-pending-list').className = "space-y-1 text-sm text-slate-600 flex items-center justify-center py-4 text-slate-400 text-xs";
+                document.getElementById('dashboard-pending-list').innerHTML = `<i class="fa-solid fa-circle-notch fa-spin mr-2"></i> Chargement...`;
+                
+                document.getElementById('dashboard-validated-list').className = "space-y-1 text-sm text-slate-600 flex items-center justify-center py-4 text-slate-400 text-xs";
+                document.getElementById('dashboard-validated-list').innerHTML = `<i class="fa-solid fa-circle-notch fa-spin mr-2"></i> Chargement...`;
+                
+                document.getElementById('dashboard-inprogress-list').className = "space-y-1 text-sm text-slate-600 flex items-center justify-center py-4 text-slate-400 text-xs";
+                document.getElementById('dashboard-inprogress-list').innerHTML = `<i class="fa-solid fa-circle-notch fa-spin mr-2"></i> Chargement...`;
+            }
+
+            google.script.run
+                .withSuccessHandler(function(data) {
+                    if (!data || data.error || !data.pendingAgents) {
+                        console.error("Invalid Dashboard Data:", data ? data.error : data);
+                        const errHtml = `<div class="text-center text-red-400 text-xs py-4">Erreur de chargement</div>`;
+                        document.getElementById('dashboard-pending-list').innerHTML = errHtml;
+                        document.getElementById('dashboard-validated-list').innerHTML = errHtml;
+                        document.getElementById('dashboard-inprogress-list').innerHTML = errHtml;
+                        if (typeof callback === 'function') callback();
+                        return;
+                    }
+                    
+                    let actualValidated = [];
+                    let actualExpired = [];
+                    data.validatedAgents.forEach(a => {
+                        let valUnix = a.validationUnix ? Number(a.validationUnix) : 0;
+                        if (valUnix > 0 && (Date.now() - valUnix > 65 * 60 * 1000)) {
+                            actualExpired.push(a);
+                        } else {
+                            actualValidated.push(a);
+                        }
+                    });
+
+                    document.getElementById('dash-pending-count').textContent = data.pendingCount + actualExpired.length;
+                    document.getElementById('dash-validated-count').textContent = actualValidated.length;
+                    document.getElementById('dash-inprogress-count').textContent = data.inProgressCount;
+
+                    const pendingList = document.getElementById('dashboard-pending-list');
+                    pendingList.className = "space-y-1 text-sm text-slate-600";
+                    if(data.pendingAgents.length === 0 && actualExpired.length === 0) {
+                        pendingList.innerHTML = "<p class='text-slate-400 text-xs py-4 text-center'>Aucune demande en attente.</p>";
+                    } else {
+                        let pHtml = data.pendingAgents.map(a => `<div class="flex justify-between border-b border-orange-100 pb-1 text-xs"><span><i class="fa-solid fa-user text-orange-400 mr-2"></i>${cleanDisplayName(a.agentName)}</span><span class="font-semibold">${a.pauseType}</span></div>`).join('');
+                        if (actualExpired.length > 0) {
+                            pHtml += actualExpired.map(a => `<div class="flex justify-between border-b border-yellow-100 pb-1 text-xs bg-yellow-50"><span><i class="fa-solid fa-user text-orange-400 mr-2"></i>${cleanDisplayName(a.agentName)} <i class="fa-solid fa-bell text-yellow-500 text-[8px]"></i></span><span class="font-semibold">${a.pauseType}</span></div>`).join('');
+                        }
+                        pendingList.innerHTML = pHtml;
+                    }
+
+                    const validatedList = document.getElementById('dashboard-validated-list');
+                    validatedList.className = "space-y-1 text-sm text-slate-600";
+                    if(actualValidated.length === 0) {
+                        validatedList.innerHTML = "<p class='text-slate-400 text-xs py-4 text-center'>Aucune pause validée en attente.</p>";
+                    } else {
+                        validatedList.innerHTML = actualValidated.map(a => `<div class="flex justify-between border-b border-orange-100 pb-1 text-xs"><span><i class="fa-solid fa-user text-orange-400 mr-2"></i>${cleanDisplayName(a.agentName)}</span><span class="font-semibold">${a.pauseType}</span></div>`).join('');
+                    }
+
+                    const inProgressList = document.getElementById('dashboard-inprogress-list');
+                    inProgressList.className = "space-y-1 text-sm text-slate-600";
+                    if(data.inProgressAgents.length === 0) {
+                        inProgressList.innerHTML = "<p class='text-slate-400 text-xs py-4 text-center'>Aucune pause en cours.</p>";
+                    } else {
+                        inProgressList.innerHTML = data.inProgressAgents.map(a => `<div class="flex justify-between items-center border-b border-orange-100 pb-1 text-xs">
+                            <span><i class="fa-solid fa-user text-orange-400 mr-2"></i>${cleanDisplayName(a.agentName)}</span>
+                            <span class="dash-countdown font-mono" data-unixstart="${a.unixStart}" data-pausetype="${a.pauseType}">
+                                <i class="fa-solid fa-spinner fa-spin"></i>
+                            </span>
+                        </div>`).join('');
+                        updateDashCountdowns();
+                    }
+
+                    if (typeof callback === 'function') callback();
+                })
+                .withFailureHandler(function(err) {
+                    console.error("Erreur serveur Dashboard:", err);
+                    const errHtml = `<div class="text-center text-red-400 text-xs py-4">Erreur de chargement</div>`;
+                    document.getElementById('dashboard-pending-list').innerHTML = errHtml;
+                    document.getElementById('dashboard-validated-list').innerHTML = errHtml;
+                    document.getElementById('dashboard-inprogress-list').innerHTML = errHtml;
+                    if (typeof callback === 'function') callback();
+                })
+                .getDashboardData();
+        }
+
+        function manualRefreshDashboard(btnElement) {
+            if(btnElement.disabled) return;
+            showGlobalLoader();
+            const icon = btnElement.querySelector('i');
+            btnElement.disabled = true;
+            icon.classList.add('fa-spin');
+            
+            loadDashboardData(true, () => {
+                btnElement.disabled = false;
+                icon.classList.remove('fa-spin');
+                hideGlobalLoader();
+            });
+        }
+
+        function openManagerPinModal() {
+            document.getElementById('pin-modal').classList.remove('hidden');
+            document.getElementById('modal-content-form').classList.remove('hidden');
+            document.getElementById('modal-loading').classList.add('hidden');
+            document.getElementById('pin-input').value = '';
+            document.getElementById('pin-error').classList.add('hidden');
+            document.getElementById('pin-input').focus();
+        }
+
+        function closePinModal() {
+            document.getElementById('pin-modal').classList.add('hidden');
+        }
+
+        function handlePinKeydown(event) {
+            if (event.key === 'Enter') verifyPinWithAnimation();
+        }
+
+        function verifyPinWithAnimation(btnElement) {
+            showGlobalLoader();
+            const pin = document.getElementById('pin-input').value;
+            if(btnElement) {
+                btnElement.disabled = true;
+                btnElement.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i>`;
+            }
+            document.getElementById('modal-content-form').classList.add('hidden');
+            document.getElementById('modal-loading').classList.remove('hidden');
+            setTimeout(() => {
+                google.script.run
+                    .withSuccessHandler(function(isValid) {
+                        closePinModal();
+                        if(btnElement) {
+                            btnElement.disabled = false;
+                            btnElement.innerHTML = `Entrer`;
+                        }
+                        if (isValid) switchView('manager');
+                        else {
+                            openManagerPinModal();
+                            document.getElementById('pin-error').classList.remove('hidden');
+                            hideGlobalLoader(); 
+                        }
+                    })
+                    .withFailureHandler(function(err) {
+                        console.error("Erreur vérification PIN:", err);
+                        hideGlobalLoader();
+                        closePinModal();
+                        openManagerPinModal();
+                        document.getElementById('pin-error').classList.remove('hidden');
+                        document.getElementById('pin-error').textContent = "Erreur serveur lors de la vérification.";
+                    })
+                    .verifyManagerPin(pin);
+            }, 300);
+        }
+
+        function triggerRefreshManager(btnElement) {
+            showGlobalLoader();
+            const icon = document.getElementById('refresh-icon');
+            const loader = document.getElementById('manager-page-loader');
+            if(btnElement) btnElement.disabled = true;
+            icon.classList.add('fa-spin');
+            loader.classList.remove('opacity-0', 'pointer-events-none');
+            loader.classList.add('opacity-100');
+            loadManagerData(false, () => {
+                setTimeout(() => {
+                    icon.classList.remove('fa-spin');
+                    if(btnElement) btnElement.disabled = false;
+                    loader.classList.remove('opacity-100');
+                    loader.classList.add('opacity-0', 'pointer-events-none');
+                    hideGlobalLoader();
+                }, 300);
+            });
+        }
+
+        function autoRefreshManager() {
+            if(document.getElementById('view-manager').classList.contains('hidden')) return;
+            loadManagerData(true); 
+        }
+
+        function loadManagerData(silent = false, callback = null) {
+            if(!silent) {
+                document.getElementById('mgr-validated-list').innerHTML = `<div class="text-center text-slate-400 text-[10px] py-4"><i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Chargement...</div>`;
+                document.getElementById('mgr-inprogress-list').innerHTML = `<div class="text-center text-slate-400 text-[10px] py-4"><i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Chargement...</div>`;
+                document.getElementById('mgr-overtime-list').innerHTML = `<div class="text-center text-slate-400 text-[10px] py-2"><i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Chargement...</div>`;
+                document.getElementById('mgr-available-list').innerHTML = `<div class="text-center text-slate-400 text-[10px] py-2 col-span-2 md:col-span-3"><i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Chargement...</div>`;
+                document.getElementById('manager-table-body').innerHTML = `<tr><td colspan="3" class="p-4 text-center text-slate-400 text-[10px]"><i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Chargement...</td></tr>`;
+                document.getElementById('manager-history-body').innerHTML = `<tr><td colspan="3" class="p-4 text-center text-slate-400 text-[10px]"><i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Chargement...</td></tr>`;
+            }
+
+            google.script.run
+                .withSuccessHandler(function(res) {
+                    if (!res || res.error || !res.overview || !res.validated || !res.pending || !res.history) {
+                        console.error("Invalid Manager Data received:", res ? res.error : res);
+                        const errHtml = `<div class="text-center text-red-400 text-[10px] py-4">Erreur de chargement</div>`;
+                        document.getElementById('mgr-validated-list').innerHTML = errHtml;
+                        document.getElementById('mgr-inprogress-list').innerHTML = errHtml;
+                        document.getElementById('mgr-overtime-list').innerHTML = `<div class="text-center text-red-400 text-[10px] py-2">Erreur</div>`;
+                        document.getElementById('mgr-available-list').innerHTML = `<div class="text-center text-red-400 text-[10px] py-2 col-span-2 md:col-span-3">Erreur</div>`;
+                        document.getElementById('manager-table-body').innerHTML = `<tr><td colspan="3" class="p-4 text-center text-red-400 text-[10px]">Erreur de chargement</td></tr>`;
+                        document.getElementById('manager-history-body').innerHTML = `<tr><td colspan="3" class="p-4 text-center text-red-400 text-[10px]">Erreur de chargement</td></tr>`;
+                        
+                        if (typeof callback === 'function') callback();
+                        return;
+                    }
+                    
+                    renderFreezeState(res.freezeState);
+                    
+                    let validItems = [];
+                    let expiredItems = [];
+                    res.validated.forEach(a => {
+                        let valUnix = a.validationUnix ? Number(a.validationUnix) : 0;
+                        if (valUnix > 0 && (Date.now() - valUnix > 65 * 60 * 1000)) {
+                            expiredItems.push(a);
+                        } else {
+                            validItems.push(a);
+                        }
+                    });
+
+                    const validatedList = document.getElementById('mgr-validated-list');
+                    const inprogressList = document.getElementById('mgr-inprogress-list');
+                    const overtimeList = document.getElementById('mgr-overtime-list');
+                    const availableList = document.getElementById('mgr-available-list');
+                    
+                    let htmlValidated = '', htmlInprogress = '', htmlOvertime = '', htmlAvailable = '';
+                    
+                    document.getElementById('mgr-validated-count').innerText = validItems.length;
+                    if(validItems.length === 0) htmlValidated = `<div class="text-center text-slate-400 text-[10px] py-4">Aucune.</div>`;
+                    validItems.forEach(a => {
+                        htmlValidated += `
+                            <div class="bg-green-50 rounded-lg p-1.5 flex items-center justify-between border border-green-100">
+                                <div class="flex items-center gap-1.5 overflow-hidden">
+                                    <span class="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse flex-shrink-0"></span>
+                                    <span class="font-bold text-slate-800 text-[10px] truncate" title="${cleanDisplayName(a.agentName)}">${cleanDisplayName(a.agentName)}</span>
+                                </div>
+                                <div class="flex items-center gap-1">
+                                    <div class="text-[9px] text-slate-500 font-semibold whitespace-nowrap">${a.pauseType}</div>
+                                    <button onclick="undoValidation('${a.id}', this)" class="w-5 h-5 flex items-center justify-center bg-yellow-500 hover:bg-yellow-600 text-white font-bold rounded shadow-sm transition duration-150 active:scale-90" title="Dévalider">
+                                        <i class="fa-solid fa-rotate-left text-[9px]"></i>
+                                    </button>
+                                </div>
+                            </div>
+                        `;
+                    });
+                    validatedList.innerHTML = htmlValidated;
+
+                    if (res.overview.length === 0) {
+                        htmlAvailable = `<div class="text-center text-slate-400 text-[10px] py-2 col-span-2 md:col-span-3">Aucune activité.</div>`;
+                    } else {
+                        const groups = { 'EN COURS': [], 'Disponible': [], 'Dépassement': [] };
+                        res.overview.forEach(agent => {
+                            if (agent.currentStatus === 'Disponible' && agent.overtimeMs > 0) {
+                                groups['Dépassement'].push(agent);
+                            } else if (agent.currentStatus === 'EN COURS') {
+                                groups['EN COURS'].push(agent);
+                            } else if (agent.currentStatus === 'Disponible') {
+                                groups['Disponible'].push(agent);
+                            }
+                        });
+
+                        document.getElementById('mgr-inprogress-count').innerText = groups['EN COURS'].length;
+                        if(groups['EN COURS'].length === 0) htmlInprogress = `<div class="text-center text-slate-400 text-[10px] py-4">Aucune.</div>`;
+                        groups['EN COURS'].forEach(a => {
+                            let timerHtml = '';
+                            const startMs = Number(a.currentUnixStart);
+                            if (!isNaN(startMs) && startMs > 0) {
+                                const match = String(a.currentPauseType).match(/(\d+)/);
+                                const durationMin = match ? parseInt(match[1]) : 5;
+                                const endTime = startMs + (durationMin * 60 * 1000);
+                                let diff = endTime - Date.now();
+                                if (diff <= 0) {
+                                    timerHtml = `<span class="text-red-500 font-bold text-[9px] animate-pulse"><i class="fa-solid fa-triangle-exclamation mr-1"></i> ${formatTime(-diff)}</span>`;
+                                } else {
+                                    timerHtml = `<span class="text-blue-500 font-bold text-[9px]"><i class="fa-solid fa-stopwatch mr-1"></i> ${formatTime(diff)}</span>`;
+                                }
+                            } else {
+                                timerHtml = `<i class="fa-solid fa-spinner fa-spin"></i>`;
+                            }
+                            htmlInprogress += `
+                                <div class="bg-blue-50 rounded-lg p-1.5 flex flex-col border border-blue-100">
+                                    <div class="flex items-center justify-between w-full">
+                                        <div class="flex items-center gap-1.5 overflow-hidden">
+                                            <span class="w-1.5 h-1.5 rounded-full ${a.isOnline ? 'bg-green-500 animate-pulse' : 'bg-slate-300'} flex-shrink-0"></span>
+                                            <span class="font-bold text-slate-800 text-[10px] truncate" title="${cleanDisplayName(a.name)}">${cleanDisplayName(a.name)}</span>
+                                        </div>
+                                        <button onclick="forceEndPause('${a.currentReqId}', this)" class="w-5 h-5 flex items-center justify-center bg-red-500 hover:bg-red-600 text-white font-bold rounded shadow-sm transition duration-150 active:scale-90" title="Forcer l'arrêt">
+                                            <i class="fa-solid fa-stop text-[9px]"></i>
+                                        </button>
+                                    </div>
+                                    <div class="flex items-center justify-between text-[9px] text-slate-500 mt-1 w-full">
+                                        <span class="truncate" title="${a.currentPauseType}">${a.currentPauseType}</span>
+                                        <span class="mgr-countdown font-mono whitespace-nowrap ml-2">${timerHtml}</span>
+                                    </div>
+                                </div>
+                            `;
+                        });
+
+                        document.getElementById('mgr-overtime-count').innerText = groups['Dépassement'].length;
+                        if(groups['Dépassement'].length === 0) htmlOvertime = `<div class="text-center text-slate-400 text-[10px] py-2">Aucun dépassement.</div>`;
+                        groups['Dépassement'].forEach(a => {
+                            htmlOvertime += `
+                                <div class="bg-red-50 rounded-lg p-1.5 flex flex-col border border-red-100">
+                                    <div class="flex items-center gap-1.5 w-full">
+                                        <span class="w-1.5 h-1.5 rounded-full ${a.isOnline ? 'bg-green-500 animate-pulse' : 'bg-slate-300'} flex-shrink-0"></span>
+                                        <span class="font-bold text-slate-800 text-[10px] truncate" title="${cleanDisplayName(a.name)}">${cleanDisplayName(a.name)}</span>
+                                    </div>
+                                    <div class="text-red-600 font-bold font-mono text-[9px] mt-1 text-right w-full">+${formatTime(a.overtimeMs)}</div>
+                                </div>
+                            `;
+                        });
+
+                        document.getElementById('mgr-available-count').innerText = groups['Disponible'].length;
+                        if(groups['Disponible'].length === 0) htmlAvailable = `<div class="text-center text-slate-400 text-[10px] py-2 col-span-2 md:col-span-3">Aucun.</div>`;
+                        groups['Disponible'].forEach(a => {
+                            htmlAvailable += `
+                                <div class="bg-slate-50 rounded-lg p-1.5 flex flex-col border border-slate-100">
+                                    <div class="flex items-center gap-1.5 w-full">
+                                        <span class="w-1.5 h-1.5 rounded-full ${a.isOnline ? 'bg-green-500 animate-pulse' : 'bg-slate-300'} flex-shrink-0"></span>
+                                        <span class="font-semibold text-slate-700 text-[10px] truncate" title="${cleanDisplayName(a.name)}">${cleanDisplayName(a.name)}</span>
+                                    </div>
+                                    <div class="flex items-center justify-between mt-1 text-[9px] text-slate-500 w-full">
+                                        <span>${a.pauseCount} pause(s)</span>
+                                        <span class="font-mono font-bold text-slate-700">${formatTime(a.totalTakenMs)}</span>
+                                    </div>
+                                </div>
+                            `;
+                        });
+                    }
+                    
+                    inprogressList.innerHTML = htmlInprogress;
+                    overtimeList.innerHTML = htmlOvertime;
+                    availableList.innerHTML = htmlAvailable;
+
+                    const tbody = document.getElementById('manager-table-body');
+                    if (res.pending.length === 0 && expiredItems.length === 0) {
+                        tbody.innerHTML = `<tr><td colspan="3" class="p-6 text-center text-slate-400 text-[10px]">Aucune demande.</td></tr>`;
+                    } else {
+                        let html = '';
+                        res.pending.forEach(req => {
+                            let statusBadge = '';
+                            if (req.agentStatus === 'Mail-Phone') {
+                                statusBadge = `<span class="bg-pink-200 text-pink-800 text-[8px] font-bold px-1 py-0.5 rounded-full">Mail-Phone</span>`;
+                            } else if (req.agentStatus === 'Manager') {
+                                statusBadge = `<span class="bg-orange-200 text-orange-800 text-[8px] font-bold px-1 py-0.5 rounded-full">Mgr</span>`;
+                            } else {
+                                statusBadge = `<span class="bg-purple-200 text-purple-800 text-[8px] font-bold px-1 py-0.5 rounded-full">Chat</span>`;
+                            }
+                            let expiredBell = req.expired ? `<i class="fa-solid fa-bell text-yellow-500 text-[9px] ml-1" title="Pause expirée (non prise à temps)"></i>` : '';
+
+                            html += `
+                                <tr class="border-b border-orange-100 hover:bg-orange-50 text-[10px]">
+                                    <td class="p-1.5 font-mono text-slate-600 whitespace-nowrap">${req.timestamp}</td>
+                                    <td class="p-1.5 font-semibold text-slate-800">
+                                        <div class="flex items-center gap-1">
+                                            ${cleanDisplayName(req.agentName)}
+                                            ${statusBadge}
+                                            ${expiredBell}
+                                        </div>
+                                        <div class="text-[9px] font-normal text-slate-500">${req.pauseType}</div>
+                                    </td>
+                                    <td class="p-1.5 text-right">
+                                        <div class="flex justify-end gap-1">
+                                            <button onclick="approveRequest('${req.id}', '${req.pauseType}', '${req.agentName}', this)" class="px-1.5 py-0.5 bg-green-600 hover:bg-green-700 text-white font-bold text-[9px] rounded shadow-sm transition duration-150 active:scale-90 disabled:opacity-50 disabled:cursor-wait">
+                                                <i class="fa-solid fa-check"></i>
+                                            </button>
+                                            <button onclick="deleteRequest('${req.id}', this)" class="px-1.5 py-0.5 bg-red-600 hover:bg-red-700 text-white font-bold text-[9px] rounded shadow-sm transition duration-150 active:scale-90 disabled:opacity-50 disabled:cursor-wait">
+                                                <i class="fa-solid fa-times"></i>
+                                            </button>
+                                        </div>
+                                    </td>
+                                </tr>`;
+                        });
+                        
+                        expiredItems.forEach(req => {
+                            let statusBadge = '';
+                            if (req.agentStatus === 'Mail-Phone') {
+                                statusBadge = `<span class="bg-pink-200 text-pink-800 text-[8px] font-bold px-1 py-0.5 rounded-full">Mail-Phone</span>`;
+                            } else if (req.agentStatus === 'Manager') {
+                                statusBadge = `<span class="bg-orange-200 text-orange-800 text-[8px] font-bold px-1 py-0.5 rounded-full">Mgr</span>`;
+                            } else {
+                                statusBadge = `<span class="bg-purple-200 text-purple-800 text-[8px] font-bold px-1 py-0.5 rounded-full">Chat</span>`;
+                            }
+                            
+                            html += `
+                                <tr class="border-b border-yellow-100 hover:bg-yellow-50 text-[10px] bg-yellow-50">
+                                    <td class="p-1.5 font-mono text-slate-600 whitespace-nowrap">${req.timestamp}</td>
+                                    <td class="p-1.5 font-semibold text-slate-800">
+                                        <div class="flex items-center gap-1">
+                                            ${cleanDisplayName(req.agentName)}
+                                            ${statusBadge}
+                                            <i class="fa-solid fa-bell text-yellow-500 text-[9px] ml-1" title="Pause expirée (non prise à temps)"></i>
+                                        </div>
+                                        <div class="text-[9px] font-normal text-slate-500">${req.pauseType}</div>
+                                    </td>
+                                    <td class="p-1.5 text-right">
+                                        <div class="flex justify-end gap-1">
+                                            <button onclick="approveRequest('${req.id}', '${req.pauseType}', '${req.agentName}', this)" class="px-1.5 py-0.5 bg-green-600 hover:bg-green-700 text-white font-bold text-[9px] rounded shadow-sm transition duration-150 active:scale-90 disabled:opacity-50 disabled:cursor-wait">
+                                                <i class="fa-solid fa-check"></i>
+                                            </button>
+                                            <button onclick="deleteRequest('${req.id}', this)" class="px-1.5 py-0.5 bg-red-600 hover:bg-red-700 text-white font-bold text-[9px] rounded shadow-sm transition duration-150 active:scale-90 disabled:opacity-50 disabled:cursor-wait">
+                                                <i class="fa-solid fa-times"></i>
+                                            </button>
+                                        </div>
+                                    </td>
+                                </tr>`;
+                        });
+                        
+                        tbody.innerHTML = html;
+                    }
+
+                    const tHistory = document.getElementById('manager-history-body');
+                    if (res.history.length === 0) {
+                        tHistory.innerHTML = `<tr><td colspan="3" class="p-6 text-center text-slate-400 text-[10px]">Aucun historique.</td></tr>`;
+                    } else {
+                        let histHtml = '';
+                        res.history.forEach(req => {
+                            histHtml += `
+                                <tr class="border-b border-orange-100 hover:bg-orange-50 text-[10px]">
+                                    <td class="p-1.5 font-mono text-slate-600 whitespace-nowrap">${req.timestamp}</td>
+                                    <td class="p-1.5 font-semibold text-slate-800">${cleanDisplayName(req.agentName)}</td>
+                                    <td class="p-1.5 text-slate-700">${req.pauseType}</td>
+                                </tr>`;
+                        });
+                        tHistory.innerHTML = histHtml;
+                    }
+                    
+                    if (typeof callback === 'function') callback();
+                })
+                .withFailureHandler(function(err) {
+                    console.error("Erreur serveur getManagerData:", err);
+                    const errHtml = `<div class="text-center text-red-400 text-[10px] py-4">Erreur de chargement</div>`;
+                    document.getElementById('mgr-validated-list').innerHTML = errHtml;
+                    document.getElementById('mgr-inprogress-list').innerHTML = errHtml;
+                    document.getElementById('mgr-overtime-list').innerHTML = `<div class="text-center text-red-400 text-[10px] py-2">Erreur</div>`;
+                    document.getElementById('mgr-available-list').innerHTML = `<div class="text-center text-red-400 text-[10px] py-2 col-span-2 md:col-span-3">Erreur</div>`;
+                    document.getElementById('manager-table-body').innerHTML = `<tr><td colspan="3" class="p-4 text-center text-red-400 text-[10px]">Erreur de chargement</td></tr>`;
+                    document.getElementById('manager-history-body').innerHTML = `<tr><td colspan="3" class="p-4 text-center text-red-400 text-[10px]">Erreur de chargement</td></tr>`;
+                    if (typeof callback === 'function') callback();
+                })
+                .getManagerData();
+        }
+
+        // ── GEL DES PAUSES ──
+        function renderFreezeState(fz) {
+            if (!fz) return;
+            const chatBtn = document.getElementById('freeze-chat-btn');
+            const chatSt = document.getElementById('freeze-chat-status');
+            if (fz.chat) {
+                chatBtn.className = "px-3 py-1.5 rounded-lg font-bold text-xs transition flex items-center gap-1.5 border border-rose-500/50 bg-rose-500/20 text-rose-700 active:scale-90 disabled:opacity-50 disabled:cursor-wait";
+                chatSt.textContent = 'Gelé';
+                chatSt.className = 'px-1.5 py-0.5 rounded-md text-[9px] bg-rose-500/40 text-rose-700 border border-rose-400/30';
+            } else {
+                chatBtn.className = "px-3 py-1.5 rounded-lg font-bold text-xs transition flex items-center gap-1.5 border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 active:scale-90 disabled:opacity-50 disabled:cursor-wait";
+                chatSt.textContent = 'Actif';
+                chatSt.className = 'px-1.5 py-0.5 rounded-md text-[9px] bg-emerald-500/30 text-emerald-700 border border-emerald-400/30';
+            }
+            const mailBtn = document.getElementById('freeze-mail-btn');
+            const mailSt = document.getElementById('freeze-mail-status');
+            if (fz.mailPhone) {
+                mailBtn.className = "px-3 py-1.5 rounded-lg font-bold text-xs transition flex items-center gap-1.5 border border-rose-500/50 bg-rose-500/20 text-rose-700 active:scale-90 disabled:opacity-50 disabled:cursor-wait";
+                mailSt.textContent = 'Gelé';
+                mailSt.className = 'px-1.5 py-0.5 rounded-md text-[9px] bg-rose-500/40 text-rose-700 border border-rose-400/30';
+            } else {
+                mailBtn.className = "px-3 py-1.5 rounded-lg font-bold text-xs transition flex items-center gap-1.5 border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 active:scale-90 disabled:opacity-50 disabled:cursor-wait";
+                mailSt.textContent = 'Actif';
+                mailSt.className = 'px-1.5 py-0.5 rounded-md text-[9px] bg-emerald-500/30 text-emerald-700 border border-emerald-400/30';
+            }
+        }
+
+        function toggleFreeze(channel) {
+            google.script.run
+                .withSuccessHandler(function(res) {
+                    if (res && res.success && res.state) {
+                        renderFreezeState(res.state);
+                    }
+                })
+                .withFailureHandler(function(err) {
+                    alert("Erreur lors du basculement du gel: " + err.message);
+                })
+                .togglePauseFreeze(channel);
+        }
+
+        function approveRequest(id, pauseType, agentName, btnElement) {
+            showGlobalLoader();
+            const originalHtml = btnElement.innerHTML;
+            btnElement.disabled = true;
+            btnElement.className = "px-1.5 py-0.5 bg-green-400 text-white font-bold text-[9px] rounded shadow-sm cursor-not-allowed";
+            btnElement.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i>`;
+            google.script.run
+                .withSuccessHandler(function(res) {
+                    hideGlobalLoader();
+                    if (res && res.success) {
+                        loadManagerData();
+                    } else {
+                        btnElement.disabled = false;
+                        btnElement.className = "px-1.5 py-0.5 bg-green-600 hover:bg-green-700 text-white font-bold text-[9px] rounded shadow-sm transition duration-150 active:scale-90";
+                        btnElement.innerHTML = originalHtml;
+                        if (res && res.message) alert(res.message);
+                        else alert("Validation impossible.");
+                        loadManagerData();
+                    }
+                })
+                .withFailureHandler(function() {
+                    hideGlobalLoader();
+                    btnElement.disabled = false;
+                    btnElement.className = "px-1.5 py-0.5 bg-green-600 hover:bg-green-700 text-white font-bold text-[9px] rounded shadow-sm transition duration-150 active:scale-90";
+                    btnElement.innerHTML = originalHtml;
+                    alert("Erreur serveur lors de la validation.");
+                })
+                .validatePauseRequest(id, pauseType, agentName);
+        }
+
+        function deleteRequest(id, btnElement) {
+            showConfirmModal("Supprimer la demande", "Êtes-vous sûr de vouloir supprimer cette demande ?", function() {
+                showGlobalLoader();
+                const originalHtml = btnElement.innerHTML;
+                btnElement.disabled = true;
+                btnElement.className = "px-1.5 py-0.5 bg-red-400 text-white font-bold text-[9px] rounded shadow-sm cursor-not-allowed";
+                btnElement.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i>`;
+                google.script.run
+                    .withSuccessHandler(function() { 
+                        hideGlobalLoader();
+                        loadManagerData(); 
+                    })
+                    .withFailureHandler(function() {
+                        hideGlobalLoader();
+                        btnElement.disabled = false;
+                        btnElement.className = "px-1.5 py-0.5 bg-red-600 hover:bg-red-700 text-white font-bold text-[9px] rounded shadow-sm transition duration-150 active:scale-90";
+                        btnElement.innerHTML = originalHtml;
+                        alert("Erreur serveur lors de la suppression.");
+                    })
+                    .deletePauseRequest(id);
+            });
+        }
+
+        function undoValidation(id, btnElement) {
+            showConfirmModal("Dévalider la pause", "Remettre cette pause en attente de validation ?", function() {
+                showGlobalLoader();
+                btnElement.disabled = true;
+                btnElement.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i>`;
+                google.script.run
+                    .withSuccessHandler(function() { 
+                        hideGlobalLoader();
+                        loadManagerData(); 
+                    })
+                    .withFailureHandler(function() { 
+                        hideGlobalLoader();
+                        btnElement.disabled = false; 
+                        btnElement.innerHTML = `<i class="fa-solid fa-rotate-left text-[9px]"></i>`;
+                        alert("Erreur serveur lors de la dévalidation.");
+                    })
+                    .undoValidation(id);
+            });
+        }
+
+        function forceEndPause(id, btnElement) {
+            showConfirmModal("Forcer l'arrêt de la pause", "Mettre fin à cette pause immédiatement ?", function() {
+                showGlobalLoader();
+                btnElement.disabled = true;
+                btnElement.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i>`;
+                google.script.run
+                    .withSuccessHandler(function() { 
+                        hideGlobalLoader();
+                        loadManagerData(); 
+                    })
+                    .withFailureHandler(function() { 
+                        hideGlobalLoader();
+                        btnElement.disabled = false; 
+                        btnElement.innerHTML = `<i class="fa-solid fa-stop text-[9px]"></i>`;
+                        alert("Erreur serveur lors de l'arrêt forcé.");
+                    })
+                    .forceEndPause(id);
+            });
+        }
+
+        function submitPause(pauseType, btnElement) { 
+            if(btnElement) {
+                const originalHtml = btnElement.innerHTML;
+                btnElement.disabled = true;
+                btnElement.classList.add('cursor-wait');
+                btnElement.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> ${pauseType}`;
+                sendPauseRequest(pauseType, btnElement, originalHtml); 
+            } else {
+                sendPauseRequest(pauseType); 
+            }
+        }
+
+        function submitCustomPause(btnElement) {
+            const input = document.getElementById('custom-pause');
+            const val = input.value.trim();
+            if(!val) return;
+            const formatted = val.toLowerCase().startsWith('pause') ? val : 'Pause ' + val;
+            if(btnElement) {
+                const originalHtml = btnElement.innerHTML;
+                btnElement.disabled = true;
+                btnElement.classList.add('cursor-wait');
+                btnElement.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i>`;
+                sendPauseRequest(formatted, btnElement, originalHtml);
+            } else {
+                sendPauseRequest(formatted);
+            }
+            input.value = '';
+        }
+
+        function sendPauseRequest(pauseType, btnElement = null, originalHtml = null) {
+            showGlobalLoader();
+            const feedback = document.getElementById('agent-feedback');
+            feedback.className = "mt-4 p-3 rounded-xl text-sm text-center bg-orange-100 text-orange-800 border border-orange-200 flex items-center justify-center space-x-2";
+            feedback.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i><span>Transmission de la demande...</span>`;
+            feedback.classList.remove('hidden');
+            google.script.run
+                .withSuccessHandler(function(res) {
+                    hideGlobalLoader();
+                    if (res && res.success) {
+                        feedback.className = "mt-4 p-3 rounded-xl text-sm text-center bg-green-100 text-green-800 border border-green-200";
+                        feedback.textContent = "Demande transmise avec succès !";
+                    } else {
+                        feedback.className = "mt-4 p-3 rounded-xl text-sm text-center bg-red-100 text-red-700 border border-red-200";
+                        feedback.textContent = (res && res.message) ? res.message : "Demande refusée.";
+                    }
+                    if(btnElement) {
+                        btnElement.disabled = false;
+                        btnElement.classList.remove('cursor-wait');
+                        btnElement.innerHTML = originalHtml;
+                    }
+                    refreshAgentData();
+                })
+                .withFailureHandler(function() {
+                    hideGlobalLoader();
+                    feedback.className = "mt-4 p-3 rounded-xl text-sm text-center bg-red-100 text-red-700 border border-red-200";
+                    feedback.textContent = "Erreur lors de l'envoi de la demande.";
+                    if(btnElement) {
+                        btnElement.disabled = false;
+                        btnElement.classList.remove('cursor-wait');
+                        btnElement.innerHTML = originalHtml;
+                    }
+                })
+                .requestPause(pauseType);
+        }
+
+        function refreshAgentData() {
+            const statusToggle = document.getElementById('status-toggle');
+            const viewManager = document.getElementById('view-manager');
+            const viewDashboard = document.getElementById('view-dashboard');
+
+            if (!viewManager.classList.contains('hidden')) {
+                statusToggle.classList.add('hidden');
+                return;
+            }
+            if (!viewDashboard.classList.contains('hidden')) {
+                statusToggle.classList.add('hidden');
+                loadDashboardData(false); 
+                return;
+            }
+
+            statusToggle.classList.remove('hidden');
+
+            google.script.run
+                .withSuccessHandler(function(data) {
+                    if (!data || data.error || !data.history) {
+                        console.error("Invalid Agent Data:", data ? data.error : data);
+                        const historyContainer = document.getElementById('agent-history');
+                        historyContainer.innerHTML = `<p class='text-red-400 text-xs py-4 text-center'>Erreur de chargement de l'historique.</p>`;
+                        return;
+                    }
+                    const userBadge = document.getElementById('connected-user');
+                    userBadge.className = "w-full max-w-[200px] text-xs font-semibold bg-white text-orange-700 px-3 py-2 rounded-xl border border-orange-200 flex items-center justify-center gap-1.5 shadow-sm overflow-hidden whitespace-nowrap";
+                    userBadge.textContent = "Connecté : " + cleanDisplayName(data.agentName);
+
+                    if (!statusToggle.disabled && !statusToggleCooldown) {
+                        let status = data.agentStatus || 'Chat';
+                        applyStatusVisuals(status);
+                    }
+
+                    updateDailySummary(data);
+                    
+                    let activePause = data.activePause;
+                    if (!activePause && data.history && data.history.length > 0) {
+                        const latest = data.history[0]; 
+                        if (latest.status === "EN ATTENTE") {
+                            activePause = latest;
+                        }
+                    }
+                    updateActivePausePanel(activePause);
+
+                    const requestPauseBox = document.getElementById('request-pause-box');
+                    let isPauseActive = activePause && (activePause.status === 'EN ATTENTE' || activePause.status === 'VALIDÉ' || activePause.status === 'EN COURS');
+                    if (isPauseActive) {
+                        requestPauseBox.classList.add('hidden');
+                    } else {
+                        requestPauseBox.classList.remove('hidden');
+                    }
+
+                    const historyContainer = document.getElementById('agent-history');
+                    if (data.history.length === 0) {
+                        historyContainer.innerHTML = "<p class='text-slate-400 text-xs py-4 text-center'>Aucune demande récente.</p>";
+                    } else {
+                        let html = '<ul class="divide-y divide-orange-100">';
+                        data.history.forEach(item => {
+                            let badgeColor = 'bg-orange-100 text-orange-800';
+                            if (item.status === 'VALIDÉ') badgeColor = 'bg-green-100 text-green-800';
+                            else if (item.status === 'TERMINÉ') badgeColor = 'bg-slate-100 text-slate-600';
+                            else if (item.status === 'ANNULÉ') badgeColor = 'bg-red-100 text-red-700';
+                            
+                            html += `<li class="py-2 flex justify-between items-center text-xs">
+                                <div><span class="font-semibold">${item.pauseType}</span> <span class="text-slate-400">(${item.timestamp})</span></div>
+                                <span class="px-2 py-0.5 rounded-full font-bold ${badgeColor}">${item.status}</span>
+                            </li>`;
+                        });
+                        historyContainer.innerHTML = html + '</ul>';
+                    }
+                })
+                .withFailureHandler(function(err) {
+                    console.error("Erreur serveur Agent Data:", err);
+                    const userBadge = document.getElementById('connected-user');
+                    userBadge.textContent = "Erreur de connexion...";
+                    const historyContainer = document.getElementById('agent-history');
+                    historyContainer.innerHTML = `<p class='text-red-400 text-xs py-4 text-center'>Erreur de chargement de l'historique.</p>`;
+                })
+                .getAgentRequests();
+            loadPublicQueue();
+        }
+
+        function loadPublicQueue() {
+            google.script.run
+                .withSuccessHandler(function(requests) {
+                    if (!requests) return;
+                    const queueContainer = document.getElementById('public-queue');
+                    if (requests.length === 0) {
+                        queueContainer.innerHTML = "<p class='text-slate-400 text-xs py-4 text-center'>Aucune pause en attente actuellement.</p>";
+                        return;
+                    }
+                    let html = '<ul class="divide-y divide-orange-100">';
+                    requests.forEach(req => {
+                        html += `<li class="py-2 flex justify-between items-center text-xs">
+                            <div><span class="font-semibold text-slate-700">${cleanDisplayName(req.agentName)}</span> : ${req.pauseType}</div>
+                            <span class="text-slate-400">${req.timestamp}</span>
+                        </li>`;
+                    });
+                    queueContainer.innerHTML = html + '</ul>';
+                })
+                .getAllPendingRequests();
+        }
+
+        function manualRefreshQueue(btn) {
+            showGlobalLoader();
+            const icon = btn.querySelector('i');
+            btn.disabled = true;
+            icon.classList.add('fa-spin');
+            google.script.run
+                .withSuccessHandler(function(requests) {
+                    hideGlobalLoader();
+                    btn.disabled = false;
+                    icon.classList.remove('fa-spin');
+                    loadPublicQueue();
+                })
+                .withFailureHandler(function() {
+                    hideGlobalLoader();
+                    btn.disabled = false;
+                    icon.classList.remove('fa-spin');
+                    alert("Erreur lors du rafraîchissement de la file.");
+                })
+                .getAllPendingRequests();
+        }
+    </script>
+</body>
+</html>

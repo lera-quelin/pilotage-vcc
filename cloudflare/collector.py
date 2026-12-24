@@ -30,7 +30,7 @@ WS_WAKE: asyncio.Event = asyncio.Event()   # réveil instantané des commandes v
 PUSH_KEY = os.environ.get("PUSH_API_KEY") or ""
 TICK_INTERVAL = float(os.environ.get("TICK_INTERVAL", "1"))
 MAX_RUNTIME_S = int(os.environ.get("MAX_RUNTIME_S", "17400"))
-COLLECT_WINDOW_PARIS = os.environ.get("COLLECT_WINDOW_PARIS", "08:00-24:00")   # ⏰ fenêtre de collecte, heure de Paris (le collector démarre ≥ début et s'arrête à la fin ; « 24:00 » = minuit)
+COLLECT_WINDOW_PARIS = os.environ.get("COLLECT_WINDOW_PARIS", "06:00-22:00")   # ⏰ fenêtre de collecte, heure de Paris (le collector démarre ≥ début et s'arrête à la fin)
 
 def _collect_window_paris() -> tuple:
     """Bornes (début, fin) de la fenêtre de collecte en heure de Paris.
@@ -41,14 +41,10 @@ def _collect_window_paris() -> tuple:
         h1, m1 = (int(x) for x in a.split(":"))
         h2, m2 = (int(x) for x in b.split(":"))
     except Exception:
-        h1, m1, h2, m2 = 8, 0, 24, 0
+        h1, m1, h2, m2 = 6, 0, 22, 0
     n = datetime.now(PARIS_TZ)
-    day0 = n.replace(hour=0, minute=0, second=0, microsecond=0)
-    start = day0 + timedelta(hours=h1, minutes=m1)
-    end = day0 + timedelta(hours=h2, minutes=m2)       # « 24:00 » = minuit de la nuit suivante
-    if end <= start:                                   # « 00:00 » comme fin = minuit suivant (avant : fenêtre vide, jamais de collecte)
-        end += timedelta(days=1)
-    return (start, end)
+    return (n.replace(hour=h1, minute=m1, second=0, microsecond=0),
+            n.replace(hour=h2, minute=m2, second=0, microsecond=0))
 # 🔥 Temps réel : push quasi à chaque tick (limite KV ignorée volontairement)
 PUSH_INTERVAL = float(os.environ.get("PUSH_INTERVAL", "2"))
 # Identité unique de ce processus collector : le DO détecte ainsi deux instances

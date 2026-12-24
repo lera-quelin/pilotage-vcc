@@ -1,0 +1,16 @@
+{
+  "name": "gestion-de-pause",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Gestion des pauses agents (centre d'appels Auchan VCC) — backend Node.js autonome, portage de Code.gs (Apps Script) sans dépendance Google",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^4.19.2"
+  }
+}
