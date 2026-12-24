@@ -528,8 +528,11 @@
     currentActivePauseStatus: null,
     currentActivePauseValidationUnix: null,
     currentActivePauseExpired: false,
+    currentActivePausePendingId: '',
+    currentActivePauseSource: '',
     currentCountdownStartMs: 0,
     currentCountdownSource: '',
+    currentCountdownLiveOnly: false,
     dailyQuota: { baseTakenMs: 0, limitMs: DAILY_LIMIT_MS, liveStartMs: 0, isLiveCoffee: false, fetchedAt: 0 },
     audioCtx: null,
     beepInterval: null,
@@ -1060,7 +1063,7 @@
   };
 
   /* ─── Active Pause Countdown (source Vonage live, même flux que Dash Agent) ─── */
-  function startCountdown(startMsInput, pauseTypeStr, source = 'local') {
+  function startCountdown(startMsInput, pauseTypeStr, source = 'local', isLiveOnly = false) {
     clearInterval(STATE.countdownInterval);
     stopBeep();
     const startMs = Number(startMsInput);
@@ -1071,18 +1074,27 @@
     }
     STATE.currentCountdownStartMs = startMs;
     STATE.currentCountdownSource = source;
+    STATE.currentCountdownLiveOnly = Boolean(isLiveOnly);
     const match = String(pauseTypeStr).match(/(\d+)/);
-    const durationMin = match ? parseInt(match[1], 10) : 5;
+    const hasExplicitDur = Boolean(match);
+    const durationMin = hasExplicitDur ? parseInt(match[1], 10) : 5;
     const endTime = startMs + durationMin * 60 * 1000;
+    const useElapsedOnly = Boolean(isLiveOnly && !hasExplicitDur);
 
     const tick = () => {
       const now = Date.now() + STATE.serverOffsetMs;
+      const timerEl = $('countdown-timer-line') || display;
+      if (useElapsedOnly) {
+        const elapsed = Math.max(0, now - startMs);
+        timerEl.innerHTML = '<div class="text-purple-600"><i class="fa-solid fa-stopwatch mr-2"></i> Temps en pause (' + esc(pauseTypeStr || 'Vonage') + ') : ' + formatTime(elapsed) + '</div>';
+        return;
+      }
       const diff = endTime - now;
       if (diff <= 0) {
-        display.innerHTML = '<div class="text-red-600 font-bold animate-pulse"><i class="fa-solid fa-triangle-exclamation mr-2"></i> Dépassement : ' + formatTime(-diff) + '</div>';
+        timerEl.innerHTML = '<div class="text-red-600 font-bold animate-pulse"><i class="fa-solid fa-triangle-exclamation mr-2"></i> Dépassement : ' + formatTime(-diff) + '</div>';
         playBeep();
       } else {
-        display.innerHTML = '<div class="text-purple-600"><i class="fa-solid fa-stopwatch mr-2"></i> Temps de pause restant : ' + formatTime(diff) + '</div>';
+        timerEl.innerHTML = '<div class="text-purple-600"><i class="fa-solid fa-stopwatch mr-2"></i> Temps de pause restant : ' + formatTime(diff) + '</div>';
       }
     };
     tick();
@@ -1205,6 +1217,7 @@
     const contentDiv = $('active-pause-content');
 
     if (!activePause || !activePause.id || (activePause.status !== 'EN ATTENTE' && activePause.status !== 'VALIDÉ' && activePause.status !== 'EN COURS')) {
+      const wasInProgress = STATE.currentActivePauseStatus === 'EN COURS';
       clearInterval(STATE.countdownInterval);
       STATE.countdownInterval = null;
       stopBeep();
@@ -1212,12 +1225,23 @@
       STATE.currentActivePauseStatus = null;
       STATE.currentActivePauseValidationUnix = null;
       STATE.currentActivePauseExpired = false;
+      STATE.currentActivePausePendingId = '';
+      STATE.currentActivePauseSource = '';
       STATE.currentCountdownStartMs = 0;
       STATE.currentCountdownSource = '';
+      STATE.currentCountdownLiveOnly = false;
       panel.classList.remove('hidden');
       contentDiv.classList.add('hidden');
       noPauseMsg.classList.remove('hidden');
       updateVonagePill(vonageData, false);
+      if (wasInProgress) {
+        const feedback = $('agent-feedback');
+        if (feedback) {
+          feedback.className = 'mt-4 p-3 rounded-xl text-sm text-center bg-green-100 text-green-800 border border-green-200';
+          feedback.innerHTML = '<i class="fa-solid fa-circle-check mr-2"></i>Retour détecté depuis Vonage — pause clôturée automatiquement.';
+          feedback.classList.remove('hidden');
+        }
+      }
       return;
     }
 
@@ -1227,6 +1251,9 @@
     updateVonagePill(vonageData, activePause.status === 'EN COURS');
 
     const live = vonageData && vonageData.liveState;
+    const isLiveOnly = activePause.source === 'vonage_live';
+    const pendingReq = activePause.pendingRequest || null;
+    const pendingId = pendingReq && pendingReq.id ? String(pendingReq.id) : '';
     const useVonageTimer = Boolean(
       activePause.status === 'EN COURS' &&
       live &&
@@ -1235,17 +1262,21 @@
       Number(live.startedAtMs) > 0
     );
     const effectiveStartMs = useVonageTimer ? Number(live.startedAtMs) : Number(activePause.unixStart || 0);
-    const effectiveSource = useVonageTimer ? 'vonage' : 'local';
+    const effectiveSource = useVonageTimer ? 'vonage' : (isLiveOnly ? 'vonage' : 'local');
 
     const changed =
       STATE.currentActivePauseId !== activePause.id ||
       STATE.currentActivePauseStatus !== activePause.status ||
-      STATE.currentActivePauseExpired !== Boolean(activePause.expired);
+      STATE.currentActivePauseExpired !== Boolean(activePause.expired) ||
+      STATE.currentActivePausePendingId !== pendingId ||
+      STATE.currentActivePauseSource !== String(activePause.source || '');
 
     const timerReanchored =
       activePause.status === 'EN COURS' &&
       effectiveStartMs > 0 &&
-      (STATE.currentCountdownSource !== effectiveSource || Math.abs(STATE.currentCountdownStartMs - effectiveStartMs) > 2500);
+      (STATE.currentCountdownSource !== effectiveSource ||
+        STATE.currentCountdownLiveOnly !== isLiveOnly ||
+        Math.abs(STATE.currentCountdownStartMs - effectiveStartMs) > 2500);
 
     if (changed) {
       const previousStatus = STATE.currentActivePauseStatus;
@@ -1253,12 +1284,15 @@
       STATE.currentActivePauseStatus = activePause.status;
       STATE.currentActivePauseValidationUnix = activePause.validationUnix;
       STATE.currentActivePauseExpired = Boolean(activePause.expired);
+      STATE.currentActivePausePendingId = pendingId;
+      STATE.currentActivePauseSource = String(activePause.source || '');
 
       if (activePause.status === 'EN ATTENTE') {
         clearInterval(STATE.countdownInterval);
         STATE.countdownInterval = null;
         STATE.currentCountdownStartMs = 0;
         STATE.currentCountdownSource = '';
+        STATE.currentCountdownLiveOnly = false;
         stopBeep();
         const expNote = activePause.expired
           ? '<div class="text-xs bg-amber-100 text-amber-800 border border-amber-200 rounded-xl px-3 py-2 mb-3 font-semibold">Votre pause précédente a expiré avant le départ et a été remise en attente.</div>'
@@ -1274,6 +1308,7 @@
         STATE.countdownInterval = null;
         STATE.currentCountdownStartMs = 0;
         STATE.currentCountdownSource = '';
+        STATE.currentCountdownLiveOnly = false;
         stopBeep();
         if (previousStatus !== 'VALIDÉ') playValidationMelody();
         display.innerHTML = '<span class="text-orange-600 font-bold"><i class="fa-solid fa-thumbs-up mr-2"></i>Pause validée ! Prêt à partir. (' + esc(activePause.pauseType) + ')</span>';
@@ -1286,14 +1321,26 @@
           '</button>';
         updateAgentWarnings();
       } else if (activePause.status === 'EN COURS') {
-        startCountdown(effectiveStartMs, activePause.pauseType, effectiveSource);
+        const autoStartBanner = previousStatus === 'VALIDÉ' && activePause.startedBy === 'vonage'
+          ? '<div class="text-xs font-sans bg-blue-50 text-blue-800 border border-blue-200 rounded-xl px-3 py-2 mb-3 font-semibold"><i class="fa-solid fa-circle-info mr-1.5"></i>Départ en pause détecté depuis Vonage — suivi démarré automatiquement.</div>'
+          : '';
+        const pendingBanner = pendingReq
+          ? '<div class="text-xs font-sans bg-amber-50 text-amber-800 border border-amber-200 rounded-xl px-3 py-2 mb-3 font-semibold">Pause détectée sur Vonage — demande <b>' + esc(pendingReq.pauseType) + '</b> toujours en attente de validation manager.</div>'
+          : '';
+        display.innerHTML = autoStartBanner + pendingBanner + '<div id="countdown-timer-line"></div>';
+        startCountdown(effectiveStartMs, activePause.pauseType, effectiveSource, isLiveOnly);
         actionsDiv.innerHTML =
           '<button type="button" onclick="agentReturnPause(\'' + esc(activePause.id) + '\', this)" class="px-6 py-2 bg-red-600 text-white rounded-xl font-semibold hover:bg-red-700 transition duration-150 active:scale-90 disabled:opacity-50 disabled:cursor-wait">' +
             '<i class="fa-solid fa-arrow-right-to-bracket mr-2"></i>Je reviens de pause' +
-          '</button>';
+          '</button>' +
+          (pendingReq
+            ? '<button type="button" onclick="agentCancelPause(\'' + esc(pendingReq.id) + '\', this)" class="px-4 py-2 bg-slate-100 text-slate-600 rounded-xl font-semibold hover:bg-slate-200 transition duration-150 active:scale-90 text-xs disabled:opacity-50 disabled:cursor-wait">' +
+                '<i class="fa-solid fa-xmark mr-1"></i>Annuler la demande' +
+              '</button>'
+            : '');
       }
     } else if (timerReanchored) {
-      startCountdown(effectiveStartMs, activePause.pauseType, effectiveSource);
+      startCountdown(effectiveStartMs, activePause.pauseType, effectiveSource, isLiveOnly);
     }
   }
 
@@ -1439,8 +1486,11 @@
         stopBeep();
         STATE.currentActivePauseId = null;
         STATE.currentActivePauseStatus = null;
+        STATE.currentActivePausePendingId = '';
+        STATE.currentActivePauseSource = '';
         STATE.currentCountdownStartMs = 0;
         STATE.currentCountdownSource = '';
+        STATE.currentCountdownLiveOnly = false;
         if (STATE.dailyQuota) {
           STATE.dailyQuota.isLiveCoffee = false;
           STATE.dailyQuota.liveStartMs = 0;
@@ -1448,24 +1498,26 @@
         const durMs = Number(json.data.durationMs);
         const vs = json.data.vonageSync;
         const feedback = $('agent-feedback');
-        if (!isNaN(durMs)) {
-          const durMin = Math.floor(durMs / 60000);
-          const durSec = Math.floor((durMs % 60000) / 1000);
-          const durTxt = '<b>' + durMin + 'm ' + String(durSec).padStart(2, '0') + 's</b>';
-          let vonageNote = '';
-          if (vs && vs.synced) {
-            vonageNote = ' — statut Vonage passé en <b>' + esc(vs.description || 'Ready') + '</b>.';
-          } else if (vs && vs.queued) {
-            vonageNote = ' — passage du statut Vonage en <b>' + esc(vs.description || 'Ready') + '</b> en cours...';
-          } else if (vs && vs.attempted && !vs.ok) {
-            vonageNote = ' (synchro Vonage : ' + esc(vs.message || vs.error || 'indisponible') + ').';
-          }
-          feedback.className = (vs && vs.attempted && !vs.ok)
-            ? 'mt-4 p-3 rounded-xl text-sm text-center bg-amber-50 text-amber-800 border border-amber-200'
-            : 'mt-4 p-3 rounded-xl text-sm text-center bg-green-100 text-green-800 border border-green-200';
-          feedback.innerHTML = '<i class="fa-solid fa-circle-check mr-2"></i>Pause terminée ! Durée totale : ' + durTxt + vonageNote;
-          feedback.classList.remove('hidden');
+        let vonageNote = '';
+        if (vs && vs.alreadyEndedOnVonage) {
+          vonageNote = ' — retour déjà enregistré depuis Vonage.';
+        } else if (vs && vs.synced) {
+          vonageNote = ' — statut Vonage passé en <b>' + esc(vs.description || 'Ready') + '</b>.';
+        } else if (vs && vs.queued) {
+          vonageNote = ' — passage du statut Vonage en <b>' + esc(vs.description || 'Ready') + '</b> en cours...';
+        } else if (vs && vs.attempted && !vs.ok) {
+          vonageNote = ' (synchro Vonage : ' + esc(vs.message || vs.error || 'indisponible') + ').';
         }
+        const prefix = json.data.liveOnly
+          ? 'Retour de pause enregistré'
+          : (!isNaN(durMs)
+              ? 'Pause terminée ! Durée totale : <b>' + Math.floor(durMs / 60000) + 'm ' + String(Math.floor((durMs % 60000) / 1000)).padStart(2, '0') + 's</b>'
+              : 'Pause terminée !');
+        feedback.className = (vs && vs.attempted && !vs.ok)
+          ? 'mt-4 p-3 rounded-xl text-sm text-center bg-amber-50 text-amber-800 border border-amber-200'
+          : 'mt-4 p-3 rounded-xl text-sm text-center bg-green-100 text-green-800 border border-green-200';
+        feedback.innerHTML = '<i class="fa-solid fa-circle-check mr-2"></i>' + prefix + vonageNote;
+        feedback.classList.remove('hidden');
         await refreshAgentData();
         setTimeout(() => { if (STATE.token) refreshAgentData(); }, 1800);
         setTimeout(() => { if (STATE.token) refreshAgentData(); }, 4500);

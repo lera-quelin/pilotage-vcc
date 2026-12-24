@@ -197,14 +197,39 @@ function auFirstLast(entry, d0, d1) {
 /* Segments réalisés d'un agent pour une journée (Timelines) : événements du jour
    regroupés par activité contiguë (PROD, pause, déconnexion…) - alimente le
    panneau « réalisé » de l'onglet Assiduité (calcul serveur, affichage iso). */
+function auRealPrio(e) {
+  if (!e || e.lo || e.c === "gray") return 10;
+  const c = e.c || "";
+  const l = String(e.l || "");
+  if (c === "blue") return /case[\s-]*sf/i.test(String(e.m || "") + " " + String(e.q || "")) ? 85 : 90;
+  if (c === "violet") return 80;
+  if (c === "cyan") return 70;
+  if (e.p || c === "amber") return 60;
+  if (c === "orange") return 50;
+  if (c === "rose") return 40;
+  if (e.w || c === "green") return 30;
+  if (/sonnerie|ring|alert/i.test(l)) return 70;
+  if (/wrap|acw/i.test(l)) return 80;
+  if (/non r[ée]pondu|not ?accepted|rejet|reject|no ?answer/i.test(l)) return 40;
+  if (/en appel|connected|traitement/i.test(l)) return 85;
+  if (/ready|pr[êe]t/i.test(l)) return 30;
+  return 20;
+}
+function auIsInterEv(e) {
+  if (!e || e.lo) return false;
+  const c = e.c || "";
+  if (c === "cyan" || c === "rose" || c === "blue" || c === "violet" || e.m) return true;
+  return /sonnerie|ring|alert|non r[ée]pondu|not ?accepted|rejet|reject|no ?answer|en appel|connected|wrap|acw|traitement/i.test(String(e.l || ""));
+}
 function auRealSegs(entry, d0, d1, max) {
   if (!entry) return [];
   const evs = [];
   for (const e of (entry.evs || []).concat(entry.loEvs || [])) {
     const s = Date.parse(e.s || "");
     if (isNaN(s)) continue;
+    const minMs = auIsInterEv(e) ? 500 : 1000;
     const a = Math.max(s, d0), b = Math.min(s + (e.d || 0), d1);
-    if (b - a < 1000) continue;
+    if (b - a < minMs) continue;
     evs.push([a, b, e]);
   }
   evs.sort((x, y) => x[0] - y[0]);
@@ -215,13 +240,11 @@ function auRealSegs(entry, d0, d1, max) {
   if (!work.length) return [];
   const fw = Math.min(...work.map(x => x[0])), lw = Math.max(...work.map(x => x[1]));
   for (let i = evs.length - 1; i >= 0; i--) { const x = evs[i]; if (x[2].lo && !(x[0] < lw && x[1] > fw)) evs.splice(i, 1); }
-  /* Chronologie SÉQUENTIELLE (jamais de chevauchement) : Vonage envoie l'état de fond
-     (« Ready », « Connexion », pause…) ET les contacts (appels, mails, wrap-up) comme
-     événements simultanés - un « Ready » de 13:00 à 14:03 recouvre donc tous les appels
-     de la période. Balayage : à chaque instant on ne garde qu'UNE activité, par priorité
-     contact (appel / mail / wrap-up) > état de fond > déconnexion ; à priorité égale,
-     la plus récemment démarrée. Les trous < 10 s entre deux activités sont ignorés. */
-  const prio = (e) => e.lo ? 0 : ((e.m || /appel|call|wrap|mail|chat|traitement|case/i.test(e.l || "")) ? 3 : 1);
+  /* Chronologie SÉQUENTIELLE (jamais de chevauchement) : même hiérarchie que
+     l'onglet Timelines : En appel (90/85) > Wrap-up (80) > Sonnerie (70) >
+     Pause (60) > Connexion (50) > Non répondu / Rejeté (40) > Ready (30) >
+     Autre (20) > Déconnecté (10). Ainsi la sonnerie n'est JAMAIS masquée par
+     un événement Unexpected (Non répondu / Rejeté) qui se chevauche. */
   const cuts = [...new Set(evs.flatMap(x => [x[0], x[1]]))].sort((x, y) => x - y);
   const pieces = [];
   let active = [], nxt = 0;
@@ -231,18 +254,30 @@ function auRealSegs(entry, d0, d1, max) {
     active = active.filter(x => x[1] > t0);
     if (!active.length) continue;
     let best = active[0];
-    for (const x of active) { const px = prio(x[2]), pb = prio(best[2]); if (px > pb || (px === pb && x[0] > best[0])) best = x; }
+    for (const x of active) { const px = auRealPrio(x[2]), pb = auRealPrio(best[2]); if (px > pb || (px === pb && x[0] > best[0])) best = x; }
     const last = pieces[pieces.length - 1];
     if (last && last.ev === best && last.b === t0) last.b = t1; else pieces.push({ a: t0, b: t1, ev: best });
   }
   const out = [];
+  const cap = max || 500;
   for (const { a, b, ev } of pieces) {
-    if (b - a < 5000) continue;
-    const e = ev[2], p = out[out.length - 1];
+    const e = ev[2];
+    const isInter = auIsInterEv(e);
+    if (b - a < (isInter ? 500 : 1000)) continue;
+    const p = out[out.length - 1];
     const l = e.l || (e.lo ? "Déconnecté" : "");
-    if (p && p.l === l && p.lo === !!e.lo && (p.m || "") === (e.m || "") && (p.dir || "") === (e.dir || "") && a - p._e <= 120000) { p._e = b; continue; }
-    out.push({ _e: b, l, p: !!e.p, lo: !!e.lo, c: e.c || "", m: e.m || "", dir: e.dir || "", rn: e.rn || "", rs: e.rs || "", rr: e.rr || "", s: a });
-    if (out.length >= (max || 300)) break;
+    /* Les interactions (Sonnerie, Non répondu, Rejeté, En appel, Wrap-up) ne
+       sont JAMAIS fusionnées à travers un trou ni entre deux événements distincts.
+       Les états de fond (Ready, Pause…) tolèrent un micro-trou <= 10 s. */
+    if (p) {
+      const sameMeta = p.l === l && p.lo === !!e.lo && p.p === !!e.p && p.c === (e.c || "") &&
+        p.m === (e.m || "") && p.dir === (e.dir || "") &&
+        p.rn === (e.rn || "") && p.rs === (e.rs || "") && p.rr === (e.rr || "");
+      const canMerge = isInter ? (p._ev === ev && a <= p._e) : (sameMeta && a - p._e <= 10000);
+      if (canMerge) { p._e = Math.max(p._e, b); continue; }
+    }
+    out.push({ _ev: ev, _e: b, l, p: !!e.p, lo: !!e.lo, c: e.c || "", m: e.m || "", dir: e.dir || "", rn: e.rn || "", rs: e.rs || "", rr: e.rr || "", s: a });
+    if (out.length >= cap) break;
   }
   return out.map(x => {
     const row = { s: auFmtTime(x.s), e: auFmtTime(x._e), l: x.l, p: x.p, lo: x.lo, c: x.c, m: x.m, dir: x.dir };

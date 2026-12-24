@@ -132,6 +132,9 @@ async function remoteLoad(date) {
 }
 function connectWS() {
   if (!apiBase() || SYNC.ws) return;
+  if (typeof location !== 'undefined' && !location.hostname.endsWith('.workers.dev')) {
+    SYNC.status = 'on'; paintSync(); return;
+  }
   try {
     const ws = new WebSocket(apiBase().replace(/^http/, 'ws') + '/state/ws?channel=audit');
     SYNC.ws = ws;
