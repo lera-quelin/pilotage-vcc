@@ -112,328 +112,882 @@ export function dashboardLoginPage(env) {
   const configured = Boolean(configuredPin(env));
   const form = configured
     ? `<form id="pin-form" class="login-form">
-  <label for="pin">Code PIN</label>
+  <div class="field-head">
+    <label for="pin">Code PIN</label>
+  </div>
   <div class="input-wrap">
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="8" cy="15" r="4" stroke="currentColor" stroke-width="1.8"/><path d="m11 12 8-8m-3 3 3 3m-6 0 3 3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-    <input id="pin" name="pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="6" required autofocus placeholder="••••••">
+    <svg class="input-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="11" width="16" height="9" rx="2.5" stroke="currentColor" stroke-width="1.75"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>
+    <input id="pin" name="pin" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="current-password" required autofocus placeholder="Saisir le code" aria-describedby="error">
+    <button type="button" id="pin-toggle" class="pin-toggle" aria-label="Afficher le code PIN" aria-pressed="false" title="Afficher / masquer">
+      <svg class="eye-open" width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12Z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/><circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.75"/></svg>
+      <svg class="eye-closed" width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m3 3 18 18M10.6 10.7a2.5 2.5 0 0 0 2.8 2.8M9.9 5.2A10.7 10.7 0 0 1 12 5c6.2 0 10 7 10 7a17.6 17.6 0 0 1-3.4 4.3M6.6 6.7A17.7 17.7 0 0 0 2 12s3.8 7 10 7c1.6 0 3.1-.4 4.4-1" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
   </div>
   <button type="submit" class="login-btn">
     <span>Accéder au dashboard</span>
-    <svg class="btn-arrow" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <svg class="btn-arrow" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
   </button>
   <p id="error" role="alert"></p>
 </form>
 <script>
-document.getElementById('pin-form').addEventListener('submit', async (event) => {
-  event.preventDefault();
+(() => {
+  const form = document.getElementById('pin-form');
+  const pinInput = document.getElementById('pin');
+  const toggleBtn = document.getElementById('pin-toggle');
   const error = document.getElementById('error');
   const btn = document.querySelector('.login-btn');
-  error.textContent = '';
-  btn.classList.add('loading');
-  const response = await fetch('/api/dashboard/auth/login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ pin: document.getElementById('pin').value }),
+
+  pinInput.addEventListener('input', () => {
+    error.textContent = '';
+    const clean = pinInput.value.replace(/\\D+/g, '');
+    if (clean !== pinInput.value) pinInput.value = clean;
   });
-  if (response.ok) {
-    document.body.classList.add('success');
-    setTimeout(() => window.location.reload(), 600);
-    return;
+
+  if (toggleBtn) {
+    toggleBtn.addEventListener('click', () => {
+      const show = pinInput.type === 'password';
+      pinInput.type = show ? 'text' : 'password';
+      toggleBtn.classList.toggle('visible', show);
+      toggleBtn.setAttribute('aria-pressed', show ? 'true' : 'false');
+      toggleBtn.setAttribute('aria-label', show ? 'Masquer le code PIN' : 'Afficher le code PIN');
+      pinInput.focus();
+    });
   }
-  btn.classList.remove('loading');
-  const result = await response.json().catch(() => ({}));
-  error.textContent = result.message || 'Code PIN incorrect.';
-  document.querySelector('.login-form').classList.add('shake');
-  setTimeout(() => document.querySelector('.login-form').classList.remove('shake'), 500);
-});
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    error.textContent = '';
+    btn.classList.add('loading');
+    try {
+      const response = await fetch('/api/dashboard/auth/login', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'pilotage-vcc',
+        },
+        body: JSON.stringify({ pin: pinInput.value }),
+      });
+      if (response.ok) {
+        document.body.classList.add('success');
+        setTimeout(() => window.location.reload(), 420);
+        return;
+      }
+      const result = await response.json().catch(() => ({}));
+      error.textContent = result.message || 'Code PIN incorrect.';
+    } catch {
+      error.textContent = 'Impossible de joindre le serveur.';
+    }
+    btn.classList.remove('loading');
+    form.classList.add('shake');
+    setTimeout(() => form.classList.remove('shake'), 480);
+  });
+})();
 </script>`
     : `<p class="error">L’accès n’est pas encore configuré. Contactez votre administrateur WFM.</p>`;
+
   return new Response(`<!doctype html>
 <html lang="fr">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Bienvenue — Pilotage VCC</title>
+  <title>Bienvenue · Pilotage VCC</title>
+  <meta name="description" content="Portail d’accès sécurisé au tableau de bord temps réel Pilotage VCC.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🪁</text></svg>">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
   <style>
     *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
     :root {
-      --canvas: #eef3f7;
+      --canvas: #f2f5f9;
       --surface: #ffffff;
-      --navy: #0b3b54;
-      --navy-dark: #072638;
+      --soft: #f8fafc;
+      --navy-950: #062130;
+      --navy-900: #093045;
+      --navy-800: #0d425c;
+      --accent: #0f766e;
+      --accent-hover: #0d665f;
       --mint: #29e3c6;
-      --teal: #0d9488;
       --text: #0f172a;
+      --text-2: #334155;
       --muted: #64748b;
-      --border: #e1ecf3;
-      --error: #b42318;
+      --border: #e2e8f0;
+      --error: #b91c1c;
     }
     html, body { min-height: 100%; }
     body {
-      margin: 0;
       min-height: 100vh;
       background: var(--canvas);
       color: var(--text);
-      font-family: 'DM Sans', system-ui, sans-serif;
+      font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
+      -webkit-font-smoothing: antialiased;
       overflow-x: hidden;
     }
-    .login-shell { min-height: 100vh; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); }
-    .brand-panel {
+
+    .welcome-shell {
+      min-height: 100vh;
+      display: grid;
+      grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+    }
+
+    /* ── Left Editorial Operations Showcase ── */
+    .ops-stage {
       position: relative;
       overflow: hidden;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      gap: 40px;
-      padding: 48px;
-      color: #fff;
+      gap: 32px;
+      padding: 44px 52px;
+      color: #f8fafc;
       background:
-        radial-gradient(circle at 18% 18%, rgba(41,227,198,.14) 0%, transparent 45%),
-        radial-gradient(circle at 86% 84%, rgba(20,184,166,.12) 0%, transparent 48%),
-        linear-gradient(155deg, #072638 0%, #0b3b54 55%, #093045 100%);
+        radial-gradient(640px circle at 14% 10%, rgba(41, 227, 198, .13), transparent 55%),
+        radial-gradient(520px circle at 92% 90%, rgba(15, 118, 110, .24), transparent 58%),
+        linear-gradient(158deg, var(--navy-950) 0%, var(--navy-900) 56%, var(--navy-800) 100%);
     }
-    .brand-grid {
+    .ops-grid {
       position: absolute;
       inset: 0;
-      background-image: linear-gradient(rgba(255,255,255,.04) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.04) 1px, transparent 1px);
-      background-size: 32px 32px;
-      mask-image: linear-gradient(to bottom, black, transparent 92%);
+      background-image:
+        linear-gradient(rgba(255, 255, 255, .035) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255, 255, 255, .035) 1px, transparent 1px);
+      background-size: 36px 36px;
+      mask-image: linear-gradient(180deg, rgba(0, 0, 0, .9) 0%, rgba(0, 0, 0, .15) 100%);
+      pointer-events: none;
     }
-    .brand-glow {
+    .ops-ring {
       position: absolute;
-      top: -100px;
-      right: -100px;
-      width: 320px;
-      height: 320px;
+      right: -130px;
+      top: -130px;
+      width: 420px;
+      height: 420px;
       border-radius: 50%;
-      background: rgba(41,227,198,.12);
-      filter: blur(80px);
-      animation: glowFloat 12s ease-in-out infinite alternate;
+      border: 1px solid rgba(41, 227, 198, .14);
+      box-shadow: inset 0 0 90px rgba(41, 227, 198, .06);
+      pointer-events: none;
     }
-    @keyframes glowFloat { to { transform: translate(-40px, 60px) scale(1.1); } }
-    .brand-header, .brand-footer, .slideshow { position: relative; z-index: 1; }
-    .brand { display: flex; align-items: center; gap: 12px; }
-    .brand-mark { width: 44px; height: 44px; flex: none; }
-    .brand-name { font-family: 'Plus Jakarta Sans', sans-serif; font-size: 18px; font-weight: 700; }
-    .slideshow { min-height: 360px; }
-    .slide {
-      position: absolute;
-      top: 0;
-      left: 0;
-      right: 0;
-      bottom: 32px;
-      opacity: 0;
-      transform: translateY(14px);
-      animation: slideCycle 18s ease-in-out infinite;
-    }
-    .slide:nth-child(2) { animation-delay: 6s; }
-    .slide:nth-child(3) { animation-delay: 12s; }
-    @keyframes slideCycle {
-      0% { opacity: 0; transform: translateY(14px); }
-      4%, 28% { opacity: 1; transform: translateY(0); }
-      34%, 100% { opacity: 0; transform: translateY(-10px); }
-    }
-    .slide-eyebrow {
-      display: inline-flex;
+    .ops-head, .ops-center, .ops-foot { position: relative; z-index: 1; }
+
+    .brand-lockup {
+      display: flex;
       align-items: center;
-      gap: 8px;
-      color: var(--mint);
-      font-size: 11px;
-      font-weight: 700;
-      letter-spacing: .12em;
-      text-transform: uppercase;
+      justify-content: space-between;
+      gap: 16px;
     }
-    .slide-eyebrow::before { content: ''; width: 20px; height: 2px; border-radius: 2px; background: var(--mint); }
-    .slide h2 {
-      max-width: 480px;
-      margin: 16px 0 12px;
+    .brand-id {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand-mark { width: 42px; height: 42px; flex: none; }
+    .brand-title {
       font-family: 'Plus Jakarta Sans', sans-serif;
-      font-size: clamp(26px, 3vw, 40px);
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -.015em;
+      color: #ffffff;
+      white-space: nowrap;
+    }
+    .brand-context {
+      font-size: 12.5px;
+      font-weight: 500;
+      color: #94a3b8;
+      letter-spacing: .01em;
+      white-space: nowrap;
+    }
+
+    .ops-center {
+      max-width: 560px;
+      margin: auto 0;
+    }
+    .stage-hero-slot { min-height: 162px; }
+    .stage-hero { display: none; animation: paneIn .24s cubic-bezier(.16, 1, .3, 1); }
+    .stage-hero.is-active { display: block; }
+    .ops-kicker {
+      color: var(--mint);
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: .04em;
+    }
+    .ops-title {
+      margin-top: 12px;
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: clamp(28px, 2.8vw, 38px);
+      font-weight: 800;
       line-height: 1.15;
-      letter-spacing: -.02em;
+      letter-spacing: -.025em;
+      color: #ffffff;
+      text-wrap: balance;
     }
-    .slide p { max-width: 460px; color: #cbd5e1; font-size: 15px; line-height: 1.7; }
-    .slide-visual {
-      max-width: 420px;
-      margin-top: 24px;
-      padding: 16px;
-      border: 1px solid rgba(255,255,255,.12);
+    .ops-lead {
+      margin-top: 12px;
+      color: #cbd5e1;
+      font-size: 15px;
+      line-height: 1.62;
+      max-width: 500px;
+    }
+
+    /* Interactive 3-module switcher */
+    .stage-tabs {
+      display: inline-flex;
+      gap: 4px;
+      margin-top: 26px;
+      padding: 4px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, .07);
+      border: 1px solid rgba(255, 255, 255, .10);
+    }
+    .stage-tab {
+      border: 0;
+      background: transparent;
+      color: #cbd5e1;
+      font-family: 'DM Sans', sans-serif;
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 7px 13px;
+      border-radius: 7px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background .18s ease, color .18s ease;
+    }
+    .stage-tab:hover { color: #ffffff; }
+    .stage-tab:focus-visible {
+      outline: 2px solid var(--mint);
+      outline-offset: 2px;
+    }
+    .stage-tab.is-active {
+      background: rgba(41, 227, 198, .18);
+      color: #ffffff;
+      box-shadow: inset 0 0 0 1px rgba(41, 227, 198, .35);
+    }
+
+    .stage-card {
+      margin-top: 14px;
+      padding: 20px 22px;
       border-radius: 14px;
-      background: rgba(255,255,255,.06);
-      backdrop-filter: blur(8px);
+      background: rgba(6, 33, 48, .68);
+      border: 1px solid rgba(255, 255, 255, .12);
+      backdrop-filter: blur(10px);
+      min-height: 196px;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-start;
     }
-    .visual-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-    .visual-label { color: #e2e8f0; font-size: 12px; }
-    .visual-value { color: var(--mint); font-family: 'JetBrains Mono', monospace; font-size: 20px; font-weight: 700; }
-    .bars { display: flex; align-items: flex-end; gap: 6px; height: 44px; margin-top: 14px; }
-    .bars span { flex: 1; border-radius: 4px 4px 2px 2px; background: linear-gradient(to top, var(--teal), var(--mint)); opacity: .75; animation: barPulse 2.4s ease-in-out infinite; }
-    .bars span:nth-child(1) { height: 35%; animation-delay: 0s; }
-    .bars span:nth-child(2) { height: 55%; animation-delay: .15s; }
-    .bars span:nth-child(3) { height: 45%; animation-delay: .3s; }
-    .bars span:nth-child(4) { height: 75%; animation-delay: .45s; }
-    .bars span:nth-child(5) { height: 60%; animation-delay: .6s; }
-    .bars span:nth-child(6) { height: 95%; animation-delay: .75s; }
-    @keyframes barPulse { 0%, 100% { transform: scaleY(.75); opacity: .45; } 50% { transform: scaleY(1); opacity: .95; } }
-    .slide-meta { display: flex; gap: 16px; margin-top: 12px; color: #94a3b8; font-size: 11px; }
-    .slide-meta strong { color: #fff; font-family: 'JetBrains Mono', monospace; }
-    .metric-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; max-width: 420px; margin-top: 20px; }
-    .metric { padding: 12px; border: 1px solid rgba(255,255,255,.12); border-radius: 10px; background: rgba(255,255,255,.06); }
-    .metric span { display: block; color: #94a3b8; font-size: 11px; }
-    .metric strong { display: block; margin-top: 4px; color: var(--mint); font-family: 'JetBrains Mono', monospace; font-size: 18px; }
-    .alert-list { display: grid; gap: 8px; max-width: 420px; margin-top: 20px; }
-    .alert-item { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid rgba(255,255,255,.12); border-radius: 10px; background: rgba(255,255,255,.06); color: #e2e8f0; font-size: 12px; }
-    .alert-item i { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--mint); box-shadow: 0 0 0 4px rgba(41,227,198,.12); animation: dotPulse 2s infinite; }
-    .alert-item.warn i { background: #fbbf24; box-shadow: 0 0 0 4px rgba(251,191,36,.12); }
-    @keyframes dotPulse { 50% { opacity: .45; } }
-    .slide-dots { position: absolute; bottom: 0; left: 0; display: flex; gap: 6px; }
-    .slide-dots span { width: 18px; height: 3px; border-radius: 3px; background: rgba(255,255,255,.2); animation: dotCycle 18s linear infinite; }
-    .slide-dots span:nth-child(2) { animation-delay: 6s; }
-    .slide-dots span:nth-child(3) { animation-delay: 12s; }
-    @keyframes dotCycle { 0%, 28% { background: var(--mint); } 34%, 100% { background: rgba(255,255,255,.2); } }
-    .brand-footer { display: flex; align-items: center; gap: 8px; color: #94a3b8; font-size: 12px; }
-    .brand-footer svg { flex: none; color: var(--mint); }
-    .form-panel { display: flex; align-items: center; justify-content: center; padding: 48px; background: var(--surface); }
-    .form-card { width: 100%; max-width: 440px; animation: cardIn .5s ease both; }
-    @keyframes cardIn { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
-    .mobile-brand { display: none; align-items: center; gap: 10px; margin-bottom: 24px; color: var(--navy); font-family: 'Plus Jakarta Sans', sans-serif; font-weight: 700; }
-    .mobile-brand .brand-mark { width: 40px; height: 40px; }
-    .eyebrow { display: inline-flex; align-items: center; padding: 6px 10px; border: 1px solid #cbfbf1; border-radius: 999px; background: #f0fdfa; color: var(--teal); font-size: 11px; font-weight: 700; }
-    h1 { margin: 18px 0 10px; color: var(--navy); font-family: 'Plus Jakarta Sans', sans-serif; font-size: 30px; line-height: 1.2; letter-spacing: -.02em; }
-    .subtitle { margin: 0 0 28px; color: var(--muted); font-size: 15px; line-height: 1.6; }
-    .login-form label { display: block; margin-bottom: 8px; color: #334155; font-size: 13px; font-weight: 600; }
+    .stage-pane { display: none; animation: paneIn .24s cubic-bezier(.16, 1, .3, 1); }
+    .stage-pane.is-active { display: block; }
+    @keyframes paneIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .pane-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid rgba(255, 255, 255, .09);
+    }
+    .pane-title {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: 14px;
+      font-weight: 700;
+      color: #ffffff;
+    }
+    .pane-sub {
+      font-size: 11.5px;
+      color: #94a3b8;
+      font-family: 'JetBrains Mono', monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Pane 1: Files & Agents */
+    .comp-rows {
+      display: grid;
+      gap: 12px;
+      margin-top: 16px;
+    }
+    .comp-row {
+      display: grid;
+      grid-template-columns: 112px 1fr minmax(94px, auto);
+      align-items: center;
+      gap: 14px;
+      font-size: 12px;
+    }
+    .comp-name {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-weight: 600;
+      color: #e2e8f0;
+      white-space: nowrap;
+    }
+    .comp-track {
+      height: 7px;
+      border-radius: 4px;
+      background: rgba(255, 255, 255, .09);
+      overflow: hidden;
+    }
+    .comp-fill {
+      display: block;
+      height: 100%;
+      border-radius: 4px;
+    }
+    .comp-val {
+      text-align: right;
+      font-family: 'JetBrains Mono', monospace;
+      font-variant-numeric: tabular-nums;
+      font-size: 11.5px;
+      color: #cbd5e1;
+      white-space: nowrap;
+    }
+
+    /* Pane 2: Performance KPIs (single-elevation hairline grid) */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      margin-top: 12px;
+    }
+    .kpi-cell {
+      padding: 13px 14px 13px 0;
+    }
+    .kpi-cell:nth-child(even) {
+      padding-left: 18px;
+      padding-right: 0;
+      border-left: 1px solid rgba(255, 255, 255, .09);
+    }
+    .kpi-cell:nth-child(n+3) {
+      border-top: 1px solid rgba(255, 255, 255, .09);
+    }
+    .kpi-label {
+      font-size: 11.5px;
+      color: #94a3b8;
+      white-space: nowrap;
+    }
+    .kpi-value {
+      margin-top: 5px;
+      font-family: 'JetBrains Mono', monospace;
+      font-variant-numeric: tabular-nums;
+      font-size: 18px;
+      font-weight: 700;
+      color: #ffffff;
+      white-space: nowrap;
+    }
+    .kpi-value.mint { color: var(--mint); }
+
+    /* Pane 3: Alertes intelligentes */
+    .alert-list {
+      display: grid;
+      gap: 13px;
+      margin-top: 16px;
+    }
+    .alert-row {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      align-items: center;
+      gap: 14px;
+      font-size: 12.5px;
+      color: #e2e8f0;
+    }
+    .alert-title {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+    .tl-swatch {
+      width: 8px;
+      height: 8px;
+      border-radius: 2px;
+      flex: none;
+    }
+    .alert-meta {
+      font-family: 'JetBrains Mono', monospace;
+      font-variant-numeric: tabular-nums;
+      font-size: 11.5px;
+      color: #94a3b8;
+      white-space: nowrap;
+    }
+    .alert-meta.warn { color: #fbbf24; }
+    .alert-meta.ok { color: var(--mint); }
+
+    .ops-foot {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      color: #94a3b8;
+      font-size: 12px;
+    }
+    .ops-foot .sep { color: rgba(148, 163, 184, .45); }
+
+    /* ── Right Auth Panel ── */
+    .auth-panel {
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      padding: 44px 48px;
+      background: var(--surface);
+    }
+    .auth-card {
+      width: 100%;
+      max-width: 420px;
+      animation: cardEnter .36s cubic-bezier(.16, 1, .3, 1) both;
+    }
+    @keyframes cardEnter {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .mobile-head {
+      display: none;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 24px;
+    }
+    .mobile-head .brand-mark { width: 38px; height: 38px; }
+    .mobile-head-title {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--navy-900);
+    }
+    .mobile-head-sub {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .auth-kicker {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--accent);
+    }
+    h1 {
+      margin-top: 10px;
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: 30px;
+      font-weight: 800;
+      line-height: 1.18;
+      letter-spacing: -.025em;
+      color: var(--navy-950);
+      text-wrap: balance;
+    }
+    .auth-subtitle {
+      margin: 10px 0 28px;
+      color: var(--muted);
+      font-size: 14.5px;
+      line-height: 1.6;
+    }
+
+    .field-head {
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      margin-bottom: 8px;
+    }
+    .login-form label {
+      color: var(--text-2);
+      font-size: 13px;
+      font-weight: 600;
+    }
+
     .input-wrap { position: relative; }
-    .input-wrap svg { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: #94a3b8; pointer-events: none; }
+    .input-icon {
+      position: absolute;
+      left: 14px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: #94a3b8;
+      pointer-events: none;
+    }
     .input-wrap input {
       width: 100%;
-      padding: 13px 14px 13px 42px;
-      border: 1px solid #cbd5e1;
+      min-height: 50px;
+      padding: 12px 46px 12px 42px;
+      border: 1.5px solid #cbd5e1;
       border-radius: 10px;
-      background: #fff;
+      background: #ffffff;
       color: var(--text);
       font-family: 'JetBrains Mono', monospace;
-      font-size: 18px;
-      letter-spacing: .35em;
+      font-variant-numeric: tabular-nums;
+      font-size: 19px;
+      font-weight: 600;
+      letter-spacing: .24em;
       outline: none;
-      transition: border-color .2s, box-shadow .2s;
+      transition: border-color .16s ease, box-shadow .16s ease;
     }
-    .input-wrap input::placeholder { color: #94a3b8; }
-    .input-wrap input:focus { border-color: var(--teal); box-shadow: 0 0 0 3px rgba(13,148,136,.15); }
+    .input-wrap input::placeholder {
+      font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
+      font-size: 14px;
+      font-weight: 400;
+      letter-spacing: normal;
+      color: #94a3b8;
+    }
+    .input-wrap input:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(15, 118, 110, .14);
+    }
+    .pin-toggle {
+      position: absolute;
+      right: 10px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 32px;
+      height: 32px;
+      display: grid;
+      place-items: center;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: #64748b;
+      cursor: pointer;
+      transition: background .15s ease, color .15s ease;
+    }
+    .pin-toggle:hover { background: #f1f5f9; color: var(--text); }
+    .pin-toggle .eye-closed { display: none; }
+    .pin-toggle.visible .eye-open { display: none; }
+    .pin-toggle.visible .eye-closed { display: block; }
+
     .login-btn {
       width: 100%;
-      margin-top: 16px;
-      padding: 12px 16px;
+      min-height: 46px;
+      margin-top: 18px;
+      padding: 12px 18px;
       display: flex;
       align-items: center;
       justify-content: center;
       gap: 8px;
       border: 0;
       border-radius: 10px;
-      background: var(--mint);
-      color: var(--navy);
-      font-family: 'DM Sans', sans-serif;
+      background: var(--accent);
+      color: #ffffff;
+      font-family: 'Plus Jakarta Sans', sans-serif;
       font-size: 14px;
       font-weight: 700;
       cursor: pointer;
-      transition: background .2s, transform .2s, box-shadow .2s;
+      white-space: nowrap;
+      transition: background .16s ease, transform .16s ease, box-shadow .16s ease;
     }
-    .login-btn:hover { background: #1fd3b5; box-shadow: 0 8px 20px rgba(41,227,198,.25); transform: translateY(-1px); }
+    .login-btn:hover {
+      background: var(--accent-hover);
+      box-shadow: 0 8px 18px rgba(15, 118, 110, .20);
+      transform: translateY(-1px);
+    }
     .login-btn:active { transform: translateY(0); }
-    .login-btn.loading { pointer-events: none; opacity: .75; }
+    .login-btn.loading { pointer-events: none; opacity: .78; }
     .login-btn.loading .btn-arrow { display: none; }
-    .login-btn.loading::before { content: ''; width: 16px; height: 16px; border: 2px solid rgba(11,59,84,.25); border-top-color: var(--navy); border-radius: 50%; animation: spin .8s linear infinite; }
+    .login-btn.loading::before {
+      content: '';
+      width: 16px;
+      height: 16px;
+      border: 2px solid rgba(255, 255, 255, .32);
+      border-top-color: #ffffff;
+      border-radius: 50%;
+      animation: spin .8s linear infinite;
+    }
     @keyframes spin { to { transform: rotate(360deg); } }
-    #error, .error { min-height: 20px; margin: 12px 0 0; color: var(--error); font-size: 13px; line-height: 1.4; }
-    .login-form.shake { animation: shake .4s ease; }
-    @keyframes shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-8px); } 75% { transform: translateX(8px); } }
-    .form-note { display: flex; align-items: flex-start; gap: 8px; margin-top: 24px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: #f8fafc; color: var(--muted); font-size: 12px; line-height: 1.5; }
-    .form-note svg { flex: none; margin-top: 1px; color: var(--teal); }
-    body.success .form-card { animation: successPulse .6s ease; }
+
+    #error, .error {
+      min-height: 20px;
+      margin-top: 10px;
+      color: var(--error);
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 1.4;
+    }
+    .login-form.shake { animation: shake .42s ease; }
+    @keyframes shake {
+      0%, 100% { transform: translateX(0); }
+      22% { transform: translateX(-7px); }
+      55% { transform: translateX(7px); }
+      80% { transform: translateX(-4px); }
+    }
+
+    .auth-footer {
+      margin-top: 22px;
+      padding-top: 18px;
+      border-top: 1px solid var(--border);
+    }
+    .auth-hint {
+      margin: 0 0 14px;
+      color: var(--muted);
+      font-size: 12.5px;
+      line-height: 1.5;
+    }
+    .auth-footer-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 10px;
+    }
+    .portal-links {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .portal-link {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: var(--soft);
+      color: var(--text);
+      text-decoration: none;
+      font-size: 12.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      transition: border-color .16s ease, background .16s ease, color .16s ease;
+    }
+    .portal-link:hover {
+      border-color: var(--accent);
+      background: #f0fdfa;
+      color: var(--accent);
+    }
+    .pin-toggle:focus-visible,
+    .login-btn:focus-visible,
+    .portal-link:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    .portal-link svg { color: var(--muted); flex: none; transition: transform .16s ease, color .16s ease; }
+    .portal-link:hover svg { color: var(--accent); transform: translateX(2px); }
+
+    body.success .auth-card { animation: successPulse .42s ease; }
     @keyframes successPulse { 50% { transform: scale(1.01); } }
-    @media (max-width: 960px) {
-      .login-shell { grid-template-columns: 1fr; }
-      .brand-panel { display: none; }
-      .form-panel { min-height: 100vh; padding: 32px 24px; background: var(--canvas); }
-      .form-card { padding: 32px; border: 1px solid var(--border); border-radius: 16px; background: #fff; box-shadow: 0 12px 35px rgba(11,59,84,.08); }
-      .mobile-brand { display: flex; }
+
+    @media (max-width: 980px) {
+      .welcome-shell { grid-template-columns: 1fr; }
+      .ops-stage { display: none; }
+      .auth-panel {
+        min-height: 100vh;
+        padding: 24px 18px;
+        background: var(--canvas);
+      }
+      .auth-card {
+        padding: 28px 24px;
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        background: #ffffff;
+        box-shadow: 0 12px 32px rgba(9, 48, 69, .08);
+      }
+      .mobile-head { display: flex; }
+      .portal-links { grid-template-columns: 1fr; }
     }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
-      .slideshow { min-height: 0; }
-      .slide { position: relative; inset: auto; margin-bottom: 24px; opacity: 1; transform: none; }
-      .slide-dots { display: none; }
     }
   </style>
 </head>
 <body>
-  <div class="login-shell">
-    <aside class="brand-panel" aria-label="Présentation du pilotage">
-      <div class="brand-grid" aria-hidden="true"></div>
-      <div class="brand-glow" aria-hidden="true"></div>
-      <div class="brand-header">
-        <div class="brand">
-          <svg class="brand-mark" viewBox="0 0 100 100" fill="none" aria-hidden="true"><circle cx="50" cy="50" r="50" fill="#0b3b54"/><rect x="11" y="28" width="78" height="44" rx="22" fill="#29e3c6"/><circle cx="67" cy="50" r="22" fill="#ffffff"/><path d="M74 42.5A10.5 10.5 0 1 0 74 57.5" stroke="#0b3b54" stroke-width="6.5" stroke-linecap="round"/></svg>
-          <span class="brand-name">Pilotage VCC</span>
+  <div class="welcome-shell">
+    <aside class="ops-stage" aria-label="Présentation de la console de supervision">
+      <div class="ops-grid" aria-hidden="true"></div>
+      <div class="ops-ring" aria-hidden="true"></div>
+
+      <header class="ops-head">
+        <div class="brand-lockup">
+          <div class="brand-id">
+            <svg class="brand-mark" viewBox="0 0 100 100" fill="none" aria-hidden="true">
+              <circle cx="50" cy="50" r="50" fill="#0b3b54"/>
+              <rect x="11" y="28" width="78" height="44" rx="22" fill="#29e3c6"/>
+              <circle cx="67" cy="50" r="22" fill="#ffffff"/>
+              <path d="M74 42.5A10.5 10.5 0 1 0 74 57.5" stroke="#0b3b54" stroke-width="6.5" stroke-linecap="round"/>
+            </svg>
+            <span class="brand-title">Pilotage VCC</span>
+          </div>
+          <span class="brand-context">Temps Réel</span>
+        </div>
+      </header>
+
+      <div class="ops-center">
+        <div class="stage-hero-slot">
+          <div class="stage-hero is-active" data-hero="live">
+            <div class="ops-kicker">Activité instantanée</div>
+            <h2 class="ops-title">Vos files et vos agents, en un coup d’œil.</h2>
+            <p class="ops-lead">Suivez l’activité en direct et repérez rapidement les files qui ont besoin d’attention.</p>
+          </div>
+          <div class="stage-hero" data-hero="performance">
+            <div class="ops-kicker">Performance</div>
+            <h2 class="ops-title">Transformez les indicateurs en décisions.</h2>
+            <p class="ops-lead">Comparez l’efficacité, l’assiduité et les temps de traitement sans changer d’outil.</p>
+          </div>
+          <div class="stage-hero" data-hero="alertes">
+            <div class="ops-kicker">Alertes intelligentes</div>
+            <h2 class="ops-title">Anticipez les dépassements avant qu’ils ne surviennent.</h2>
+            <p class="ops-lead">Visualisez les pauses longues, les files saturées et les agents à accompagner.</p>
+          </div>
+        </div>
+
+        <div class="stage-tabs" role="tablist" aria-label="Aperçu des modules">
+          <button type="button" class="stage-tab is-active" role="tab" aria-selected="true" data-stage="live">Files &amp; Agents</button>
+          <button type="button" class="stage-tab" role="tab" aria-selected="false" data-stage="performance">Performance</button>
+          <button type="button" class="stage-tab" role="tab" aria-selected="false" data-stage="alertes">Alertes</button>
+        </div>
+
+        <div class="stage-card">
+          <section class="stage-pane is-active" data-pane="live" aria-label="Aperçu des files et des agents">
+            <div class="pane-top">
+              <span class="pane-title">Agents actifs</span>
+              <span class="pane-sub">48 / 52 en ligne</span>
+            </div>
+            <div class="comp-rows">
+              <div class="comp-row">
+                <span class="comp-name">Disponibles</span>
+                <span class="comp-track"><span class="comp-fill" style="width:76%;background:#10b981"></span></span>
+                <span class="comp-val">14 agents</span>
+              </div>
+              <div class="comp-row">
+                <span class="comp-name">En appel</span>
+                <span class="comp-track"><span class="comp-fill" style="width:88%;background:#3b82f6"></span></span>
+                <span class="comp-val">24 appels</span>
+              </div>
+              <div class="comp-row">
+                <span class="comp-name">En pause</span>
+                <span class="comp-track"><span class="comp-fill" style="width:30%;background:#f59e0b"></span></span>
+                <span class="comp-val">5 agents</span>
+              </div>
+              <div class="comp-row">
+                <span class="comp-name">Taux de service</span>
+                <span class="comp-track"><span class="comp-fill" style="width:94%;background:#29e3c6"></span></span>
+                <span class="comp-val">94,2 %</span>
+              </div>
+            </div>
+          </section>
+
+          <section class="stage-pane" data-pane="performance" aria-label="Indicateurs de performance">
+            <div class="pane-top">
+              <span class="pane-title">Indicateurs consolidés</span>
+              <span class="pane-sub">Vue unifiée</span>
+            </div>
+            <div class="kpi-grid">
+              <div class="kpi-cell">
+                <div class="kpi-label">Efficacité globale</div>
+                <div class="kpi-value mint">87,5 %</div>
+              </div>
+              <div class="kpi-cell">
+                <div class="kpi-label">Assiduité</div>
+                <div class="kpi-value">98,1 %</div>
+              </div>
+              <div class="kpi-cell">
+                <div class="kpi-label">Temps moyen</div>
+                <div class="kpi-value">3m 24s</div>
+              </div>
+              <div class="kpi-cell">
+                <div class="kpi-label">Taux de service</div>
+                <div class="kpi-value">94,2 %</div>
+              </div>
+            </div>
+          </section>
+
+          <section class="stage-pane" data-pane="alertes" aria-label="Points de vigilance">
+            <div class="pane-top">
+              <span class="pane-title">Points d’attention</span>
+              <span class="pane-sub">Veille continue</span>
+            </div>
+            <div class="alert-list">
+              <div class="alert-row">
+                <span class="alert-title"><span class="tl-swatch" style="background:#f59e0b"></span>Pause longue détectée</span>
+                <span class="alert-meta warn">+4 min</span>
+              </div>
+              <div class="alert-row">
+                <span class="alert-title"><span class="tl-swatch" style="background:#10b981"></span>File prioritaire · taux de service stable</span>
+                <span class="alert-meta ok">Nominal</span>
+              </div>
+              <div class="alert-row">
+                <span class="alert-title"><span class="tl-swatch" style="background:#06b6d4"></span>Appels en attente de prise en charge</span>
+                <span class="alert-meta">5 en file</span>
+              </div>
+            </div>
+          </section>
         </div>
       </div>
-      <div class="slideshow" aria-label="Aperçu des fonctionnalités">
-        <article class="slide">
-          <span class="slide-eyebrow">Pilotage temps réel</span>
-          <h2>Vos files et vos agents, en un coup d’œil.</h2>
-          <p>Suivez l’activité en direct et repérez rapidement les files qui ont besoin d’attention.</p>
-          <div class="slide-visual">
-            <div class="visual-row"><span class="visual-label">Agents actifs</span><span class="visual-value">48 / 52</span></div>
-            <div class="bars" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span></div>
-            <div class="slide-meta"><span>Taux de service <strong>94,2 %</strong></span><span>Appels <strong>24</strong></span></div>
-          </div>
-        </article>
-        <article class="slide">
-          <span class="slide-eyebrow">Performance</span>
-          <h2>Transformez les indicateurs en décisions.</h2>
-          <p>Comparez l’efficacité, l’assiduité et les temps de traitement sans changer d’outil.</p>
-          <div class="metric-grid">
-            <div class="metric"><span>Efficacité globale</span><strong>87,5 %</strong></div>
-            <div class="metric"><span>Assiduité</span><strong>98,1 %</strong></div>
-            <div class="metric"><span>Temps moyen</span><strong>3m 24s</strong></div>
-            <div class="metric"><span>Taux de service</span><strong>94,2 %</strong></div>
-          </div>
-        </article>
-        <article class="slide">
-          <span class="slide-eyebrow">Alertes intelligentes</span>
-          <h2>Anticipez les dépassements avant qu’ils ne surviennent.</h2>
-          <p>Visualisez les pauses longues, les files saturées et les agents à accompagner.</p>
-          <div class="alert-list">
-            <div class="alert-item warn"><i></i><span>Pause longue détectée · Lot 4</span></div>
-            <div class="alert-item"><i></i><span>File Chat · taux de service stable</span></div>
-            <div class="alert-item"><i></i><span>Callback · 5 appels en attente</span></div>
-          </div>
-        </article>
-        <div class="slide-dots" aria-hidden="true"><span></span><span></span><span></span></div>
-      </div>
-      <div class="brand-footer">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v5l3 2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <span>Données temps réel · Accès réservé aux managers</span>
-      </div>
+
+      <footer class="ops-foot">
+        <span>Accès réservé aux managers et à l’équipe WFM</span>
+      </footer>
     </aside>
-    <main class="form-panel">
-      <div class="form-card">
-        <div class="mobile-brand">
-          <svg class="brand-mark" viewBox="0 0 100 100" fill="none" aria-hidden="true"><circle cx="50" cy="50" r="50" fill="#0b3b54"/><rect x="11" y="28" width="78" height="44" rx="22" fill="#29e3c6"/><circle cx="67" cy="50" r="22" fill="#ffffff"/><path d="M74 42.5A10.5 10.5 0 1 0 74 57.5" stroke="#0b3b54" stroke-width="6.5" stroke-linecap="round"/></svg>
-          <span>Pilotage VCC</span>
+
+    <main class="auth-panel">
+      <div class="auth-card">
+        <div class="mobile-head">
+          <svg class="brand-mark" viewBox="0 0 100 100" fill="none" aria-hidden="true">
+            <circle cx="50" cy="50" r="50" fill="#0b3b54"/>
+            <rect x="11" y="28" width="78" height="44" rx="22" fill="#29e3c6"/>
+            <circle cx="67" cy="50" r="22" fill="#ffffff"/>
+            <path d="M74 42.5A10.5 10.5 0 1 0 74 57.5" stroke="#0b3b54" stroke-width="6.5" stroke-linecap="round"/>
+          </svg>
+          <div>
+            <div class="mobile-head-title">Pilotage VCC</div>
+            <div class="mobile-head-sub">Temps Réel</div>
+          </div>
         </div>
-        <span class="eyebrow">Accès sécurisé · Code PIN</span>
-        <h1>Bienvenue sur Pilotage VCC</h1>
-        <p class="subtitle">Connectez-vous pour accéder à votre espace de pilotage temps réel.</p>
+
+        <div class="auth-kicker">Accès sécurisé</div>
+        <h1>Bienvenue dans votre espace</h1>
+        <p class="auth-subtitle">Saisissez votre code PIN pour ouvrir votre console de pilotage.</p>
+
         ${form}
-        <div class="form-note">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M8 10V7a4 4 0 0 1 8 0v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-          <span>Utilisez le code PIN fourni par votre administrateur WFM.</span>
+
+        <div class="auth-footer">
+          <p class="auth-hint">Utilisez le code PIN fourni par votre administrateur WFM.</p>
+          <div class="auth-footer-label">Portails de pauses</div>
+          <div class="portal-links">
+            <a class="portal-link" href="/pauses">
+              <span>Espace Agent</span>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </a>
+            <a class="portal-link" href="/admin">
+              <span>Espace Manager</span>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </a>
+          </div>
         </div>
       </div>
     </main>
   </div>
+
+  <script>
+  (() => {
+    const tabs = [...document.querySelectorAll('.stage-tab')];
+    const heroes = [...document.querySelectorAll('.stage-hero')];
+    const panes = [...document.querySelectorAll('.stage-pane')];
+    const stageCard = document.querySelector('.stage-card');
+    if (!tabs.length || !panes.length) return;
+    let idx = 0;
+    let paused = false;
+
+    function activate(target) {
+      tabs.forEach((t, i) => {
+        const on = t.dataset.stage === target;
+        t.classList.toggle('is-active', on);
+        t.setAttribute('aria-selected', on ? 'true' : 'false');
+        if (on) idx = i;
+      });
+      heroes.forEach((h) => h.classList.toggle('is-active', h.dataset.hero === target));
+      panes.forEach((p) => p.classList.toggle('is-active', p.dataset.pane === target));
+    }
+
+    tabs.forEach((tab) => {
+      tab.addEventListener('click', () => {
+        paused = true;
+        activate(tab.dataset.stage);
+      });
+    });
+
+    if (stageCard) {
+      stageCard.addEventListener('mouseenter', () => { paused = true; });
+      stageCard.addEventListener('mouseleave', () => { paused = false; });
+    }
+
+    setInterval(() => {
+      if (paused) return;
+      idx = (idx + 1) % tabs.length;
+      activate(tabs[idx].dataset.stage);
+    }, 6500);
+  })();
+  </script>
 </body>
 </html>`, {
     status: 200,

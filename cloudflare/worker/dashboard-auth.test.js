@@ -97,7 +97,7 @@ test('dashboard PIN login creates an HttpOnly session and protects the dashboard
 
   const protectedPage = await serveDashboard(env, request('/'));
   const loginHtml = await protectedPage.text();
-  assert.match(loginHtml, /Bienvenue sur Pilotage VCC/);
+  assert.match(loginHtml, /Bienvenue dans votre espace/);
   assert.match(loginHtml, /Code PIN/);
   assert.doesNotMatch(loginHtml, /6 chiffres/);
   const authenticatedPage = await serveDashboard(env, request('/', { headers: { Cookie: cookie } }));
