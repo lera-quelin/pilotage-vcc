@@ -226,6 +226,9 @@ class FlashQS:
             if not self.snapshots_path.exists(): return
             d = json.loads(self.snapshots_path.read_text(encoding="utf-8"))
             if d.get("date") != self._today_paris(): return
+            self.snapshots = {c: [None]*self.creneaux_count for c in self.competencies}
+            self.last_snap_cre_idx = -1
+            self.current_cumuls = {c: {"offered": 0, "answered": 0} for c in self.competencies}
             idx = int(d.get("last_snap_cre_idx", -1))
             if idx >= 0 and idx < self.creneaux_count: self.last_snap_cre_idx = idx
             cc = d.get("current_cumuls") or {}
@@ -630,6 +633,7 @@ class FlashQS:
 # 🔥 CHARGEMENT DEPUIS LE BON DOSSIER (Path(__file__).parent)
 HERE = Path(__file__).parent
 FLASH_QS = FlashQS(HERE / "flash_qs_prev.json", HERE / "flash_qs_manual.json", HERE / "flash_qs_snapshots.json")
+_FLASH_RESET_TOKEN = ""
 
 STATE: dict[str, Any] = {"agents": [], "queues": [], "globals": {}, "last_agent_scrape": 0.0, "last_queue_scrape": 0.0, "connected": False, "mode": "starting", "errors": []}
 _MAIL_HIST: dict[str, Any] = {"day": "", "buckets": {}}   # Case-SF par heure Paris : cumuls Offered/Answered (max vus) + dernier Backlog — poussé au DO chaque tick
@@ -684,8 +688,13 @@ def _mail_hist_sample(sf: dict | None):
         _MAIL_HIST_SAVE_TS[0] = now_ts
         _mail_hist_save()
 
-def _mail_hist_payload() -> dict:
-    return {"day": _MAIL_HIST["day"], "buckets": {k: dict(v) for k, v in _MAIL_HIST["buckets"].items()}}
+def _mail_hist_raw_payload() -> dict:
+    buckets = {}
+    for hour, bucket in _MAIL_HIST["buckets"].items():
+        clean = dict(bucket)
+        clean.pop("manual", None)
+        buckets[hour] = clean
+    return {"day": _MAIL_HIST["day"], "buckets": buckets}
 
 # ─── Saisies manuelles des cumuls mails Case-SF (éditables depuis le dash) ───
 # {jour: {heure: {"recu": n, "trait": n}}} — persistées pour survivre aux
@@ -740,16 +749,25 @@ def mail_manual_clear(hour: int, field: str | None = None) -> bool:
     except Exception as e:
         log.warning("[MAIL-MANUAL] clear KO: %s", str(e)[:80]); return False
 
-def _mail_hist_payload() -> dict:
+def _mail_manual_payload() -> dict:
     _mail_manual_purge_old_day()
-    buckets = {k: dict(v) for k, v in _MAIL_HIST["buckets"].items()}
-    manual_data = _MAIL_MANUAL["data"] if _MAIL_MANUAL["day"] == datetime.now(PARIS_TZ).strftime("%Y-%m-%d") else {}
-    for h, fields in (manual_data or {}).items():
-        b = buckets.setdefault(str(h), {"backlog": 0, "recu": 0, "trait": 0})
-        for f, v in fields.items():
-            if f in ("recu", "trait"): b[f] = int(v)
-        b["manual"] = sorted(fields.keys())
-    return {"day": _MAIL_HIST["day"] or datetime.now(PARIS_TZ).strftime("%Y-%m-%d"), "buckets": buckets}
+    today = datetime.now(PARIS_TZ).strftime("%Y-%m-%d")
+    day = _MAIL_MANUAL["day"] or _MAIL_HIST.get("day") or today
+    data = _MAIL_MANUAL["data"] if _MAIL_MANUAL["day"] == day else {}
+    return {"day": day, "data": {str(h): dict(fields) for h, fields in data.items()}}
+
+def _mail_hist_payload() -> dict:
+    displayed = _mail_hist_raw_payload()
+    manual = _mail_manual_payload()
+    if manual["day"] != displayed["day"]:
+        return displayed
+    for hour, fields in manual["data"].items():
+        bucket = displayed["buckets"].setdefault(str(hour), {"backlog": 0, "recu": 0, "trait": 0})
+        for field, value in fields.items():
+            if field in ("recu", "trait"):
+                bucket[field] = int(value)
+        bucket["manual"] = sorted(fields.keys())
+    return displayed
 
 _mail_manual_load()
 _mail_hist_load()
@@ -2012,6 +2030,7 @@ async def post_cmdresult(cid: str, result: dict):
 def _apply_pulled(data: dict) -> bool:
     """Applique les réglages distants (automation, flash QS, prévisions).
     Retourne True si au moins une opération Flash QS a été appliquée → push immédiat."""
+    global _FLASH_RESET_TOKEN
     applied = False
     try:
         cfg = data.get("automation_cfg")
@@ -2031,6 +2050,7 @@ def _apply_pulled(data: dict) -> bool:
                 n = FLASH_QS.clear_all_manual()
                 log.info("[FLASH-OPS] 🧹 clear_all_manual : %d saisies effacées", n)
             elif kind == "reset_all":
+                _FLASH_RESET_TOKEN = str(op.get("reset_token") or "")
                 FLASH_QS.reset_all()
                 log.info("[FLASH-OPS] ♻️ reset_all appliqué (push immédiat)")
             elif kind == "prev_capa":
@@ -2778,7 +2798,8 @@ def _note_tl_need(resp):
 async def _quick_push_tick():
     resp = await push_to_worker({
         "agents": STATE["agents"], "queues": STATE["queues"], "globals": STATE["globals"],
-        "mail_hist": _mail_hist_payload(),
+        "mail_hist": _mail_hist_raw_payload(),
+        "mail_manual": _mail_manual_payload(),
         "connected": True, "mode": "cloud", "server_ts": time.time(),
         "last_agent_scrape": STATE["last_agent_scrape"],
         "last_queue_scrape": STATE["last_queue_scrape"],
@@ -2800,7 +2821,7 @@ async def push_day_arch(kind: str, date: str, data) -> bool:
                 # consultée en historique (sinon il resterait sur le live).
                 # Uniquement pour le jour courant : la réparation DMT d'une
                 # journée passée ne doit pas écraser ses mails archivés.
-                data["mail_hist"] = {"day": _MAIL_HIST.get("day") or "", "buckets": _MAIL_HIST.get("buckets") or {}}
+                data["mail_hist"] = _mail_hist_payload()
             r = await c.post(f"{WORKER_URL}/day_arch", json={"kind": kind, "date": date, "data": data},
                              headers={"Content-Type": "application/json", "X-API-Key": PUSH_KEY})
             return r.status_code == 200
@@ -3344,7 +3365,7 @@ async def login(context):
         await page.close()
 
 async def run_session(start_time: float, restore: bool = True):
-    global _FORCE_REAUTH
+    global _FORCE_REAUTH, _FLASH_RESET_TOKEN
     last_push_time = 0.0; tick_count = 0; rta_fail = 0; last_pull_time = 0.0; had_cmd = False; had_flash = False; team_fails = 0
     team_empty_fails = 0   # container Team OK mais scrape vide (frame sur page d'erreur, filtre modifié…)
     last_planning_time = 0.0
@@ -3358,24 +3379,80 @@ async def run_session(start_time: float, restore: bool = True):
             restored = False
             try:
                 async with httpx.AsyncClient(timeout=10) as client:
-                    r = await client.get(f"{WORKER_URL}/state", headers={"X-API-Key": PUSH_KEY})
+                    prev_state = None
+                    r = await client.get(f"{WORKER_URL}/cumul_state", headers={"X-API-Key": PUSH_KEY})
                     if r.status_code == 200:
-                        prev_state = r.json()
-                        if "flash_qs_internal" in prev_state:
-                            (HERE / "flash_qs_snapshots.json").write_text(json.dumps(prev_state["flash_qs_internal"]), encoding="utf-8")
+                        try: prev_state = r.json()
+                        except Exception: prev_state = None
+                    if not isinstance(prev_state, dict):
+                        r = await client.get(f"{WORKER_URL}/state", headers={"X-API-Key": PUSH_KEY})
+                        if r.status_code == 200:
+                            try: prev_state = r.json()
+                            except Exception: prev_state = None
+                    if isinstance(prev_state, dict):
+                        today = FLASH_QS._today_paris()
+                        fqi = prev_state.get("flash_qs_internal")
+                        if isinstance(fqi, dict):
+                            (HERE / "flash_qs_snapshots.json").write_text(json.dumps(fqi), encoding="utf-8")
                             FLASH_QS._load_snapshots()
-                            fqi = prev_state["flash_qs_internal"] or {}
-                            # 🔥 Ne restaurer que les saisies manuelles du JOUR (jamais celles d'hier)
-                            if (fqi.get("date") == FLASH_QS._today_paris()
-                                    and isinstance(fqi.get("manual"), dict) and fqi["manual"]):
+                            manual_payload = prev_state.get("flash_qs_manual")
+                            if isinstance(manual_payload, dict):
+                                if (manual_payload.get("day") == today
+                                        and isinstance(manual_payload.get("data"), dict)):
+                                    FLASH_QS.manual = manual_payload["data"]
+                                else:
+                                    FLASH_QS.manual = {}
+                            elif isinstance(fqi.get("manual"), dict) and fqi["manual"] and fqi.get("date") == today:
                                 FLASH_QS.manual = fqi["manual"]
-                                FLASH_QS._save_manual()
-                                log.info("✅ %d saisie(s) manuelle(s) du jour restaurée(s) depuis le Worker.",
-                                         sum(len(v) for v in FLASH_QS.manual.values()))
-                            elif isinstance(fqi.get("manual"), dict) and fqi["manual"]:
-                                log.info("🧹 Saisies manuelles datées %s ignorées (on est le %s).",
-                                         fqi.get("date"), FLASH_QS._today_paris())
-                            log.info("✅ État Flash QS restauré depuis le Worker.")
+                            elif fqi.get("date") != today:
+                                FLASH_QS.manual = {}
+                            FLASH_QS._save_manual()
+                            reset = prev_state.get("flash_qs_reset")
+                            if isinstance(reset, dict) and reset.get("day") == today:
+                                _FLASH_RESET_TOKEN = str(reset.get("token") or "")
+                                if fqi.get("date") == today:
+                                    try:
+                                        reset_ts = datetime.fromisoformat(str(reset.get("at", "")).replace("Z", "+00:00"))
+                                        saved_ts = datetime.fromisoformat(str(fqi.get("saved_at", "")).replace("Z", "+00:00"))
+                                        if reset.get("pending") or saved_ts < reset_ts: FLASH_QS.reset_all()
+                                    except Exception:
+                                        if reset.get("pending"): FLASH_QS.reset_all()
+                            else:
+                                _FLASH_RESET_TOKEN = ""
+                            log.info("✅ État Flash QS restauré depuis le Worker durable.")
+                        mh = prev_state.get("mail_hist_raw")
+                        if not isinstance(mh, dict): mh = prev_state.get("mail_hist")
+                        if isinstance(mh, dict) and mh.get("day") == today and isinstance(mh.get("buckets"), dict):
+                            raw_buckets = {}
+                            for hour, bucket in mh["buckets"].items():
+                                if isinstance(bucket, dict):
+                                    clean = dict(bucket)
+                                    clean.pop("manual", None)
+                                    raw_buckets[str(hour)] = clean
+                            _MAIL_HIST["day"] = mh["day"]
+                            _MAIL_HIST["buckets"] = raw_buckets
+                            _mail_hist_save()
+                        mail_manual = prev_state.get("mail_manual")
+                        if isinstance(mail_manual, dict):
+                            if (mail_manual.get("day") == today
+                                    and isinstance(mail_manual.get("data"), dict)):
+                                _MAIL_MANUAL["day"] = mail_manual["day"]
+                                _MAIL_MANUAL["data"] = mail_manual["data"]
+                            else:
+                                _MAIL_MANUAL["day"] = today
+                                _MAIL_MANUAL["data"] = {}
+                            _mail_manual_save()
+                        elif isinstance(mh, dict) and mh.get("day") == today:
+                            derived = {}
+                            for hour, bucket in (mh.get("buckets") or {}).items():
+                                if not isinstance(bucket, dict): continue
+                                fields = {f: bucket[f] for f in (bucket.get("manual") or []) if f in ("recu", "trait") and f in bucket}
+                                if fields: derived[str(hour)] = fields
+                            if derived:
+                                _MAIL_MANUAL["day"] = mh["day"]
+                                _MAIL_MANUAL["data"] = derived
+                                _mail_manual_save()
+                        log.info("✅ Cumuls appels et mails restaurés depuis le Worker durable.")
                         restored = True
             except Exception as e:
                 log.warning(f"⚠️ Restauration état ({attempt + 1}/3) : {e}")
@@ -3583,7 +3660,8 @@ async def run_session(start_time: float, restore: bool = True):
                             "agents": STATE["agents"],
                             "queues": STATE["queues"],
                             "globals": STATE["globals"],
-                            "mail_hist": _mail_hist_payload(),
+                            "mail_hist": _mail_hist_raw_payload(),
+                            "mail_manual": _mail_manual_payload(),
                             "connected": True,
                             "mode": "cloud",
                             "instance_id": INSTANCE_ID,
@@ -3615,7 +3693,8 @@ async def run_session(start_time: float, restore: bool = True):
                                 "last_snap_cre_idx": FLASH_QS.last_snap_cre_idx,
                                 "current_cumuls": FLASH_QS.current_cumuls,
                                 "snapshots": FLASH_QS.snapshots,
-                                "manual": FLASH_QS.manual
+                                "manual": FLASH_QS.manual,
+                                "reset_token": _FLASH_RESET_TOKEN or None
                             }
                         }
                         full_resp = await push_to_worker(push_data)
