@@ -193,7 +193,7 @@ function auRealSegs(entry, d0, d1, max) {
     const s = Date.parse(e.s || "");
     if (isNaN(s)) continue;
     const a = Math.max(s, d0), b = Math.min(s + (e.d || 0), d1);
-    if (b - a < 30000) continue;
+    if (b - a < 1000) continue;
     evs.push([a, b, e]);
   }
   evs.sort((x, y) => x[0] - y[0]);
@@ -226,11 +226,11 @@ function auRealSegs(entry, d0, d1, max) {
   }
   const out = [];
   for (const { a, b, ev } of pieces) {
-    if (b - a < 10000) continue;
+    if (b - a < 5000) continue;
     const e = ev[2], p = out[out.length - 1];
     const l = e.l || (e.lo ? "Déconnecté" : "");
     if (p && p.l === l && p.lo === !!e.lo && (p.m || "") === (e.m || "") && (p.dir || "") === (e.dir || "") && a - p._e <= 120000) { p._e = b; continue; }
-    out.push({ _e: b, l, p: !!e.p, lo: !!e.lo, c: e.c || "", m: e.m || "", dir: e.dir || "", s: a });
+    out.push({ _e: b, l, p: !!e.p, lo: !!e.lo, c: e.c || "", m: e.m || "", dir: e.dir || "", rn: e.rn || "", rs: e.rs || "", rr: e.rr || "", s: a });
     if (out.length >= (max || 300)) break;
   }
   /* Continuité : les activités très courtes (< 30 s) sont écartées plus haut, ce qui laissait de
@@ -241,7 +241,13 @@ function auRealSegs(entry, d0, d1, max) {
     const gap = out[i].s - out[i - 1]._e;
     if (gap > 0 && gap <= 60000) { const mid = out[i - 1]._e + Math.round(gap / 2); out[i - 1]._e = mid; out[i].s = mid; }
   }
-  return out.map(x => ({ s: auFmtTime(x.s), e: auFmtTime(x._e), l: x.l, p: x.p, lo: x.lo, c: x.c, m: x.m, dir: x.dir }));
+  return out.map(x => {
+    const row = { s: auFmtTime(x.s), e: auFmtTime(x._e), l: x.l, p: x.p, lo: x.lo, c: x.c, m: x.m, dir: x.dir };
+    if (x.rn) row.rn = x.rn;
+    if (x.rs) row.rs = x.rs;
+    if (x.rr) row.rr = x.rr;
+    return row;
+  });
 }
 /* Lignes du jour : planning parsé + matching Liste Active (exclut les managers) */
 function auAuditRecs(parsed, iso) {
@@ -931,7 +937,7 @@ export default {
     if (path === "/api/presence" && request.method === "POST") {
       let body = null;
       try { body = await request.json(); } catch (e) { return json({ error: "bad json" }, 400, CORS); }
-      if (!body || !body.agent || (!body.presenceId && !body.presenceName)) return json({ error: "bad body" }, 400, CORS);
+      if (!body || !body.agent || (!body.presenceId && !body.presenceName && !body.releaseOnly)) return json({ error: "bad body" }, 400, CORS);
       try {
         const id = crypto.randomUUID().slice(0, 8);
         const r = await hubPost(env, "/cmd", {
@@ -943,7 +949,8 @@ export default {
           presenceId: body.presenceId || "",
           presenceName: body.presenceName || "",
           description: body.description || "",
-          release: Boolean(body.release),
+          release: Boolean(body.release || body.releaseOnly),
+          releaseOnly: Boolean(body.releaseOnly),
           ts: Date.now(),
         });
         if (!r.ok) throw new Error("hub /cmd status " + r.status);

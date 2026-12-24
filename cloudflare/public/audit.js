@@ -671,6 +671,7 @@ function injectStyles() {
   .au-table tbody tr:hover td{background:var(--row-hover)}
   .au-table tr.au-ok td{background:var(--ok-bg)}
   .au-table td.au-agent{font-weight:600;color:var(--text);white-space:nowrap}
+  .au-table td.au-mono{white-space:nowrap}
   .au-table td.au-dur{font-family:'JetBrains Mono',ui-monospace,monospace;font-weight:600;color:var(--text);white-space:nowrap}
   .au-table td.au-time{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:10px;color:var(--muted);white-space:nowrap}
   .au-check{width:14px;height:14px;accent-color:#10b981;cursor:pointer;flex:none}
@@ -1216,6 +1217,35 @@ const NICE_SECTIONS = [
   ['consultation', 'Consultations médicales (gaps requalifiés)', '#0ea5e9'],
   ['depart', 'Départs anticipés', '#8b5cf6']
 ];
+function resolveEntryNiceId(uid, v) {
+  const direct = String((v && v.nice) || '').trim();
+  if (direct && direct !== '-') return direct;
+  const item = uid ? findItem(uid) : null;
+  if (item && item.nice && String(item.nice).trim() !== '-') return String(item.nice).trim();
+  const agent = String((v && v.agent) || '').trim();
+  const A = window.ASSIDUITE;
+  if (agent && A) {
+    if (typeof A.listeActiveEntry === 'function') {
+      const hit = A.listeActiveEntry({ name: agent });
+      if (hit && hit.nice) return String(hit.nice).trim();
+    }
+    if (typeof A.resolveNiceId === 'function') {
+      const resolved = A.resolveNiceId(agent);
+      if (resolved) return String(resolved).trim();
+    }
+    const list = A.LISTE_ACTIVE_AGENTS;
+    if (list && typeof list === 'object') {
+      const normTxt = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+      const target = normTxt(agent);
+      for (const [id, info] of Object.entries(list)) {
+        if (info && normTxt(info.n) === target) return String(id).trim();
+      }
+    }
+  }
+  const uidSeg = String(uid || '').split('|')[2] || '';
+  if (/^\d{4,}$/.test(uidSeg.trim())) return uidSeg.trim();
+  return '';
+}
 function renderNice(main) {
   const entries = Object.entries(ST.nice);
   const doneAll = entries.filter(([, v]) => v.done).length;
@@ -1240,14 +1270,17 @@ function renderNice(main) {
   </div>`;
 
   const secCards = NICE_SECTIONS.map(([sec, label, col]) => {
-    const rows = entries.filter(([, v]) => v.section === sec).filter(([, v]) => {
-      if (S.filterMode === 'todo' && v.done) return false;
-      if (S.filterMode === 'done' && !v.done) return false;
-      return matchSearch([v.agent, v.date, v.detail]);
-    });
-    return card(label, rows.length, table(['Agent', 'Date', 'Détail de l\'écart', 'Saisi sur Nice'],
-      rows.map(([uid, v]) => `<tr class="${v.done ? 'au-ok' : ''}">
-        ${td(esc(v.agent), 'au-agent')}${td(esc(v.date || ''), 'au-time')}${td(esc(v.detail || ''))}
+    const rows = entries
+      .filter(([, v]) => v.section === sec)
+      .map(([uid, v]) => [uid, v, resolveEntryNiceId(uid, v)])
+      .filter(([, v, niceId]) => {
+        if (S.filterMode === 'todo' && v.done) return false;
+        if (S.filterMode === 'done' && !v.done) return false;
+        return matchSearch([v.agent, niceId, v.date, v.detail]);
+      });
+    return card(label, rows.length, table(['Agent', 'ID NICE', 'Date', 'Détail de l\'écart', 'Saisi sur Nice'],
+      rows.map(([uid, v, niceId]) => `<tr class="${v.done ? 'au-ok' : ''}">
+        ${td(esc(v.agent), 'au-agent')}${td(esc(niceId || '-'), 'au-mono')}${td(esc(v.date || ''), 'au-time')}${td(esc(v.detail || ''))}
         <td style="text-align:center"><label class="au-chk-lbl"><input type="checkbox" class="au-check" data-check="${esc(uid)}" data-nice-done="1" ${v.done ? 'checked' : ''} /> <span>Saisi</span></label></td>
       </tr>`).join(''), 'Aucun écart en attente dans cette rubrique.', { maxH: 300 }),
     { span: 'au-s6', accent: col });
@@ -1459,6 +1492,6 @@ document.addEventListener('DOMContentLoaded', () => {
   if (btn) btn.addEventListener('click', () => { if (!S.built) init(); else render(); });
   if (location.hash.slice(1) === 'audit') init();
 });
-window.AUDIT = { init, render, S, ST, SYNC, COMPUTE, RECC, routeItem, unrouteItem, saveStore, mergeRemote, sliceForDate, remoteLoad, pushDate, paintSync, paintCalc, connectWS, fetchCompute, computeStatus, computeFor, fetchRecurrences, recFor, recStatus, recDays,
+window.AUDIT = { init, render, S, ST, SYNC, COMPUTE, RECC, routeItem, unrouteItem, resolveEntryNiceId, saveStore, mergeRemote, sliceForDate, remoteLoad, pushDate, paintSync, paintCalc, connectWS, fetchCompute, computeStatus, computeFor, fetchRecurrences, recFor, recStatus, recDays,
   latesFor, gapsFor, absencesFor, earlyFor, lunchFor, coffeeFor, nopauseFor, planAnomaliesFor, listFor, planAnomaliesRange, rangeDays, periodLen, applyPeriod };
 })();

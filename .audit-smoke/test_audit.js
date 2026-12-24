@@ -90,6 +90,17 @@ check('render pannes', (els['au-main']._html || '').includes('Pannes impactantes
 const late2 = A.latesFor(isoToday)[0];
 A.routeItem(late2.uid, late2, 'Vrai retard');
 check('Vrai retard → onglet Nice section Retards', A.ST.nice[late2.uid] && A.ST.nice[late2.uid].section === 'retard', JSON.stringify(A.ST.nice[late2.uid]));
+A.S.sub = 'nice'; A.render();
+check('render nice contient colonne ID NICE et ID agent', (els['au-main']._html || '').includes('<th>ID NICE</th>') && (els['au-main']._html || '').includes(`>${nice}<`));
+delete A.ST.nice[late2.uid].nice;
+A.render();
+check('render nice résout ID NICE en repli si absent du record', (els['au-main']._html || '').includes(`>${nice}<`));
+A.S.search = nice; A.render();
+check('render nice filtre par ID NICE', (els['au-main']._html || '').includes(agent));
+A.S.search = '9999999'; A.render();
+check('render nice exclut les lignes ne correspondant pas à ID NICE', !(els['au-main']._html || '').includes(agent));
+A.S.search = '';
+A.S.sub = 'ecart';
 A.unrouteItem(late2.uid);
 A.routeItem(late2.uid, late2, 'Panne / Outage');
 check('Retard requalifié Panne → onglet Pannes', A.ST.pannes[late2.uid] && A.ST.pannes[late2.uid].type === 'Retard', JSON.stringify(A.ST.pannes[late2.uid]));
