@@ -1,4 +1,8 @@
 // Cloudflare Worker - État live + files + stockage portés par le Durable Object StateHub
+import { PausesHub, servePausesPage } from "./pauses.js";
+
+export { PausesHub };
+
 const KV_KEY = "vcc_state";
 const CMDS_KEY = "vcc_cmds";      // file des commandes skills du dashboard
 const OPS_KEY = "vcc_flash_ops";  // file des ops Flash QS / réglages
@@ -12,7 +16,7 @@ const AUDIT_TTL_MS = AUDIT_TTL_S * 1000;
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, X-API-Key",
+  "Access-Control-Allow-Headers": "Content-Type, X-API-Key, Authorization",
 };
 
 // ═══════════════ Module Audit : moteur de calcul serveur ═══════════════
@@ -754,6 +758,24 @@ export default {
 
     // ─── GET /health ───
     if (path === "/health") return json({ ok: true, ts: Date.now() }, 200, CORS);
+
+    // ─── Gestion de pauses : pages autonomes et API persistées dans un DO ───
+    if (["/pauses", "/pauses-agent", "/pauses-agent.html"].includes(path)) {
+      return servePausesPage(env, request, "pauses-agent.html");
+    }
+    if (["/admin", "/pauses/admin", "/pauses-admin", "/pauses-admin.html"].includes(path)) {
+      return servePausesPage(env, request, "pauses-admin.html");
+    }
+    if (path === "/api/pauses" || path.startsWith("/api/pauses/")) {
+      try {
+        const response = await env.PAUSES_HUB.get(env.PAUSES_HUB.idFromName("pauses")).fetch(request);
+        const headers = new Headers(response.headers);
+        for (const [key, value] of Object.entries(CORS)) headers.set(key, value);
+        return new Response(response.body, { status: response.status, headers });
+      } catch (e) {
+        return json({ ok: false, error: "pauses_hub_error", message: String(e) }, 500, CORS);
+      }
+    }
 
     // ─── Temps réel : état live porté par le Durable Object StateHub ───
     // /push (collector) et /state + /state/ws (dashboard) → mémoire du DO + WebSocket.
