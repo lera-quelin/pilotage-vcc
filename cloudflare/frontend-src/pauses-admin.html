@@ -490,11 +490,6 @@
     const parts = String(ts || '').split(' ');
     return parts.length >= 2 ? parts[1] : String(ts || '—');
   }
-  function parseMin(pt) {
-    const m = String(pt || '').match(/(\d+)/);
-    return m ? parseInt(m[1], 10) : 0;
-  }
-
   function showLoader() {
     const el = $('global-loader');
     el.classList.remove('hidden');
@@ -875,10 +870,7 @@
       ? '<div class="text-center text-slate-400 text-xs py-6">Aucune.</div>'
       : inProgress.map((r) => {
         const isLiveVonage = r.source === 'vonage_live';
-        const targetMin = parseMin(r.pauseType);
-        const timerHtml = isLiveVonage || targetMin <= 0
-          ? '<span class="mono font-bold text-xs text-yellow-500" data-elapsed="' + esc(r.startUnix || 0) + '">00:00:00</span>'
-          : '<span class="mono font-bold text-xs text-yellow-500" data-run="' + esc(r.startUnix || 0) + '" data-target="' + esc(targetMin) + '">00:00:00</span>';
+        const timerHtml = '<span class="mono font-bold text-xs text-yellow-500" data-elapsed="' + esc(r.startUnix || 0) + '">00:00:00</span>';
         const actHtml = isLiveVonage
           ? '<span class="px-2 py-0.5 bg-slate-100 text-slate-600 font-bold text-[10px] rounded">Vonage</span>'
           : '<button type="button" data-act="force-end" data-id="' + esc(r.id) + '" class="px-2 py-1 bg-red-500 hover:bg-red-600 text-white font-bold text-[10px] rounded shadow-sm transition active:scale-90" title="Forcer l\'arrêt"><i class="fa-solid fa-stop"></i></button>';
@@ -950,19 +942,6 @@
       const startTs = Number(el.getAttribute('data-elapsed')) || 0;
       if (!startTs) return;
       el.textContent = fmtHMS(Math.max(0, now - startTs));
-    });
-    document.querySelectorAll('[data-run]').forEach((el) => {
-      const startTs = Number(el.getAttribute('data-run')) || 0;
-      const targetMs = (Number(el.getAttribute('data-target')) || 0) * 60 * 1000;
-      if (!startTs) return;
-      const diff = targetMs - (now - startTs);
-      if (diff >= 0) {
-        el.className = 'mono font-bold text-xs text-yellow-500';
-        el.textContent = fmtHMS(diff);
-      } else {
-        el.className = 'mono font-bold text-xs text-red-600 animate-pulse';
-        el.textContent = '+' + fmtHMS(-diff);
-      }
     });
   }
 
