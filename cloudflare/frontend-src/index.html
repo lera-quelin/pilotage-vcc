@@ -11193,13 +11193,16 @@ window.vccStepDate = function (inputId, deltaDays) {
     } else {
       rList.innerHTML = inProgress.map((r) => {
         const isLiveVonage = r.source === 'vonage_live';
+        const withoutValidationBadge = r.withoutValidation
+          ? '<span class="gp-st" style="display:inline-block;background:#dc2626;color:#fff;padding:2px 6px;border-radius:999px;font-size:9px;">sans validation</span>'
+          : '';
         const timerHtml = '<span class="mono" style="font-weight:800;font-size:12px;color:var(--gp-pause-yellow);" data-gp-elapsed="' + _gpEsc(r.startUnix || 0) + '">00:00:00</span>';
         const actionHtml = isLiveVonage
           ? '<span class="gp-st done">Live Vonage</span>'
           : '<button type="button" class="gp-btn err xs" data-gp-act="force-end" data-id="' + _gpEsc(r.id) + '">Forcer l’arrêt</button>';
         return '<div class="gp-list-item">' +
           '<div class="gp-agent-col">' +
-            '<div class="gp-agent-name">' + _gpEsc(r.agentName) + '</div>' +
+            '<div class="gp-agent-name" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' + _gpEsc(r.agentName) + withoutValidationBadge + '</div>' +
             '<div class="gp-agent-sub">' + _gpEsc(r.pauseType) + ' · ' + _gpEsc(r.agentStatus || 'Chat') + ' · départ ' + _gpEsc(_gpShortTime(r.startTxt || r.timestamp)) + '</div>' +
           '</div>' +
           '<div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">' +
