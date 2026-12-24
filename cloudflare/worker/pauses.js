@@ -322,7 +322,7 @@ function unauthorizedAgent() {
   return json({ ok: false, error: "agent_unauthorized", message: "Session agent expirée ou requise." }, 401);
 }
 
-async function routePauses(request, service, vonage, limiter, isDashboardTokenValid) {
+export async function routePauses(request, service, vonage, limiter, isDashboardTokenValid) {
   const url = new URL(request.url);
   const route = url.pathname.slice("/api/pauses".length).replace(/^\/+/, "");
   const method = request.method;
@@ -385,21 +385,27 @@ async function routePauses(request, service, vonage, limiter, isDashboardTokenVa
   }
   if (method === "POST" && route === "agent/change-pin") return resultResponse(service.changeAgentPin(agent.agentId, body.currentPin, body.newPin));
   if (method === "POST" && route === "agent/me") {
+    const summary = vonage ? await vonage.getAgentVonageSummary(agent) : null;
+    service.syncAgentWithVonage(agent, summary);
     const localData = await service.getAgentRequests({ agent, skipVonage: true });
-    return json({ ok: true, data: await service.enrichAgentWithVonage(localData, agent) });
+    return json({ ok: true, data: await service.enrichAgentWithVonage(localData, agent, summary) });
   }
   if (method === "POST" && route === "agent/canal") return resultResponse(await service.setAgentStatus(String(body.canal || ""), { agent }));
   if (method === "POST" && route === "agent/request") return resultResponse(await service.requestPause(String(body.pauseType || ""), { agent }));
   if (method === "POST" && route === "agent/start") {
     const result = await service.startPause(String(body.requestId || ""), { agent, skipVonage: true });
     if (!result.success) return resultResponse(result, 200, result.error === "forbidden" ? 403 : 400);
-    const vonageSync = vonage ? await vonage.triggerStartPausePresence(agent) : null;
+    const vonageSync = result.alreadyStarted
+      ? { attempted: false, ok: true, synced: true, alreadyInPause: true, description: "Pause cafe" }
+      : vonage ? await vonage.triggerStartPausePresence(agent) : null;
     return json({ ok: true, data: { ...result, vonageSync } });
   }
   if (method === "POST" && route === "agent/end") {
     const result = await service.endPause(String(body.requestId || ""), { agent, skipVonage: true });
     if (!result.success) return resultResponse(result, 200, result.error === "forbidden" ? 403 : 400);
-    const vonageSync = vonage ? await vonage.triggerEndPausePresence(agent) : null;
+    const vonageSync = result.alreadyEnded
+      ? { attempted: false, ok: true, synced: true, alreadyEndedOnVonage: true }
+      : vonage ? await vonage.triggerEndPausePresence(agent) : null;
     return json({ ok: true, data: { ...result, vonageSync } });
   }
   if (method === "POST" && route === "agent/cancel") {

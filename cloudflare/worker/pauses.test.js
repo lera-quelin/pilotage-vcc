@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PausesHub, servePausesPage } from './pauses.js';
+import { PausesHub, servePausesPage, routePauses } from './pauses.js';
 
 const directorySource = `const LISTE_ACTIVE_AGENTS = {
   "123": { "n": "TEST Agent", "c": "LOT 4", "l": "Agent WEB_PST42_001", "w": "1" },
@@ -111,4 +111,82 @@ test('agent 5-digit PIN setup and login use the existing directory', async () =>
   const login = await call(hub, '/api/pauses/agent/login', post({ agentId: '123', pin: '12345' }));
   assert.equal(login.response.status, 200);
   assert.equal(login.body.data.success, true);
+});
+
+
+const routeLimiter = { isLimited: () => false, clear() {}, record() {} };
+const routeAgent = { agentId: '123', name: 'TEST Agent', nameUpper: 'TEST AGENT' };
+
+test('worker agent/me synchronizes Vonage before enriching local data', async () => {
+  const summary = { available: true, liveState: { matched: true } };
+  const calls = [];
+  const service = {
+    verifyAgentSession: () => routeAgent,
+    syncAgentWithVonage: (agent, value) => { calls.push(['sync', agent, value]); },
+    getAgentRequests: async (ctx) => { calls.push(['get', ctx]); return { local: true }; },
+    enrichAgentWithVonage: async (localData, agent, value) => {
+      calls.push(['enrich', localData, agent, value]);
+      return { ...localData, vonage: value };
+    },
+  };
+  const vonage = { getAgentVonageSummary: async () => summary };
+  const response = await routePauses(
+    request('/api/pauses/agent/me', post({}, 'agent-token')),
+    service,
+    vonage,
+    routeLimiter,
+    async () => false,
+  );
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.ok, true);
+  assert.deepEqual(body.data.vonage, summary);
+  assert.deepEqual(calls.map(([name]) => name), ['sync', 'get', 'enrich']);
+  assert.equal(calls[0][2], summary);
+  assert.equal(calls[1][1].skipVonage, true);
+  assert.equal(calls[2][3], summary);
+});
+
+test('worker agent/start does not retrigger Vonage when the pause already started', async () => {
+  let triggerCount = 0;
+  const service = {
+    verifyAgentSession: () => routeAgent,
+    startPause: async () => ({ success: true, alreadyStarted: true }),
+  };
+  const vonage = {
+    triggerStartPausePresence: async () => { triggerCount++; return { ok: false }; },
+  };
+  const response = await routePauses(
+    request('/api/pauses/agent/start', post({ requestId: 'REQ-1' }, 'agent-token')),
+    service,
+    vonage,
+    routeLimiter,
+    async () => false,
+  );
+  const body = await response.json();
+  assert.equal(body.data.alreadyStarted, true);
+  assert.equal(body.data.vonageSync.alreadyInPause, true);
+  assert.equal(triggerCount, 0);
+});
+
+test('worker agent/end does not retrigger Vonage when the pause already ended', async () => {
+  let triggerCount = 0;
+  const service = {
+    verifyAgentSession: () => routeAgent,
+    endPause: async () => ({ success: true, alreadyEnded: true }),
+  };
+  const vonage = {
+    triggerEndPausePresence: async () => { triggerCount++; return { ok: false }; },
+  };
+  const response = await routePauses(
+    request('/api/pauses/agent/end', post({ requestId: 'REQ-1' }, 'agent-token')),
+    service,
+    vonage,
+    routeLimiter,
+    async () => false,
+  );
+  const body = await response.json();
+  assert.equal(body.data.alreadyEnded, true);
+  assert.equal(body.data.vonageSync.alreadyEndedOnVonage, true);
+  assert.equal(triggerCount, 0);
 });
