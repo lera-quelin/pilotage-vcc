@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: gestion-de-pause
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: TIMEZONE
+        value: Europe/Paris
+      - key: GCHAT_WEBHOOK_URL
+        sync: false
