@@ -528,6 +528,8 @@
     currentActivePauseStatus: null,
     currentActivePauseValidationUnix: null,
     currentActivePauseExpired: false,
+    currentActivePauseWarned: false,
+    lastPauseAlertKey: '',
     currentActivePausePendingId: '',
     currentActivePauseSource: '',
     currentCountdownStartMs: 0,
@@ -604,10 +606,9 @@
       if (STATE.audioCtx.state === 'suspended') STATE.audioCtx.resume();
     } catch {}
   }
-  function playValidationMelody() {
+  function playToneSequence(notes) {
     initAudio();
     if (!STATE.audioCtx) return;
-    const notes = [523.25, 659.25, 783.99];
     notes.forEach((freq, index) => {
       try {
         const osc = STATE.audioCtx.createOscillator();
@@ -624,6 +625,12 @@
         osc.stop(start + 0.15);
       } catch {}
     });
+  }
+  function playValidationMelody() {
+    playToneSequence([523.25, 659.25, 783.99]);
+  }
+  function playExpirationMelody() {
+    playToneSequence([392, 329.63, 261.63]);
   }
   function playBeep() {
     if (!STATE.audioCtx || STATE.beepInterval) return;
@@ -1123,8 +1130,20 @@
     }
   }
 
+  function updatePauseAudioAlert() {
+    const id = String(STATE.currentActivePauseId || '');
+    const level = STATE.currentActivePauseExpired ? 2 : STATE.currentActivePauseWarned ? 1 : 0;
+    const key = id ? `${id}:${level}` : '';
+    const previous = STATE.lastPauseAlertKey;
+    STATE.lastPauseAlertKey = key;
+    if (!id || !previous || previous === key) return;
+    if (level === 1) playValidationMelody();
+    if (level === 2) playExpirationMelody();
+  }
+
   function updateAgentWarnings() {
     if (!STATE.token || STATE.currentView !== 'agent') return;
+    updatePauseAudioAlert();
     if (STATE.dailyQuota && STATE.dailyQuota.isLiveCoffee && STATE.dailyQuota.fetchedAt > 0) {
       const nowServer = Date.now() + STATE.serverOffsetMs;
       const delta = Math.max(0, nowServer - STATE.dailyQuota.fetchedAt);
@@ -1225,6 +1244,8 @@
       STATE.currentActivePauseStatus = null;
       STATE.currentActivePauseValidationUnix = null;
       STATE.currentActivePauseExpired = false;
+      STATE.currentActivePauseWarned = false;
+      STATE.lastPauseAlertKey = '';
       STATE.currentActivePausePendingId = '';
       STATE.currentActivePauseSource = '';
       STATE.currentCountdownStartMs = 0;
@@ -1271,6 +1292,7 @@
       STATE.currentActivePauseId !== activePause.id ||
       STATE.currentActivePauseStatus !== activePause.status ||
       STATE.currentActivePauseExpired !== Boolean(activePause.expired) ||
+      STATE.currentActivePauseWarned !== Boolean(activePause.warned) ||
       STATE.currentActivePausePendingId !== pendingId ||
       STATE.currentActivePauseSource !== String(activePause.source || '');
 
@@ -1287,6 +1309,7 @@
       STATE.currentActivePauseStatus = activePause.status;
       STATE.currentActivePauseValidationUnix = activePause.validationUnix;
       STATE.currentActivePauseExpired = Boolean(activePause.expired);
+      STATE.currentActivePauseWarned = Boolean(activePause.warned);
       STATE.currentActivePausePendingId = pendingId;
       STATE.currentActivePauseSource = String(activePause.source || '');
 
