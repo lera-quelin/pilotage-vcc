@@ -50,16 +50,20 @@ function mkDOState() {
 }
 
 const code = fs.readFileSync(path.join(__dirname, '..', 'cloudflare', 'worker', 'index.js'), 'utf8');
-const mod = code.replace(/export default \{/, 'const worker_default = {').replace(/export class StateHub/, 'class StateHub');
+const mod = code
+  .replace(/^import .*;\s*$/gm, '')
+  .replace(/^export \{ PausesHub \};\s*$/gm, '')
+  .replace(/export default \{/, 'const worker_default = {')
+  .replace(/export class StateHub/, 'class StateHub');
 class ResponseShim {
   constructor(body, init) { this.status = (init && init.status) || 200; this.body = body; this.headers = new Headers((init && init.headers) || {}); }
   get ok() { return this.status >= 200 && this.status < 300; }
   async json() { return JSON.parse(this.body); }
   async text() { return String(this.body); }
 }
-const sandbox = new Function('crypto', 'ResponseShim', 'const Response = ResponseShim;\n' + mod + '\nreturn { worker_default, StateHub };')({
+const sandbox = new Function('crypto', 'ResponseShim', 'servePausesPage', 'const Response = ResponseShim;\n' + mod + '\nreturn { worker_default, StateHub };')({
   randomUUID: () => 'xxxx-xxxx'
-}, ResponseShim);
+}, ResponseShim, async () => new Response('pauses'));
 
 const KV = mkKV();
 const env = { PUSH_API_KEY: 'k', STATE_KV: KV, STATE_HUB: null, ASSETS: { async fetch() { return new Response('asset'); } } };
