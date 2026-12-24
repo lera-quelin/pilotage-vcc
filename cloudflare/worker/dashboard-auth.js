@@ -114,12 +114,12 @@ export function dashboardLoginPage(env) {
     ? `<form id="pin-form" class="login-form">
   <label for="pin">Code PIN</label>
   <div class="input-wrap">
-    <input id="pin" name="pin" type="password" inputmode="numeric" autocomplete="current-password" required autofocus placeholder="••••••">
-    <span class="input-glow"></span>
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="8" cy="15" r="4" stroke="currentColor" stroke-width="1.8"/><path d="m11 12 8-8m-3 3 3 3m-6 0 3 3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <input id="pin" name="pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="6" required autofocus placeholder="••••••">
   </div>
   <button type="submit" class="login-btn">
     <span>Accéder au dashboard</span>
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <svg class="btn-arrow" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
   </button>
   <p id="error" role="alert"></p>
 </form>
@@ -156,423 +156,290 @@ document.getElementById('pin-form').addEventListener('submit', async (event) => 
   <title>Bienvenue — Pilotage VCC</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
   <style>
     *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
     :root {
-      --bg: #0a0f1a;
-      --bg-2: #0d1420;
-      --card: rgba(255,255,255,0.03);
-      --card-border: rgba(255,255,255,0.08);
-      --text: #f1f5f9;
-      --text-2: #94a3b8;
+      --canvas: #eef3f7;
+      --surface: #ffffff;
+      --navy: #0b3b54;
+      --navy-dark: #072638;
+      --mint: #29e3c6;
+      --teal: #0d9488;
+      --text: #0f172a;
       --muted: #64748b;
-      --accent: #14b8a6;
-      --accent-2: #0d9488;
-      --accent-glow: rgba(20,184,166,0.15);
-      --ok: #10b981;
-      --warn: #f59e0b;
-      --err: #f43f5e;
-      --info: #3b82f6;
+      --border: #e1ecf3;
+      --error: #b42318;
     }
-    html, body { height: 100%; }
+    html, body { min-height: 100%; }
     body {
       margin: 0;
       min-height: 100vh;
-      display: grid;
-      place-items: center;
-      background: var(--bg);
+      background: var(--canvas);
       color: var(--text);
-      font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
-      overflow: hidden;
+      font-family: 'DM Sans', system-ui, sans-serif;
+      overflow-x: hidden;
+    }
+    .login-shell { min-height: 100vh; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); }
+    .brand-panel {
       position: relative;
-    }
-    /* Animated mesh gradient background */
-    .bg-mesh {
-      position: fixed;
-      inset: 0;
-      z-index: 0;
-      background:
-        radial-gradient(at 20% 30%, rgba(20,184,166,0.12) 0%, transparent 50%),
-        radial-gradient(at 80% 20%, rgba(59,130,246,0.08) 0%, transparent 50%),
-        radial-gradient(at 40% 80%, rgba(139,92,246,0.06) 0%, transparent 50%),
-        radial-gradient(at 90% 90%, rgba(20,184,166,0.08) 0%, transparent 50%);
-      animation: meshMove 20s ease-in-out infinite alternate;
-    }
-    @keyframes meshMove {
-      0% { transform: scale(1) rotate(0deg); }
-      100% { transform: scale(1.1) rotate(2deg); }
-    }
-    /* Grid overlay */
-    .bg-grid {
-      position: fixed;
-      inset: 0;
-      z-index: 0;
-      background-image:
-        linear-gradient(rgba(255,255,255,0.02) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(255,255,255,0.02) 1px, transparent 1px);
-      background-size: 50px 50px;
-      mask-image: radial-gradient(ellipse 80% 60% at 50% 40%, black 40%, transparent 100%);
-    }
-    /* Floating data cards */
-    .float-cards {
-      position: fixed;
-      inset: 0;
-      z-index: 0;
-      pointer-events: none;
       overflow: hidden;
-    }
-    .float-card {
-      position: absolute;
-      background: var(--card);
-      border: 1px solid var(--card-border);
-      border-radius: 12px;
-      padding: 14px 16px;
-      backdrop-filter: blur(8px);
-      opacity: 0.4;
-      animation: floatCard 8s ease-in-out infinite;
-    }
-    .float-card .fc-label {
-      font-size: 10px;
-      color: var(--muted);
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      margin-bottom: 6px;
-    }
-    .float-card .fc-value {
-      font-family: 'JetBrains Mono', monospace;
-      font-size: 20px;
-      font-weight: 700;
-      color: var(--text);
-    }
-    .float-card .fc-delta {
-      font-size: 11px;
-      margin-top: 4px;
-    }
-    .fc-delta.up { color: var(--ok); }
-    .fc-delta.down { color: var(--err); }
-    .fc-card-1 { top: 12%; left: 8%; animation-delay: 0s; }
-    .fc-card-2 { top: 20%; right: 10%; animation-delay: -2s; }
-    .fc-card-3 { bottom: 18%; left: 12%; animation-delay: -4s; }
-    .fc-card-4 { bottom: 25%; right: 8%; animation-delay: -6s; }
-    @keyframes floatCard {
-      0%, 100% { transform: translateY(0) rotate(0deg); }
-      50% { transform: translateY(-12px) rotate(1deg); }
-    }
-    /* Mini bar chart animation */
-    .float-bars {
-      position: absolute;
-      bottom: 8%;
-      left: 50%;
-      transform: translateX(-50%);
       display: flex;
-      gap: 4px;
-      align-items: flex-end;
-      height: 40px;
-      opacity: 0.3;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 40px;
+      padding: 48px;
+      color: #fff;
+      background:
+        radial-gradient(circle at 18% 18%, rgba(41,227,198,.14) 0%, transparent 45%),
+        radial-gradient(circle at 86% 84%, rgba(20,184,166,.12) 0%, transparent 48%),
+        linear-gradient(155deg, #072638 0%, #0b3b54 55%, #093045 100%);
     }
-    .float-bars span {
-      width: 6px;
-      background: var(--accent);
-      border-radius: 2px 2px 0 0;
-      animation: barPulse 2s ease-in-out infinite;
+    .brand-grid {
+      position: absolute;
+      inset: 0;
+      background-image: linear-gradient(rgba(255,255,255,.04) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.04) 1px, transparent 1px);
+      background-size: 32px 32px;
+      mask-image: linear-gradient(to bottom, black, transparent 92%);
     }
-    .float-bars span:nth-child(1) { height: 30%; animation-delay: 0s; }
-    .float-bars span:nth-child(2) { height: 60%; animation-delay: 0.1s; }
-    .float-bars span:nth-child(3) { height: 40%; animation-delay: 0.2s; }
-    .float-bars span:nth-child(4) { height: 80%; animation-delay: 0.3s; }
-    .float-bars span:nth-child(5) { height: 55%; animation-delay: 0.4s; }
-    .float-bars span:nth-child(6) { height: 90%; animation-delay: 0.5s; }
-    .float-bars span:nth-child(7) { height: 70%; animation-delay: 0.6s; }
-    .float-bars span:nth-child(8) { height: 100%; animation-delay: 0.7s; }
-    @keyframes barPulse {
-      0%, 100% { transform: scaleY(1); opacity: 0.6; }
-      50% { transform: scaleY(1.3); opacity: 1; }
+    .brand-glow {
+      position: absolute;
+      top: -100px;
+      right: -100px;
+      width: 320px;
+      height: 320px;
+      border-radius: 50%;
+      background: rgba(41,227,198,.12);
+      filter: blur(80px);
+      animation: glowFloat 12s ease-in-out infinite alternate;
     }
-    /* Live ticker */
-    .live-ticker {
-      position: fixed;
+    @keyframes glowFloat { to { transform: translate(-40px, 60px) scale(1.1); } }
+    .brand-header, .brand-footer, .slideshow { position: relative; z-index: 1; }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand-mark { width: 44px; height: 44px; flex: none; }
+    .brand-name { font-family: 'Plus Jakarta Sans', sans-serif; font-size: 18px; font-weight: 700; }
+    .slideshow { min-height: 360px; }
+    .slide {
+      position: absolute;
       top: 0;
       left: 0;
       right: 0;
-      z-index: 1;
-      background: rgba(10,15,26,0.8);
-      border-bottom: 1px solid var(--card-border);
-      backdrop-filter: blur(8px);
-      padding: 8px 0;
-      overflow: hidden;
-    }
-    .ticker-track {
-      display: flex;
-      gap: 40px;
-      white-space: nowrap;
-      animation: tickerScroll 30s linear infinite;
-      font-family: 'JetBrains Mono', monospace;
-      font-size: 11px;
-      color: var(--muted);
-    }
-    .ticker-track span { display: inline-flex; align-items: center; gap: 6px; }
-    .ticker-track .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); animation: dotPulse 2s infinite; }
-    .ticker-track .dot.warn { background: var(--warn); }
-    .ticker-track .dot.info { background: var(--info); }
-    @keyframes tickerScroll {
-      0% { transform: translateX(0); }
-      100% { transform: translateX(-50%); }
-    }
-    @keyframes dotPulse {
-      0%, 100% { opacity: 1; }
-      50% { opacity: 0.4; }
-    }
-    /* Main login card */
-    main {
-      position: relative;
-      z-index: 2;
-      width: min(92vw, 420px);
-      padding: 40px;
-      background: rgba(255,255,255,0.04);
-      border: 1px solid var(--card-border);
-      border-radius: 20px;
-      backdrop-filter: blur(20px);
-      box-shadow: 0 25px 50px -12px rgba(0,0,0,0.5);
-      animation: cardIn 0.6s cubic-bezier(0.16, 1, 0.3, 1) both;
-    }
-    @keyframes cardIn {
-      from { opacity: 0; transform: translateY(20px) scale(0.98); }
-      to { opacity: 1; transform: translateY(0) scale(1); }
-    }
-    .logo {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      margin-bottom: 24px;
-    }
-    .logo-icon {
-      width: 36px;
-      height: 36px;
-      background: linear-gradient(135deg, var(--accent), var(--accent-2));
-      border-radius: 10px;
-      display: grid;
-      place-items: center;
-      font-size: 18px;
-      box-shadow: 0 4px 15px var(--accent-glow);
-    }
-    .logo-text {
-      font-size: 15px;
-      font-weight: 700;
-      color: var(--text);
-    }
-    .logo-text span { color: var(--accent); }
-    h1 {
-      font-size: 24px;
-      font-weight: 800;
-      margin: 0 0 8px;
-      background: linear-gradient(135deg, var(--text) 30%, var(--accent) 100%);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-      background-clip: text;
-    }
-    .subtitle {
-      color: var(--text-2);
-      font-size: 14px;
-      line-height: 1.6;
-      margin-bottom: 28px;
-    }
-    .login-form label {
-      display: block;
-      font-size: 12px;
-      font-weight: 600;
-      color: var(--text-2);
-      margin-bottom: 8px;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-    }
-    .input-wrap { position: relative; margin-bottom: 16px; }
-    .input-wrap input {
-      box-sizing: border-box;
-      width: 100%;
-      padding: 16px 18px;
-      font-size: 24px;
-      font-family: 'JetBrains Mono', monospace;
-      letter-spacing: 8px;
-      text-align: center;
-      background: rgba(0,0,0,0.2);
-      border: 1px solid var(--card-border);
-      border-radius: 12px;
-      color: var(--text);
-      outline: none;
-      transition: border-color 0.2s, box-shadow 0.2s;
-    }
-    .input-wrap input::placeholder { color: var(--muted); letter-spacing: 8px; }
-    .input-wrap input:focus {
-      border-color: var(--accent);
-      box-shadow: 0 0 0 3px var(--accent-glow);
-    }
-    .input-glow {
-      position: absolute;
-      inset: -2px;
-      border-radius: 14px;
-      background: linear-gradient(135deg, var(--accent), transparent, var(--accent));
+      bottom: 32px;
       opacity: 0;
-      z-index: -1;
-      transition: opacity 0.3s;
-      filter: blur(8px);
+      transform: translateY(14px);
+      animation: slideCycle 18s ease-in-out infinite;
     }
-    .input-wrap input:focus ~ .input-glow { opacity: 0.3; }
+    .slide:nth-child(2) { animation-delay: 6s; }
+    .slide:nth-child(3) { animation-delay: 12s; }
+    @keyframes slideCycle {
+      0% { opacity: 0; transform: translateY(14px); }
+      4%, 28% { opacity: 1; transform: translateY(0); }
+      34%, 100% { opacity: 0; transform: translateY(-10px); }
+    }
+    .slide-eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--mint);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: .12em;
+      text-transform: uppercase;
+    }
+    .slide-eyebrow::before { content: ''; width: 20px; height: 2px; border-radius: 2px; background: var(--mint); }
+    .slide h2 {
+      max-width: 480px;
+      margin: 16px 0 12px;
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: clamp(26px, 3vw, 40px);
+      line-height: 1.15;
+      letter-spacing: -.02em;
+    }
+    .slide p { max-width: 460px; color: #cbd5e1; font-size: 15px; line-height: 1.7; }
+    .slide-visual {
+      max-width: 420px;
+      margin-top: 24px;
+      padding: 16px;
+      border: 1px solid rgba(255,255,255,.12);
+      border-radius: 14px;
+      background: rgba(255,255,255,.06);
+      backdrop-filter: blur(8px);
+    }
+    .visual-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .visual-label { color: #e2e8f0; font-size: 12px; }
+    .visual-value { color: var(--mint); font-family: 'JetBrains Mono', monospace; font-size: 20px; font-weight: 700; }
+    .bars { display: flex; align-items: flex-end; gap: 6px; height: 44px; margin-top: 14px; }
+    .bars span { flex: 1; border-radius: 4px 4px 2px 2px; background: linear-gradient(to top, var(--teal), var(--mint)); opacity: .75; animation: barPulse 2.4s ease-in-out infinite; }
+    .bars span:nth-child(1) { height: 35%; animation-delay: 0s; }
+    .bars span:nth-child(2) { height: 55%; animation-delay: .15s; }
+    .bars span:nth-child(3) { height: 45%; animation-delay: .3s; }
+    .bars span:nth-child(4) { height: 75%; animation-delay: .45s; }
+    .bars span:nth-child(5) { height: 60%; animation-delay: .6s; }
+    .bars span:nth-child(6) { height: 95%; animation-delay: .75s; }
+    @keyframes barPulse { 0%, 100% { transform: scaleY(.75); opacity: .45; } 50% { transform: scaleY(1); opacity: .95; } }
+    .slide-meta { display: flex; gap: 16px; margin-top: 12px; color: #94a3b8; font-size: 11px; }
+    .slide-meta strong { color: #fff; font-family: 'JetBrains Mono', monospace; }
+    .metric-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; max-width: 420px; margin-top: 20px; }
+    .metric { padding: 12px; border: 1px solid rgba(255,255,255,.12); border-radius: 10px; background: rgba(255,255,255,.06); }
+    .metric span { display: block; color: #94a3b8; font-size: 11px; }
+    .metric strong { display: block; margin-top: 4px; color: var(--mint); font-family: 'JetBrains Mono', monospace; font-size: 18px; }
+    .alert-list { display: grid; gap: 8px; max-width: 420px; margin-top: 20px; }
+    .alert-item { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid rgba(255,255,255,.12); border-radius: 10px; background: rgba(255,255,255,.06); color: #e2e8f0; font-size: 12px; }
+    .alert-item i { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--mint); box-shadow: 0 0 0 4px rgba(41,227,198,.12); animation: dotPulse 2s infinite; }
+    .alert-item.warn i { background: #fbbf24; box-shadow: 0 0 0 4px rgba(251,191,36,.12); }
+    @keyframes dotPulse { 50% { opacity: .45; } }
+    .slide-dots { position: absolute; bottom: 0; left: 0; display: flex; gap: 6px; }
+    .slide-dots span { width: 18px; height: 3px; border-radius: 3px; background: rgba(255,255,255,.2); animation: dotCycle 18s linear infinite; }
+    .slide-dots span:nth-child(2) { animation-delay: 6s; }
+    .slide-dots span:nth-child(3) { animation-delay: 12s; }
+    @keyframes dotCycle { 0%, 28% { background: var(--mint); } 34%, 100% { background: rgba(255,255,255,.2); } }
+    .brand-footer { display: flex; align-items: center; gap: 8px; color: #94a3b8; font-size: 12px; }
+    .brand-footer svg { flex: none; color: var(--mint); }
+    .form-panel { display: flex; align-items: center; justify-content: center; padding: 48px; background: var(--surface); }
+    .form-card { width: 100%; max-width: 440px; animation: cardIn .5s ease both; }
+    @keyframes cardIn { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+    .mobile-brand { display: none; align-items: center; gap: 10px; margin-bottom: 24px; color: var(--navy); font-family: 'Plus Jakarta Sans', sans-serif; font-weight: 700; }
+    .mobile-brand .brand-mark { width: 40px; height: 40px; }
+    .eyebrow { display: inline-flex; align-items: center; padding: 6px 10px; border: 1px solid #cbfbf1; border-radius: 999px; background: #f0fdfa; color: var(--teal); font-size: 11px; font-weight: 700; }
+    h1 { margin: 18px 0 10px; color: var(--navy); font-family: 'Plus Jakarta Sans', sans-serif; font-size: 30px; line-height: 1.2; letter-spacing: -.02em; }
+    .subtitle { margin: 0 0 28px; color: var(--muted); font-size: 15px; line-height: 1.6; }
+    .login-form label { display: block; margin-bottom: 8px; color: #334155; font-size: 13px; font-weight: 600; }
+    .input-wrap { position: relative; }
+    .input-wrap svg { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: #94a3b8; pointer-events: none; }
+    .input-wrap input {
+      width: 100%;
+      padding: 13px 14px 13px 42px;
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      background: #fff;
+      color: var(--text);
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 18px;
+      letter-spacing: .35em;
+      outline: none;
+      transition: border-color .2s, box-shadow .2s;
+    }
+    .input-wrap input::placeholder { color: #94a3b8; }
+    .input-wrap input:focus { border-color: var(--teal); box-shadow: 0 0 0 3px rgba(13,148,136,.15); }
     .login-btn {
       width: 100%;
-      padding: 16px;
-      border: 0;
-      border-radius: 12px;
-      background: linear-gradient(135deg, var(--accent), var(--accent-2));
-      color: #fff;
-      font-family: inherit;
-      font-size: 14px;
-      font-weight: 700;
-      cursor: pointer;
+      margin-top: 16px;
+      padding: 12px 16px;
       display: flex;
       align-items: center;
       justify-content: center;
       gap: 8px;
-      transition: transform 0.2s, box-shadow 0.2s;
-      box-shadow: 0 4px 20px var(--accent-glow);
-    }
-    .login-btn:hover { transform: translateY(-2px); box-shadow: 0 8px 30px var(--accent-glow); }
-    .login-btn:active { transform: translateY(0); }
-    .login-btn.loading { pointer-events: none; opacity: 0.7; }
-    .login-btn.loading svg { animation: spin 1s linear infinite; }
-    @keyframes spin { to { transform: rotate(360deg); } }
-    #error, .error {
-      color: var(--err);
-      min-height: 20px;
-      font-size: 13px;
-      margin-top: 12px;
-      text-align: center;
-    }
-    .login-form.shake { animation: shake 0.4s ease; }
-    @keyframes shake {
-      0%, 100% { transform: translateX(0); }
-      25% { transform: translateX(-8px); }
-      75% { transform: translateX(8px); }
-    }
-    body.success main { animation: successPulse 0.6s ease; }
-    @keyframes successPulse {
-      0% { transform: scale(1); }
-      50% { transform: scale(1.02); box-shadow: 0 0 60px var(--accent-glow); }
-      100% { transform: scale(1); }
-    }
-    /* Stats row at bottom of card */
-    .card-stats {
-      display: flex;
-      justify-content: center;
-      gap: 24px;
-      margin-top: 28px;
-      padding-top: 20px;
-      border-top: 1px solid var(--card-border);
-    }
-    .card-stat { text-align: center; }
-    .card-stat .cs-value {
-      font-family: 'JetBrains Mono', monospace;
-      font-size: 18px;
+      border: 0;
+      border-radius: 10px;
+      background: var(--mint);
+      color: var(--navy);
+      font-family: 'DM Sans', sans-serif;
+      font-size: 14px;
       font-weight: 700;
-      color: var(--accent);
+      cursor: pointer;
+      transition: background .2s, transform .2s, box-shadow .2s;
     }
-    .card-stat .cs-label {
-      font-size: 10px;
-      color: var(--muted);
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      margin-top: 2px;
-    }
-    @media (max-width: 640px) {
-      .float-card { display: none; }
-      .live-ticker { display: none; }
-      main { padding: 28px; }
-      h1 { font-size: 20px; }
+    .login-btn:hover { background: #1fd3b5; box-shadow: 0 8px 20px rgba(41,227,198,.25); transform: translateY(-1px); }
+    .login-btn:active { transform: translateY(0); }
+    .login-btn.loading { pointer-events: none; opacity: .75; }
+    .login-btn.loading .btn-arrow { display: none; }
+    .login-btn.loading::before { content: ''; width: 16px; height: 16px; border: 2px solid rgba(11,59,84,.25); border-top-color: var(--navy); border-radius: 50%; animation: spin .8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    #error, .error { min-height: 20px; margin: 12px 0 0; color: var(--error); font-size: 13px; line-height: 1.4; }
+    .login-form.shake { animation: shake .4s ease; }
+    @keyframes shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-8px); } 75% { transform: translateX(8px); } }
+    .form-note { display: flex; align-items: flex-start; gap: 8px; margin-top: 24px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: #f8fafc; color: var(--muted); font-size: 12px; line-height: 1.5; }
+    .form-note svg { flex: none; margin-top: 1px; color: var(--teal); }
+    body.success .form-card { animation: successPulse .6s ease; }
+    @keyframes successPulse { 50% { transform: scale(1.01); } }
+    @media (max-width: 960px) {
+      .login-shell { grid-template-columns: 1fr; }
+      .brand-panel { display: none; }
+      .form-panel { min-height: 100vh; padding: 32px 24px; background: var(--canvas); }
+      .form-card { padding: 32px; border: 1px solid var(--border); border-radius: 16px; background: #fff; box-shadow: 0 12px 35px rgba(11,59,84,.08); }
+      .mobile-brand { display: flex; }
     }
     @media (prefers-reduced-motion: reduce) {
-      *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+      *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+      .slideshow { min-height: 0; }
+      .slide { position: relative; inset: auto; margin-bottom: 24px; opacity: 1; transform: none; }
+      .slide-dots { display: none; }
     }
   </style>
 </head>
 <body>
-  <div class="bg-mesh"></div>
-  <div class="bg-grid"></div>
-  <div class="live-ticker">
-    <div class="ticker-track">
-      <span><i class="dot"></i> Queue Appel — 12 agents actifs</span>
-      <span><i class="dot info"></i> Mail — temps de traitement moyen 2m 34s</span>
-      <span><i class="dot warn"></i> Pause longue détectée — Lot 4</span>
-      <span><i class="dot"></i> Taux de service — 94.2%</span>
-      <span><i class="dot"></i> Queue Callback — 5 en attente</span>
-      <span><i class="dot info"></i> Efficacité globale — 87.5%</span>
-      <span><i class="dot"></i> Assiduité — 98.1%</span>
-      <span><i class="dot warn"></i> Dépassement SLA — File Chat</span>
-      <span><i class="dot"></i> Queue Appel — 12 agents actifs</span>
-      <span><i class="dot info"></i> Mail — temps de traitement moyen 2m 34s</span>
-      <span><i class="dot warn"></i> Pause longue détectée — Lot 4</span>
-      <span><i class="dot"></i> Taux de service — 94.2%</span>
-      <span><i class="dot"></i> Queue Callback — 5 en attente</span>
-      <span><i class="dot info"></i> Efficacité globale — 87.5%</span>
-      <span><i class="dot"></i> Assiduité — 98.1%</span>
-      <span><i class="dot warn"></i> Dépassement SLA — File Chat</span>
-    </div>
+  <div class="login-shell">
+    <aside class="brand-panel" aria-label="Présentation du pilotage">
+      <div class="brand-grid" aria-hidden="true"></div>
+      <div class="brand-glow" aria-hidden="true"></div>
+      <div class="brand-header">
+        <div class="brand">
+          <svg class="brand-mark" viewBox="0 0 100 100" fill="none" aria-hidden="true"><circle cx="50" cy="50" r="50" fill="#0b3b54"/><rect x="11" y="28" width="78" height="44" rx="22" fill="#29e3c6"/><circle cx="67" cy="50" r="22" fill="#ffffff"/><path d="M74 42.5A10.5 10.5 0 1 0 74 57.5" stroke="#0b3b54" stroke-width="6.5" stroke-linecap="round"/></svg>
+          <span class="brand-name">Pilotage VCC</span>
+        </div>
+      </div>
+      <div class="slideshow" aria-label="Aperçu des fonctionnalités">
+        <article class="slide">
+          <span class="slide-eyebrow">Pilotage temps réel</span>
+          <h2>Vos files et vos agents, en un coup d’œil.</h2>
+          <p>Suivez l’activité en direct et repérez rapidement les files qui ont besoin d’attention.</p>
+          <div class="slide-visual">
+            <div class="visual-row"><span class="visual-label">Agents actifs</span><span class="visual-value">48 / 52</span></div>
+            <div class="bars" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span></div>
+            <div class="slide-meta"><span>Taux de service <strong>94,2 %</strong></span><span>Appels <strong>24</strong></span></div>
+          </div>
+        </article>
+        <article class="slide">
+          <span class="slide-eyebrow">Performance</span>
+          <h2>Transformez les indicateurs en décisions.</h2>
+          <p>Comparez l’efficacité, l’assiduité et les temps de traitement sans changer d’outil.</p>
+          <div class="metric-grid">
+            <div class="metric"><span>Efficacité globale</span><strong>87,5 %</strong></div>
+            <div class="metric"><span>Assiduité</span><strong>98,1 %</strong></div>
+            <div class="metric"><span>Temps moyen</span><strong>3m 24s</strong></div>
+            <div class="metric"><span>Taux de service</span><strong>94,2 %</strong></div>
+          </div>
+        </article>
+        <article class="slide">
+          <span class="slide-eyebrow">Alertes intelligentes</span>
+          <h2>Anticipez les dépassements avant qu’ils ne surviennent.</h2>
+          <p>Visualisez les pauses longues, les files saturées et les agents à accompagner.</p>
+          <div class="alert-list">
+            <div class="alert-item warn"><i></i><span>Pause longue détectée · Lot 4</span></div>
+            <div class="alert-item"><i></i><span>File Chat · taux de service stable</span></div>
+            <div class="alert-item"><i></i><span>Callback · 5 appels en attente</span></div>
+          </div>
+        </article>
+        <div class="slide-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+      </div>
+      <div class="brand-footer">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v5l3 2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>Données temps réel · Accès réservé aux managers</span>
+      </div>
+    </aside>
+    <main class="form-panel">
+      <div class="form-card">
+        <div class="mobile-brand">
+          <svg class="brand-mark" viewBox="0 0 100 100" fill="none" aria-hidden="true"><circle cx="50" cy="50" r="50" fill="#0b3b54"/><rect x="11" y="28" width="78" height="44" rx="22" fill="#29e3c6"/><circle cx="67" cy="50" r="22" fill="#ffffff"/><path d="M74 42.5A10.5 10.5 0 1 0 74 57.5" stroke="#0b3b54" stroke-width="6.5" stroke-linecap="round"/></svg>
+          <span>Pilotage VCC</span>
+        </div>
+        <span class="eyebrow">Accès sécurisé · Code PIN</span>
+        <h1>Bienvenue sur Pilotage VCC</h1>
+        <p class="subtitle">Connectez-vous pour accéder à votre espace de pilotage temps réel.</p>
+        ${form}
+        <div class="form-note">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M8 10V7a4 4 0 0 1 8 0v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <span>Utilisez le code PIN fourni par votre administrateur WFM.</span>
+        </div>
+      </div>
+    </main>
   </div>
-  <div class="float-cards">
-    <div class="float-card fc-card-1">
-      <div class="fc-label">Appels en cours</div>
-      <div class="fc-value">24</div>
-      <div class="fc-delta up">+12% vs hier</div>
-    </div>
-    <div class="float-card fc-card-2">
-      <div class="fc-label">Taux de service</div>
-      <div class="fc-value">94.2%</div>
-      <div class="fc-delta up">Objectif 90%</div>
-    </div>
-    <div class="float-card fc-card-3">
-      <div class="fc-label">Agents actifs</div>
-      <div class="fc-value">48<span style="font-size:12px;color:var(--muted)">/52</span></div>
-      <div class="fc-delta up">92% présence</div>
-    </div>
-    <div class="float-card fc-card-4">
-      <div class="fc-label">Temps moyen</div>
-      <div class="fc-value">3m 24s</div>
-      <div class="fc-delta down">-8s vs moyenne</div>
-    </div>
-    <div class="float-bars">
-      <span></span><span></span><span></span><span></span>
-      <span></span><span></span><span></span><span></span>
-    </div>
-  </div>
-  <main>
-    <div class="logo">
-      <div class="logo-icon">🪁</div>
-      <div class="logo-text">Pilotage <span>VCC</span></div>
-    </div>
-    <h1>Bienvenue sur Pilotage VCC</h1>
-    <p class="subtitle">Tableau de bord temps réel — supervision des queues, agents et performance.</p>
-    ${form}
-    <div class="card-stats">
-      <div class="card-stat">
-        <div class="cs-value">24/7</div>
-        <div class="cs-label">Monitoring</div>
-      </div>
-      <div class="card-stat">
-        <div class="cs-value">52</div>
-        <div class="cs-label">Agents</div>
-      </div>
-      <div class="card-stat">
-        <div class="cs-value">6</div>
-        <div class="cs-label">Files</div>
-      </div>
-    </div>
-  </main>
 </body>
 </html>`, {
     status: 200,
     headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store, no-cache, must-revalidate" },
   });
 }
-
 export async function handleDashboardAuth(env, request) {
   const route = new URL(request.url).pathname.slice("/api/dashboard/auth/".length).replace(/^\/+/, "");
   if (request.method === "GET" && route === "status") {
