@@ -10672,10 +10672,6 @@ window.vccStepDate = function (inputId, deltaDays) {
     const parts = String(ts || '').split(' ');
     return parts.length >= 2 ? parts[1] : String(ts || '—');
   }
-  function _gpParseMin(pauseType) {
-    const m = String(pauseType || '').match(/(\d+)/);
-    return m ? parseInt(m[1], 10) : 0;
-  }
   function _gpFeedback(msg, kind) {
     const el = _gp$('gp-feedback');
     if (!el) return;
@@ -11197,10 +11193,7 @@ window.vccStepDate = function (inputId, deltaDays) {
     } else {
       rList.innerHTML = inProgress.map((r) => {
         const isLiveVonage = r.source === 'vonage_live';
-        const targetMin = _gpParseMin(r.pauseType);
-        const timerHtml = isLiveVonage || targetMin <= 0
-          ? '<span class="mono" style="font-weight:800;font-size:12px;color:var(--gp-pause-yellow);" data-gp-elapsed="' + _gpEsc(r.startUnix || 0) + '">00:00:00</span>'
-          : '<span class="mono" style="font-weight:800;font-size:12px;color:var(--gp-pause-yellow);" data-gp-run="' + _gpEsc(r.startUnix || 0) + '" data-gp-target="' + _gpEsc(targetMin) + '">00:00:00</span>';
+        const timerHtml = '<span class="mono" style="font-weight:800;font-size:12px;color:var(--gp-pause-yellow);" data-gp-elapsed="' + _gpEsc(r.startUnix || 0) + '">00:00:00</span>';
         const actionHtml = isLiveVonage
           ? '<span class="gp-st done">Live Vonage</span>'
           : '<button type="button" class="gp-btn err xs" data-gp-act="force-end" data-id="' + _gpEsc(r.id) + '">Forcer l’arrêt</button>';
@@ -11275,19 +11268,6 @@ window.vccStepDate = function (inputId, deltaDays) {
       if (!startTs) return;
       el.style.color = 'var(--gp-pause-yellow)';
       el.textContent = _gpFmtHMS(Math.max(0, now - startTs));
-    });
-    document.querySelectorAll('[data-gp-run]').forEach((el) => {
-      const startTs = Number(el.getAttribute('data-gp-run')) || 0;
-      const targetMs = (Number(el.getAttribute('data-gp-target')) || 0) * 60 * 1000;
-      if (!startTs) return;
-      const diff = targetMs - (now - startTs);
-      if (diff >= 0) {
-        el.style.color = 'var(--gp-pause-yellow)';
-        el.textContent = _gpFmtHMS(diff);
-      } else {
-        el.style.color = 'var(--err-tx)';
-        el.textContent = '+' + _gpFmtHMS(-diff);
-      }
     });
   }
 
