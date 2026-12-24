@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PausesHub, servePausesPage, routePauses } from './pauses.js';
+import { PausesHub, servePausesPage, routePauses, createWorkerFetch } from './pauses.js';
 
 const directorySource = `const LISTE_ACTIVE_AGENTS = {
   "123": { "n": "TEST Agent", "c": "LOT 4", "l": "Agent WEB_PST42_001", "w": "1" },
@@ -189,4 +189,28 @@ test('worker agent/end does not retrigger Vonage when the pause already ended', 
   assert.equal(body.data.alreadyEnded, true);
   assert.equal(body.data.vonageSync.alreadyEndedOnVonage, true);
   assert.equal(triggerCount, 0);
+});
+
+test('worker Vonage fetch authenticates internal calls with API key or incoming session', async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (input, init = {}) => {
+    calls.push({ input, headers: new Headers(init.headers) });
+    return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  try {
+    const authenticatedFetch = createWorkerFetch({ PUSH_API_KEY: 'test-key' }, request('/api/pauses/manager/data'));
+    await authenticatedFetch('https://worker.test/state');
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].headers.get('X-API-Key'), 'test-key');
+
+    const fallbackFetch = createWorkerFetch({}, request('/api/pauses/manager/data', {
+      headers: { Cookie: 'vcc_dashboard_session=abc', Authorization: 'Bearer token' },
+    }));
+    await fallbackFetch('https://worker.test/timelines');
+    assert.equal(calls[1].headers.get('Cookie'), 'vcc_dashboard_session=abc');
+    assert.equal(calls[1].headers.get('Authorization'), 'Bearer token');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

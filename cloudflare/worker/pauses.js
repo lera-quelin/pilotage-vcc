@@ -426,6 +426,21 @@ export async function routePauses(request, service, vonage, limiter, isDashboard
   return json({ ok: false, error: "not_found", message: "Route pauses introuvable." }, 404);
 }
 
+export function createWorkerFetch(env, request) {
+  return (input, init = {}) => {
+    const headers = new Headers(init.headers || {});
+    if (env.PUSH_API_KEY) {
+      headers.set("X-API-Key", env.PUSH_API_KEY);
+    } else {
+      const cookie = request.headers.get("cookie");
+      const authorization = request.headers.get("authorization");
+      if (cookie) headers.set("Cookie", cookie);
+      if (authorization) headers.set("Authorization", authorization);
+    }
+    return fetch(input, { ...init, headers });
+  };
+}
+
 export class PausesHub {
   constructor(ctx, env) {
     this.ctx = ctx;
@@ -462,7 +477,7 @@ export class PausesHub {
       const origin = new URL(request.url).origin;
       const directory = await this.getDirectory(origin);
       const chat = createChat(this.env);
-      const vonage = createVonageBridge({ workerOrigin: origin, directory, fetchImpl: (...args) => fetch(...args) });
+      const vonage = createVonageBridge({ workerOrigin: origin, directory, fetchImpl: createWorkerFetch(this.env, request) });
       const service = createPauseService({ store, chat, directory, vonage, envPin: this.env.MANAGER_PIN ?? "" });
       const verifyPauseSession = service.verifySession;
       service.verifySession = async (token) => {
