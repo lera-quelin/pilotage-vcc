@@ -2301,7 +2301,7 @@ async def archive_past_days(page):
     if not _TL_ARCH["loaded"]:
         try:
             async with httpx.AsyncClient(timeout=15) as c:
-                r = await c.get(f"{WORKER_URL}/tl_arch_list")
+                r = await c.get(f"{WORKER_URL}/tl_arch_list", headers={"X-API-Key": PUSH_KEY})
                 if r.status_code == 200:
                     _TL_ARCH["dates"] = set(r.json().get("dates") or [])
                     _TL_ARCH["loaded"] = True
@@ -2480,7 +2480,7 @@ async def _repair_dmt_yesterday(items) -> None:
         if not acc:
             _DMT_REPAIR["done"] = True; return
         async with httpx.AsyncClient(timeout=15) as c:
-            r = await c.get(f"{WORKER_URL}/day_arch", params={"kind": "flash", "dates": yday})
+            r = await c.get(f"{WORKER_URL}/day_arch", params={"kind": "flash", "dates": yday}, headers={"X-API-Key": PUSH_KEY})
             day = ((r.json() or {}).get("days") or {}).get(yday) if r.status_code == 200 else None
         if not isinstance(day, dict) or not isinstance(day.get("creneaux"), list):
             _DMT_REPAIR["done"] = True; return
@@ -2551,7 +2551,7 @@ async def _backfill_mail_hist_once() -> bool:
         if not pending: return True
         async with httpx.AsyncClient(timeout=15) as c:
             for date in pending:
-                r = await c.get(f"{WORKER_URL}/day_arch", params={"kind": "flash", "dates": date})
+                r = await c.get(f"{WORKER_URL}/day_arch", params={"kind": "flash", "dates": date}, headers={"X-API-Key": PUSH_KEY})
                 day = ((r.json() or {}).get("days") or {}).get(date) if r.status_code == 200 else None
                 if not isinstance(day, dict) or not isinstance(day.get("creneaux"), list):
                     continue   # pas d'archive flash ce jour : retenté au prochain passage
@@ -3358,7 +3358,7 @@ async def run_session(start_time: float, restore: bool = True):
             restored = False
             try:
                 async with httpx.AsyncClient(timeout=10) as client:
-                    r = await client.get(f"{WORKER_URL}/state")
+                    r = await client.get(f"{WORKER_URL}/state", headers={"X-API-Key": PUSH_KEY})
                     if r.status_code == 200:
                         prev_state = r.json()
                         if "flash_qs_internal" in prev_state:

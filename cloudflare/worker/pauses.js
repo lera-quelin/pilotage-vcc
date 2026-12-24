@@ -1,5 +1,6 @@
 import { createPauseService } from "../../lib/pauses/service.js";
 import { createVonageBridge } from "../../lib/pauses/vonage.js";
+import { isDashboardSessionValid } from "./dashboard-auth.js";
 
 const STATE_KEY = "pauses_state_v1";
 const ONLINE_TTL_MS = 10_000;
@@ -293,7 +294,7 @@ function unauthorizedAgent() {
   return json({ ok: false, error: "agent_unauthorized", message: "Session agent expirée ou requise." }, 401);
 }
 
-async function routePauses(request, service, vonage, limiter) {
+async function routePauses(request, service, vonage, limiter, isDashboardTokenValid) {
   const url = new URL(request.url);
   const route = url.pathname.slice("/api/pauses".length).replace(/^\/+/, "");
   const method = request.method;
@@ -303,7 +304,14 @@ async function routePauses(request, service, vonage, limiter) {
   const body = parsedBody.value;
   const ip = getClientIp(request);
 
-  if (method === "GET" && route === "auth/status") return json({ ok: true, data: service.getAuthStatus(token) });
+  if (method === "GET" && route === "auth/status") {
+    const status = service.getAuthStatus(token);
+    if (await isDashboardTokenValid(token)) {
+      status.authenticated = true;
+      status.source = "wfm";
+    }
+    return json({ ok: true, data: status });
+  }
   if (method === "POST" && route === "auth/setup-pin") {
     const result = service.setupManagerPin(body.pin, { email: getAgentEmail(request, body) });
     return resultResponse(result, 200, result.error === "invalid_pin_length" ? 400 : 409);
@@ -317,7 +325,7 @@ async function routePauses(request, service, vonage, limiter) {
   }
   if (method === "POST" && route === "auth/logout") return json({ ok: true, data: service.logoutManager(token) });
   if (method === "POST" && route === "auth/change-pin") {
-    if (!service.verifySession(token)) return unauthorizedManager();
+    if (!await service.verifySession(token)) return unauthorizedManager();
     return resultResponse(service.changeManagerPin(body.currentPin, body.newPin));
   }
 
@@ -372,7 +380,7 @@ async function routePauses(request, service, vonage, limiter) {
   }
 
   const managerRoutes = ["manager/data", "manager/toggle-freeze", "manager/validate", "manager/undo", "manager/force-end", "manager/delete", "manager/reset-agent-pin"];
-  if (managerRoutes.includes(route) && !service.verifySession(token)) return unauthorizedManager();
+  if (managerRoutes.includes(route) && !await service.verifySession(token)) return unauthorizedManager();
   if (method === "POST" && route === "manager/data") return json({ ok: true, data: await service.getManagerData() });
   if (method === "POST" && route === "manager/toggle-freeze") return resultResponse(await service.togglePauseFreeze(String(body.channel || "")));
   if (method === "POST" && route === "manager/validate") return resultResponse(await service.validatePauseRequest(String(body.requestId || ""), String(body.pauseType || ""), String(body.agentName || "")));
@@ -422,9 +430,14 @@ export class PausesHub {
       const chat = createChat(this.env);
       const vonage = createVonageBridge({ workerOrigin: origin, directory, fetchImpl: (...args) => fetch(...args) });
       const service = createPauseService({ store, chat, directory, vonage, envPin: this.env.MANAGER_PIN ?? "" });
+      const verifyPauseSession = service.verifySession;
+      service.verifySession = async (token) => {
+        if (verifyPauseSession(token)) return true;
+        return isDashboardSessionValid(this.env, token);
+      };
       let response;
       try {
-        response = await routePauses(request, service, vonage, this.limiter);
+        response = await routePauses(request, service, vonage, this.limiter, (token) => isDashboardSessionValid(this.env, token));
       } catch {
         response = json({ ok: false, error: "internal_error", message: "Erreur interne serveur." }, 500);
       }
