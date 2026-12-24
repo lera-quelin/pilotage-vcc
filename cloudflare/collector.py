@@ -1750,6 +1750,9 @@ async def do_presence_change(cmd: dict) -> dict:
     agent_ref = str(cmd.get("agent") or "").strip()
     agent_num = str(cmd.get("agentNumber") or "").strip()
     do_release = bool(cmd.get("release"))
+    release_only = bool(cmd.get("releaseOnly"))
+    if release_only:
+        do_release = True
 
     if pid.startswith("release:"):
         do_release = True
@@ -1763,7 +1766,7 @@ async def do_presence_change(cmd: dict) -> dict:
             pname = auto_key
         pid = ""
 
-    res = {"id": rid, "agent": agent_ref, "presenceId": pid, "ok": False, "released": None}
+    res = {"id": rid, "agent": agent_ref, "presenceId": pid, "ok": False, "released": None, "releaseOnly": release_only}
     c = await _get_team_container(max_wait=5)
     if not c:
         res["error"] = "session Vonage indisponible"; return res
@@ -1772,22 +1775,25 @@ async def do_presence_change(cmd: dict) -> dict:
     if not agent_num and agent_row:
         agent_num = str(agent_row.get("agentNumber") or "")
     uuid_v = agent_ref if _is_uuid(agent_ref) else ((agent_row or {}).get("uuid") or "")
-    if not _is_uuid(uuid_v):
-        uuid_v = await _ensure_agent_uuid(agent_ref or agent_num, rid=f"presence-{rid}") or ""
-    if not _is_uuid(uuid_v):
-        res["error"] = "uuid agent introuvable"; return res
+    if not release_only:
+        if not _is_uuid(uuid_v):
+            uuid_v = await _ensure_agent_uuid(agent_ref or agent_num, rid=f"presence-{rid}") or ""
+        if not _is_uuid(uuid_v):
+            res["error"] = "uuid agent introuvable"; return res
 
-    if not pid:
-        defs = await fetch_presence_defs(c)
-        resolved_id, resolved_desc = _resolve_presence_id(defs, pname or "Pause cafe")
-        if resolved_id:
-            pid = resolved_id
-            res["presenceId"] = pid
-            if not pname and resolved_desc:
-                pname = resolved_desc
+        if not pid:
+            defs = await fetch_presence_defs(c)
+            resolved_id, resolved_desc = _resolve_presence_id(defs, pname or "Pause cafe")
+            if resolved_id:
+                pid = resolved_id
+                res["presenceId"] = pid
+                if not pname and resolved_desc:
+                    pname = resolved_desc
 
-    if not pid:
-        res["error"] = f"presenceId introuvable ({pname or 'Pause cafe'})"; return res
+        if not pid:
+            res["error"] = f"presenceId introuvable ({pname or 'Pause cafe'})"; return res
+    elif not agent_num:
+        res["error"] = "numéro agent introuvable"; return res
 
     # Étape 1 (si demandée) : Release de l'interaction en cours (wrap / rejet / not accepted),
     # exactement comme _automation_tick (Auto-Prêt).
@@ -1807,13 +1813,30 @@ async def do_presence_change(cmd: dict) -> dict:
                 rel_r = await _api_fetch(c, f"/interaction-control/channels/{cguid}/end-wrap", "POST", None, timeout=10, extra_headers={"accept": "application/vnd.newvoicemedia.v5+json"})
                 rel_ok = bool(rel_r.get("ok"))
                 res["released"] = {"attempted": True, "ok": rel_ok, "status": rel_r.get("status"), "phase": it.get("phase")}
-                AUTO_LOG.append({"t": datetime.now(MADA_TZ).strftime("%H:%M:%S"), "agent": (agent_row or {}).get("name") or agent_ref, "action": "Release (Pause)", "ok": rel_ok, "detail": f"HTTP {rel_r.get('status')}"})
-                if rel_ok:
+                rel_label = "Release (Manuel)" if release_only else "Release (Pause)"
+                AUTO_LOG.append({"t": datetime.now(MADA_TZ).strftime("%H:%M:%S"), "agent": (agent_row or {}).get("name") or agent_ref, "action": rel_label, "ok": rel_ok, "detail": f"HTTP {rel_r.get('status')}"})
+                if rel_ok and not release_only:
                     await asyncio.sleep(1.0)
             else:
                 res["released"] = {"attempted": False, "reason": "no_releasable_interaction"}
         except Exception as rel_err:
             res["released"] = {"attempted": True, "ok": False, "error": str(rel_err)[:120]}
+
+    # Release seul : ne pas toucher à la présence ni réinitialiser son compteur de durée
+    if release_only:
+        rel = res.get("released") or {}
+        if rel.get("attempted") and rel.get("ok"):
+            res["ok"] = True
+            res["noop"] = False
+        elif not rel.get("attempted") and rel.get("reason") == "no_releasable_interaction":
+            res["ok"] = True
+            res["noop"] = True
+        else:
+            res["ok"] = False
+            res["error"] = str(rel.get("error") or f"HTTP {rel.get('status')}")[:160]
+        _PRESENCE_LIVE["ts"] = 0.0
+        log.info("[RELEASE %s] agent=%r → %s", rid, agent_ref, res.get("released"))
+        return res
 
     # Étape 2 : PATCH /agents/{uuid}/presence vers la présence cible (ex. Pause Café)
     r = await _api_fetch(c, f"/agents/{uuid_v}/presence", "PATCH", {"presenceId": pid}, timeout=10, extra_headers=PRESENCE_HEADERS)

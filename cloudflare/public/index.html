@@ -45,7 +45,7 @@
     --border:#e2e8f0; --border-soft:#eef2f6; --border-strong:#cbd5e1;
     --text:#0f172a; --text-2:#334155; --muted:#475569; --muted2:#64748b; --faint:#7c8ca1; --ghost:#cbd5e1;
     --invert:#0f172a; --invert-2:#1e293b;
-    --accent:#0f766e; --accent-strong:#115e59; --accent-contrast:#ccfbf1; --accent-soft:rgba(15,118,110,.09);
+    --accent:#0f766e; --accent-strong:#115e59; --accent-contrast:#ccfbf1; --accent-soft:rgba(15,118,110,.09); --gp-pause-yellow:#eab308;
     --row-hover:rgba(15,118,110,.055); --overlay:rgba(15,23,42,.48);
     --ok-bg:rgba(16,185,129,.10); --ok-tx:#047857; --ok-bd:rgba(16,185,129,.30);
     --warn-bg:rgba(217,119,6,.10); --warn-tx:#b45309; --warn-bd:rgba(217,119,6,.32);
@@ -76,7 +76,7 @@
     --border:#1e2736; --border-soft:#161d2b; --border-strong:#2e3b52;
     --text:#f1f5f9; --text-2:#dbe4f0; --muted:#9aa9bf; --muted2:#8394ad; --faint:#6f819b; --ghost:#47566e;
     --invert:#1f2b3f; --invert-2:#28364d;
-    --accent:#14b8a6; --accent-strong:#0d9488; --accent-contrast:#042f2e; --accent-soft:rgba(20,184,166,.13);
+    --accent:#14b8a6; --accent-strong:#0d9488; --accent-contrast:#042f2e; --accent-soft:rgba(20,184,166,.13); --gp-pause-yellow:#facc15;
     --row-hover:rgba(20,184,166,.085); --overlay:rgba(2,6,14,.68);
     --ok-bg:rgba(16,185,129,.12); --ok-tx:#34d399; --ok-bd:rgba(16,185,129,.34);
     --warn-bg:rgba(245,158,11,.12); --warn-tx:#fbbf24; --warn-bd:rgba(245,158,11,.34);
@@ -1969,6 +1969,8 @@
   .am-qbtn:disabled{opacity:.45;cursor:not-allowed}
   .am-qbtn.mail{background:var(--info-bg);border-color:var(--info-bd);color:var(--info-tx)}
   .am-qbtn.mail:hover:not(:disabled){filter:brightness(.97)}
+  .am-qbtn.warn{background:var(--warn-bg);border-color:var(--warn-bd);color:var(--warn-tx)}
+  .am-qbtn.warn:hover:not(:disabled){filter:brightness(.97)}
   .am-qbtn.danger{background:var(--err-bg);border-color:var(--err-bd);color:var(--err-tx)}
   .am-qbtn.danger:hover:not(:disabled){filter:brightness(.97)}
   .am-qbtn b{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:9px;opacity:.9}
@@ -3124,7 +3126,7 @@
           <div class="gp-kpi accent-err">
             <div class="gp-kpi-top"><span class="gp-kpi-lbl">Dépassements</span></div>
             <span class="gp-kpi-val err" id="gp-kpi-overtime">0</span>
-            <span class="gp-kpi-sub">Quota &gt; 30 min / jour</span>
+            <span class="gp-kpi-sub">Au-delà du temps accordé</span>
           </div>
           <div class="gp-kpi accent-warn">
             <div class="gp-kpi-top"><span class="gp-kpi-lbl">Disponibles</span></div>
@@ -3160,7 +3162,7 @@
           <div class="gp-card">
             <div class="gp-card-head">
               <div class="gp-card-title">Équilibre par canal</div>
-              <span class="gp-card-meta" id="gp-canal-meta">0 dem.</span>
+              <span class="gp-card-meta" id="gp-canal-meta">0 pause active</span>
             </div>
             <div class="gp-chart-body">
               <div id="gp-chart-donut"></div>
@@ -3191,11 +3193,11 @@
             </div>
           </div>
 
-          <!-- 4th Panel shown in Analytics sub-tab: Daily 30m Quota Health -->
+          <!-- 4th Panel shown in Analytics sub-tab: Daily Granted Quota Health -->
           <div id="gp-quota-card" class="gp-card hidden">
             <div class="gp-card-head">
-              <div class="gp-card-title">Consommation quota (30 min/j) — Top agents</div>
-              <span class="gp-card-meta" id="gp-quota-meta">0 actifs</span>
+              <div class="gp-card-title">Consommation quota (accordé) — Top agents</div>
+              <span class="gp-card-meta" id="gp-quota-meta">0 suivis</span>
             </div>
             <div class="gp-chart-body">
               <div id="gp-chart-quota" class="gp-quota-lead"></div>
@@ -3263,7 +3265,7 @@
             </div>
             <div class="gp-split-sec">
               <div class="gp-sec-subhead">
-                <span class="gp-sec-subt" style="color:var(--err-tx);">Dépassement (&gt; 30 min)</span>
+                <span class="gp-sec-subt" style="color:var(--err-tx);">Dépassement</span>
                 <span class="gp-sec-subc" id="gp-overtime-meta">0</span>
               </div>
               <div id="gp-overtime-list" class="gp-scroll">
@@ -3594,6 +3596,9 @@
             <span class="am-ct">Actions rapides</span>
           </div>
           <div class="am-qacts">
+            <button id="modal-btn-release" type="button" class="am-qbtn warn" onclick="manualReleaseAgent()" title="Libérer manuellement l'interaction en cours (end-wrap) sans changer la présence">
+              <span id="modal-release-lbl" style="display:inline-flex;align-items:center;gap:5px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="width:11px;height:11px;flex-shrink:0"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>Release manuel</span><b id="modal-release-state"></b>
+            </button>
             <button id="modal-btn-mail-all" type="button" class="am-qbtn mail" onclick="completeAllMailSkills()">
               <span>✉ Compléter tout Mail</span><b id="modal-mail-cnt"></b>
             </button>
@@ -6016,6 +6021,82 @@ function clearAllSkillsPending() {
   else toast("Aucune skill active à supprimer", "info", 2500);
 }
 
+/* Action rapide 3 : Release manuel de l'interaction en cours (end-wrap) sans changer la présence */
+async function manualReleaseAgent() {
+  if (!currentAgent || presencePending) return;
+  if (!currentAgent.uuid && !currentAgent.agentNumber) {
+    toast("Identifiant Vonage de l'agent introuvable", "err", 5000);
+    return;
+  }
+  const agentName = currentAgent.name || "agent";
+  const payload = {
+    agent: currentAgent.uuid || currentAgent.name,
+    agentName: currentAgent.name || "",
+    agentNumber: currentAgent.agentNumber || "",
+    release: true,
+    releaseOnly: true,
+  };
+  if (modalInitialPresenceId) {
+    payload.presenceId = modalInitialPresenceId;
+    payload.description = currentAgent.presenceState || modalSelectedPresenceLabel || "";
+  } else if (currentAgent.presenceState && !isNaState(currentAgent.presenceState)) {
+    payload.presenceName = currentAgent.presenceState;
+  }
+
+  const btn = document.getElementById("modal-btn-release");
+  const lbl = document.getElementById("modal-release-lbl");
+  const applyBtn = document.getElementById("modal-apply");
+  const origLblHtml = lbl ? lbl.innerHTML : "";
+  presencePending = true;
+  if (btn) btn.disabled = true;
+  if (applyBtn) applyBtn.disabled = true;
+  if (lbl) lbl.innerHTML = `<span class="wait-spin" style="width:10px;height:10px;border-width:2px;display:inline-block;vertical-align:middle"></span> Release en cours…`;
+
+  let shouldClose = false;
+  try {
+    const res = await fetch(API_BASE + "/api/presence", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.id) {
+      toast(`Erreur release : ${data.error || res.status}${data.detail ? " - " + data.detail : ""}`, "err", 7000);
+    } else {
+      const r = await fetch(API_BASE + "/action_batch/result?id=" + encodeURIComponent(data.id), { cache: "no-store" });
+      const rr = await r.json().catch(() => ({}));
+      if (rr.status === "done" && rr.result) {
+        const rel = rr.result.released;
+        if (rel && rel.attempted && rel.ok) {
+          toast(`Release effectué pour ${agentName}${rel.phase ? " (" + rel.phase + ")" : ""}`, "ok", 4500);
+          shouldClose = true;
+        } else if (rel && rel.attempted === false && rel.reason === "no_releasable_interaction") {
+          toast(`Aucune interaction à libérer pour ${agentName}`, "info", 4500);
+        } else if (rel && rel.attempted && !rel.ok) {
+          toast(`Échec du release : ${rel.error || ("HTTP " + (rel.status || "?"))}`, "err", 7000);
+        } else if (rr.result.ok) {
+          toast(`Release envoyé pour ${agentName}`, "ok", 4000);
+          shouldClose = true;
+        } else {
+          toast(`Échec du release : ${rr.result.error || "erreur"}`, "err", 7000);
+        }
+      } else if (rr.status === "timeout") {
+        toast("Release envoyé (confirmation au prochain rafraîchissement)", "info", 5000);
+        shouldClose = true;
+      } else {
+        toast(`Échec du release : ${(rr.result && rr.result.error) || rr.status || "erreur"}`, "err", 7000);
+      }
+    }
+  } catch (e) {
+    toast(`Erreur réseau : ${e.message}`, "err", 7000);
+  } finally {
+    presencePending = false;
+    if (lbl && origLblHtml) lbl.innerHTML = origLblHtml;
+    if (shouldClose && currentAgent) closeModal();
+    else if (currentAgent) updateSummary();
+  }
+}
+
 function resetModalPending() {
   if (!currentAgent) return;
   changes = {};
@@ -6083,6 +6164,14 @@ function updateSummary() {
   const clearCnt = document.getElementById("modal-clear-cnt");
   if (clearCnt) clearCnt.textContent = eff.size > 0 ? `${eff.size}` : "0";
   if (clearBtn) clearBtn.disabled = eff.size === 0;
+
+  const relBtn = document.getElementById("modal-btn-release");
+  const relSt = document.getElementById("modal-release-state");
+  if (relSt) {
+    const aState = String(currentAgent.agentState || "").trim();
+    relSt.textContent = aState && !isNaState(aState) ? aState : "—";
+  }
+  if (relBtn) relBtn.disabled = (!currentAgent.uuid && !currentAgent.agentNumber) || presencePending;
 }
 
 function closeModal() {
@@ -10444,8 +10533,8 @@ setInterval(alertsTick, 3000);
 
 </script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="assiduite.js?v=43"></script>
-<script src="audit.js?v=10"></script>
+<script src="assiduite.js?v=46"></script>
+<script src="audit.js?v=11"></script>
 <script src="effisciency.js?v=16"></script>
 <script>
 /* ═══════════════ GLOBAL DATE STEPPER (used across all tabs & modals) ═══════════════ */
@@ -10782,7 +10871,7 @@ window.vccStepDate = function (inputId, deltaDays) {
     const mail = Number(canalSplit && canalSplit.mailPhone) || 0;
     const total = chat + mail;
     const fz = freezeState || {};
-    _gp$('gp-canal-meta').textContent = total + ' dem.';
+    _gp$('gp-canal-meta').textContent = total + (total > 1 ? ' pauses actives' : ' pause active');
 
     const R = 39;
     const C = 2 * Math.PI * R;
@@ -10790,34 +10879,36 @@ window.vccStepDate = function (inputId, deltaDays) {
     const mailLen = total > 0 ? (mail / total) * C : 0;
     const chatPct = total > 0 ? Math.round((chat / total) * 100) : 0;
     const mailPct = total > 0 ? 100 - chatPct : 0;
+    const chatClr = '#ca8a04';
+    const mailClr = '#facc15';
 
     let arcs = '<circle cx="52" cy="52" r="' + R + '" fill="none" stroke="var(--soft2)" stroke-width="11" />' +
       '<circle cx="52" cy="52" r="29" fill="none" stroke="var(--border-soft)" stroke-width="1" stroke-dasharray="2 2" />';
     if (total > 0) {
       if (chat > 0) {
-        arcs += '<circle cx="52" cy="52" r="' + R + '" fill="none" stroke="var(--accent)" stroke-width="11" stroke-dasharray="' + chatLen.toFixed(2) + ' ' + C.toFixed(2) + '" transform="rotate(-90 52 52)" />';
+        arcs += '<circle cx="52" cy="52" r="' + R + '" fill="none" stroke="' + chatClr + '" stroke-width="11" stroke-dasharray="' + chatLen.toFixed(2) + ' ' + C.toFixed(2) + '" transform="rotate(-90 52 52)" />';
       }
       if (mail > 0) {
-        arcs += '<circle cx="52" cy="52" r="' + R + '" fill="none" stroke="#3b82f6" stroke-width="11" stroke-dasharray="' + mailLen.toFixed(2) + ' ' + C.toFixed(2) + '" stroke-dashoffset="' + (-chatLen).toFixed(2) + '" transform="rotate(-90 52 52)" />';
+        arcs += '<circle cx="52" cy="52" r="' + R + '" fill="none" stroke="' + mailClr + '" stroke-width="11" stroke-dasharray="' + mailLen.toFixed(2) + ' ' + C.toFixed(2) + '" stroke-dashoffset="' + (-chatLen).toFixed(2) + '" transform="rotate(-90 52 52)" />';
       }
     }
 
     el.innerHTML =
       '<div class="gp-donut-wrap">' +
-        '<svg viewBox="0 0 104 104" class="gp-donut-svg" role="img" aria-label="Répartition des pauses par canal">' +
+        '<svg viewBox="0 0 104 104" class="gp-donut-svg" role="img" aria-label="Répartition des pauses actives par canal">' +
           arcs +
           '<text x="52" y="50" text-anchor="middle" font-size="18" font-weight="800" fill="var(--text)" font-family="JetBrains Mono,monospace">' + total + '</text>' +
-          '<text x="52" y="62" text-anchor="middle" font-size="7.5" font-weight="700" fill="var(--muted2)">DEMANDES</text>' +
+          '<text x="52" y="62" text-anchor="middle" font-size="6.8" font-weight="700" fill="var(--muted2)">' + (total > 1 ? 'PAUSES ACTIVES' : 'PAUSE ACTIVE') + '</text>' +
         '</svg>' +
         '<div class="gp-donut-stats">' +
           '<div class="gp-dstat">' +
-            '<div class="gp-dstat-head"><span><span class="gp-leg-dot" style="background:var(--accent);margin-right:4px;"></span>Chat (LOT 4)</span><span class="gp-dstat-val">' + chat + ' · ' + chatPct + '%</span></div>' +
-            '<div class="gp-dstat-bar"><div class="gp-dstat-fill" style="width:' + chatPct + '%;background:var(--accent);"></div></div>' +
+            '<div class="gp-dstat-head"><span><span class="gp-leg-dot" style="background:' + chatClr + ';margin-right:4px;"></span>Chat (LOT 4)</span><span class="gp-dstat-val">' + chat + ' · ' + chatPct + '%</span></div>' +
+            '<div class="gp-dstat-bar"><div class="gp-dstat-fill" style="width:' + chatPct + '%;background:' + chatClr + ';"></div></div>' +
             '<span class="gp-dstat-sub">' + (fz.chat ? 'Canal actuellement gelé' : 'Flux ouvert') + '</span>' +
           '</div>' +
           '<div class="gp-dstat">' +
-            '<div class="gp-dstat-head"><span><span class="gp-leg-dot" style="background:#3b82f6;margin-right:4px;"></span>Mail-Phone</span><span class="gp-dstat-val">' + mail + ' · ' + mailPct + '%</span></div>' +
-            '<div class="gp-dstat-bar"><div class="gp-dstat-fill" style="width:' + mailPct + '%;background:#3b82f6;"></div></div>' +
+            '<div class="gp-dstat-head"><span><span class="gp-leg-dot" style="background:' + mailClr + ';margin-right:4px;"></span>Mail-Phone</span><span class="gp-dstat-val">' + mail + ' · ' + mailPct + '%</span></div>' +
+            '<div class="gp-dstat-bar"><div class="gp-dstat-fill" style="width:' + mailPct + '%;background:' + mailClr + ';"></div></div>' +
             '<span class="gp-dstat-sub">' + (fz.mailPhone ? 'Canal actuellement gelé' : 'Flux ouvert') + '</span>' +
           '</div>' +
         '</div>' +
@@ -10858,7 +10949,7 @@ window.vccStepDate = function (inputId, deltaDays) {
     if (!el) return;
     const list = (Array.isArray(overview) ? overview.slice() : []).sort((a, b) => (Number(b.totalTakenMs) || 0) - (Number(a.totalTakenMs) || 0));
     const overCnt = list.filter((a) => (Number(a.overtimeMs) || 0) > 0).length;
-    if (meta) meta.textContent = list.length + ' actifs · ' + overCnt + ' hors quota';
+    if (meta) meta.textContent = list.length + ' suivis · ' + overCnt + ' hors quota';
     const top = list.slice(0, 6);
     if (!top.length) {
       el.innerHTML = '<div class="gp-empty">Aucune consommation enregistrée aujourd’hui.</div>';
@@ -10866,20 +10957,24 @@ window.vccStepDate = function (inputId, deltaDays) {
     }
     el.innerHTML = top.map((a) => {
       const ms = Number(a.totalTakenMs) || 0;
-      const pct = Math.min(100, Math.round((ms / DAILY_QUOTA_MS) * 100));
-      const cls = ms > DAILY_QUOTA_MS ? 'err' : pct >= 75 ? 'warn' : '';
+      const limitMs = Number(a.dailyLimitMs) > 0 ? Number(a.dailyLimitMs) : DAILY_QUOTA_MS;
+      const limitMin = Math.round(limitMs / 60000);
+      const pct = Math.min(100, Math.round((ms / limitMs) * 100));
+      const cls = ms > limitMs ? 'err' : pct >= 75 ? 'warn' : '';
       return '<div class="gp-ql-row">' +
         '<span class="gp-ql-nm">' + _gpEsc(a.name) + '</span>' +
-        '<div class="gp-ql-trk" title="' + pct + '% du quota 30 min"><div class="gp-ql-fill ' + cls + '" style="width:' + pct + '%"></div></div>' +
+        '<div class="gp-ql-trk" title="' + pct + '% du temps accordé (' + limitMin + ' min)"><div class="gp-ql-fill ' + cls + '" style="width:' + pct + '%"></div></div>' +
         '<span class="gp-ql-val">' + _gpEsc(_gpFmtHMS(ms)) + '</span>' +
       '</div>';
     }).join('');
   }
 
-  function _gpQuotaBarHtml(totalMs) {
-    const pct = Math.min(100, Math.round(((Number(totalMs) || 0) / DAILY_QUOTA_MS) * 100));
-    const cls = totalMs > DAILY_QUOTA_MS ? 'err' : pct >= 75 ? 'warn' : '';
-    return '<div class="gp-qbar" title="Quota journalier 30 min : ' + pct + '%"><div class="gp-qbar-fill ' + cls + '" style="width:' + pct + '%"></div></div>';
+  function _gpQuotaBarHtml(totalMs, limitMs) {
+    const lim = Number(limitMs) > 0 ? Number(limitMs) : DAILY_QUOTA_MS;
+    const limMin = Math.round(lim / 60000);
+    const pct = Math.min(100, Math.round(((Number(totalMs) || 0) / lim) * 100));
+    const cls = totalMs > lim ? 'err' : pct >= 75 ? 'warn' : '';
+    return '<div class="gp-qbar" title="Temps accordé (' + limMin + ' min) : ' + pct + '%"><div class="gp-qbar-fill ' + cls + '" style="width:' + pct + '%"></div></div>';
   }
 
   function _gpRenderRegistered(d) {
@@ -10965,7 +11060,7 @@ window.vccStepDate = function (inputId, deltaDays) {
 
     // Groups from overview
     const overtime = overview.filter((a) => a.overtimeMs > 0);
-    const available = overview.filter((a) => a.currentStatus === 'Disponible');
+    const available = overview.filter((a) => a.currentStatus === 'Disponible' && a.isOnline && !a.isLoggedOut);
 
     // KPIs & sub-tab counters
     _gp$('gp-kpi-pending').textContent = pending.length;
@@ -10973,7 +11068,7 @@ window.vccStepDate = function (inputId, deltaDays) {
     _gp$('gp-kpi-running').textContent = inProgress.length;
     _gp$('gp-kpi-overtime').textContent = overtime.length;
     _gp$('gp-kpi-avail').textContent = available.length;
-    _gp$('gp-kpi-online').textContent = Number(d.onlineCount) || overview.filter((a) => a.isOnline).length;
+    _gp$('gp-kpi-online').textContent = (d.onlineCount != null) ? Number(d.onlineCount) : overview.filter((a) => a.isOnline && !a.isLoggedOut).length;
     _gp$('gp-kpi-reg-sub').textContent = (Number(an.registeredCount) || 0) + ' / ' + (Number(an.directoryTotal) || 0) + ' PIN créés';
 
     const cntQ = _gp$('gp-cnt-queue'); if (cntQ) cntQ.textContent = pending.length;
@@ -11043,15 +11138,22 @@ window.vccStepDate = function (inputId, deltaDays) {
       rList.innerHTML = '<div class="gp-empty">Aucun agent en pause actuellement.</div>';
     } else {
       rList.innerHTML = inProgress.map((r) => {
+        const isLiveVonage = r.source === 'vonage_live';
         const targetMin = _gpParseMin(r.pauseType);
+        const timerHtml = isLiveVonage || targetMin <= 0
+          ? '<span class="mono" style="font-weight:800;font-size:12px;color:var(--gp-pause-yellow);" data-gp-elapsed="' + _gpEsc(r.startUnix || 0) + '">00:00:00</span>'
+          : '<span class="mono" style="font-weight:800;font-size:12px;color:var(--gp-pause-yellow);" data-gp-run="' + _gpEsc(r.startUnix || 0) + '" data-gp-target="' + _gpEsc(targetMin) + '">00:00:00</span>';
+        const actionHtml = isLiveVonage
+          ? '<span class="gp-st done">Live Vonage</span>'
+          : '<button type="button" class="gp-btn err xs" data-gp-act="force-end" data-id="' + _gpEsc(r.id) + '">Forcer l’arrêt</button>';
         return '<div class="gp-list-item">' +
           '<div class="gp-agent-col">' +
             '<div class="gp-agent-name">' + _gpEsc(r.agentName) + '</div>' +
             '<div class="gp-agent-sub">' + _gpEsc(r.pauseType) + ' · ' + _gpEsc(r.agentStatus || 'Chat') + ' · départ ' + _gpEsc(_gpShortTime(r.startTxt || r.timestamp)) + '</div>' +
           '</div>' +
           '<div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">' +
-            '<span class="mono" style="font-weight:800;font-size:12px;" data-gp-run="' + _gpEsc(r.startUnix || 0) + '" data-gp-target="' + _gpEsc(targetMin) + '">00:00</span>' +
-            '<button type="button" class="gp-btn err xs" data-gp-act="force-end" data-id="' + _gpEsc(r.id) + '">Forcer l’arrêt</button>' +
+            timerHtml +
+            actionHtml +
           '</div>' +
         '</div>';
       }).join('');
@@ -11065,11 +11167,13 @@ window.vccStepDate = function (inputId, deltaDays) {
     } else {
       oList.innerHTML = overtime.map((a) => {
         const lotHtml = a.lot ? '<span class="gp-lot-tag">' + _gpEsc(a.lot) + '</span>' : '';
+        const limMs = Number(a.dailyLimitMs) > 0 ? Number(a.dailyLimitMs) : DAILY_QUOTA_MS;
+        const limMin = Math.round(limMs / 60000);
         return '<div class="gp-list-item">' +
           '<div class="gp-agent-col">' +
             '<div class="gp-agent-name">' + (a.isOnline ? '<span class="gp-online-dot" title="En ligne"></span>' : '') + _gpEsc(a.name) + lotHtml + '</div>' +
-            '<div class="gp-agent-sub">' + _gpEsc(a.pauseCount) + ' pause(s) · total ' + _gpEsc(_gpFmtHMS(a.totalTakenMs)) + '</div>' +
-            _gpQuotaBarHtml(a.totalTakenMs) +
+            '<div class="gp-agent-sub">' + _gpEsc(a.pauseCount) + ' pause(s) · total ' + _gpEsc(_gpFmtHMS(a.totalTakenMs)) + ' · accordé ' + limMin + ' min</div>' +
+            _gpQuotaBarHtml(a.totalTakenMs, limMs) +
           '</div>' +
           '<span class="gp-st err mono" style="flex-shrink:0;">+' + _gpEsc(_gpFmtHMS(a.overtimeMs)) + '</span>' +
         '</div>';
@@ -11080,15 +11184,17 @@ window.vccStepDate = function (inputId, deltaDays) {
     _gp$('gp-avail-meta').textContent = available.length;
     const aList = _gp$('gp-avail-list');
     if (!available.length) {
-      aList.innerHTML = '<div class="gp-empty">Aucun agent actif aujourd’hui.</div>';
+      aList.innerHTML = '<div class="gp-empty">Aucun agent disponible actuellement.</div>';
     } else {
       aList.innerHTML = available.map((a) => {
         const lotHtml = a.lot ? '<span class="gp-lot-tag">' + _gpEsc(a.lot) + '</span>' : '';
+        const limMs = Number(a.dailyLimitMs) > 0 ? Number(a.dailyLimitMs) : DAILY_QUOTA_MS;
+        const limMin = Math.round(limMs / 60000);
         return '<div class="gp-list-item">' +
           '<div class="gp-agent-col">' +
             '<div class="gp-agent-name">' + (a.isOnline ? '<span class="gp-online-dot" title="En ligne"></span>' : '') + _gpEsc(a.name) + lotHtml + '</div>' +
-            '<div class="gp-agent-sub">' + _gpEsc(a.pauseCount) + ' pause(s) · ' + _gpEsc(a.canal || 'Chat') + '</div>' +
-            _gpQuotaBarHtml(a.totalTakenMs) +
+            '<div class="gp-agent-sub">' + _gpEsc(a.pauseCount) + ' pause(s) · ' + _gpEsc(a.canal || 'Chat') + ' · accordé ' + limMin + ' min</div>' +
+            _gpQuotaBarHtml(a.totalTakenMs, limMs) +
           '</div>' +
           '<span class="mono" style="font-weight:700;font-size:10.5px;color:var(--text-2);flex-shrink:0;">' + _gpEsc(_gpFmtHMS(a.totalTakenMs)) + '</span>' +
         '</div>';
@@ -11106,17 +11212,23 @@ window.vccStepDate = function (inputId, deltaDays) {
       const valTs = Number(el.getAttribute('data-gp-wait')) || 0;
       if (valTs > 0) el.textContent = _gpFmtMS(Math.max(0, now - valTs));
     });
+    document.querySelectorAll('[data-gp-elapsed]').forEach((el) => {
+      const startTs = Number(el.getAttribute('data-gp-elapsed')) || 0;
+      if (!startTs) return;
+      el.style.color = 'var(--gp-pause-yellow)';
+      el.textContent = _gpFmtHMS(Math.max(0, now - startTs));
+    });
     document.querySelectorAll('[data-gp-run]').forEach((el) => {
       const startTs = Number(el.getAttribute('data-gp-run')) || 0;
       const targetMs = (Number(el.getAttribute('data-gp-target')) || 0) * 60 * 1000;
       if (!startTs) return;
       const diff = targetMs - (now - startTs);
       if (diff >= 0) {
-        el.style.color = 'var(--accent)';
-        el.textContent = _gpFmtMS(diff);
+        el.style.color = 'var(--gp-pause-yellow)';
+        el.textContent = _gpFmtHMS(diff);
       } else {
         el.style.color = 'var(--err-tx)';
-        el.textContent = '+' + _gpFmtMS(-diff);
+        el.textContent = '+' + _gpFmtHMS(-diff);
       }
     });
   }

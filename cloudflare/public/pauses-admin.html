@@ -269,7 +269,7 @@
       <div class="lg:col-span-3 bg-white p-4 rounded-xl shadow-sm border border-orange-200 flex flex-col">
         <div class="flex items-center justify-between mb-2 pb-2 border-b border-orange-100">
           <h3 class="text-xs font-bold text-slate-800 flex items-center gap-2"><i class="fa-solid fa-chart-pie text-orange-500"></i> Répartition par canal</h3>
-          <span id="canal-meta" class="text-[11px] font-bold mono text-orange-700">0 dem.</span>
+          <span id="canal-meta" class="text-[11px] font-bold mono text-orange-700">0 pause active</span>
         </div>
         <div id="chart-donut" class="flex-1 flex items-center justify-center"></div>
       </div>
@@ -351,7 +351,7 @@
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div class="bg-white p-3.5 rounded-xl shadow-sm border border-red-200 flex flex-col min-h-[200px] max-h-[360px]">
             <div class="flex justify-between items-center mb-2 pb-2 border-b border-red-100">
-              <h3 class="text-xs font-bold text-slate-800 flex items-center gap-2"><i class="fa-solid fa-triangle-exclamation text-red-500"></i> Dépassement (&gt; 30 min)</h3>
+              <h3 class="text-xs font-bold text-slate-800 flex items-center gap-2"><i class="fa-solid fa-triangle-exclamation text-red-500"></i> Dépassement</h3>
               <span id="overtime-count" class="bg-red-100 text-red-800 text-[10px] font-bold px-2 py-0.5 rounded-full">0</span>
             </div>
             <div id="overtime-list" class="space-y-1.5 flex-1 overflow-y-auto pr-1">
@@ -654,7 +654,7 @@
     const c = Number(canalSplit && canalSplit.chat) || 0;
     const m = Number(canalSplit && canalSplit.mailPhone) || 0;
     const tot = c + m;
-    $('canal-meta').textContent = tot + ' dem.';
+    $('canal-meta').textContent = tot + (tot > 1 ? ' pauses actives' : ' pause active');
     const R = 42, C = 2 * Math.PI * R;
     const cL = tot > 0 ? (c / tot) * C : 0;
     const mL = tot > 0 ? (m / tot) * C : 0;
@@ -663,23 +663,23 @@
 
     let arcs = '<circle cx="56" cy="56" r="' + R + '" fill="none" stroke="#ffedd5" stroke-width="13" />';
     if (tot > 0) {
-      if (c > 0) arcs += '<circle cx="56" cy="56" r="' + R + '" fill="none" stroke="#9333ea" stroke-width="13" stroke-dasharray="' + cL.toFixed(2) + ' ' + C.toFixed(2) + '" transform="rotate(-90 56 56)" />';
-      if (m > 0) arcs += '<circle cx="56" cy="56" r="' + R + '" fill="none" stroke="#ec4899" stroke-width="13" stroke-dasharray="' + mL.toFixed(2) + ' ' + C.toFixed(2) + '" stroke-dashoffset="' + (-cL).toFixed(2) + '" transform="rotate(-90 56 56)" />';
+      if (c > 0) arcs += '<circle cx="56" cy="56" r="' + R + '" fill="none" stroke="#ca8a04" stroke-width="13" stroke-dasharray="' + cL.toFixed(2) + ' ' + C.toFixed(2) + '" transform="rotate(-90 56 56)" />';
+      if (m > 0) arcs += '<circle cx="56" cy="56" r="' + R + '" fill="none" stroke="#facc15" stroke-width="13" stroke-dasharray="' + mL.toFixed(2) + ' ' + C.toFixed(2) + '" stroke-dashoffset="' + (-cL).toFixed(2) + '" transform="rotate(-90 56 56)" />';
     }
     el.innerHTML =
       '<div class="flex items-center gap-4 w-full justify-center">' +
         '<svg viewBox="0 0 112 112" class="w-[104px] h-[104px] shrink-0">' +
           arcs +
           '<text x="56" y="54" text-anchor="middle" font-size="19" font-weight="800" fill="#1e293b" font-family="monospace">' + tot + '</text>' +
-          '<text x="56" y="68" text-anchor="middle" font-size="8" font-weight="700" fill="#64748b">DEMANDES</text>' +
+          '<text x="56" y="68" text-anchor="middle" font-size="6.8" font-weight="700" fill="#64748b">' + (tot > 1 ? 'PAUSES ACTIVES' : 'PAUSE ACTIVE') + '</text>' +
         '</svg>' +
         '<div class="flex-1 space-y-2 max-w-[160px]">' +
-          '<div class="bg-purple-50 border border-purple-100 rounded-lg px-2.5 py-1.5 flex justify-between items-center text-xs">' +
-            '<span class="font-bold text-purple-800">Chat</span>' +
+          '<div class="bg-amber-50 border border-amber-300 rounded-lg px-2.5 py-1.5 flex justify-between items-center text-xs">' +
+            '<span class="font-bold text-amber-800">Chat</span>' +
             '<span class="mono font-extrabold text-slate-800">' + c + ' <span class="text-[10px] text-slate-500">(' + cP + '%)</span></span>' +
           '</div>' +
-          '<div class="bg-pink-50 border border-pink-100 rounded-lg px-2.5 py-1.5 flex justify-between items-center text-xs">' +
-            '<span class="font-bold text-pink-800">Mail-Phone</span>' +
+          '<div class="bg-yellow-50 border border-yellow-300 rounded-lg px-2.5 py-1.5 flex justify-between items-center text-xs">' +
+            '<span class="font-bold text-yellow-700">Mail-Phone</span>' +
             '<span class="mono font-extrabold text-slate-800">' + m + ' <span class="text-[10px] text-slate-500">(' + mP + '%)</span></span>' +
           '</div>' +
         '</div>' +
@@ -709,10 +709,12 @@
     $('an-total').textContent = fmtHMS((an && an.totalTakenTodayMs) || 0);
   }
 
-  function quotaBar(totalMs) {
-    const pct = Math.min(100, Math.round(((Number(totalMs) || 0) / DAILY_QUOTA_MS) * 100));
-    const barCls = totalMs > DAILY_QUOTA_MS ? 'bg-red-500' : pct >= 75 ? 'bg-amber-500' : 'bg-emerald-500';
-    return '<div class="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden mt-1" title="Quota 30 min : ' + pct + '%"><div class="h-full ' + barCls + '" style="width:' + pct + '%"></div></div>';
+  function quotaBar(totalMs, limitMs) {
+    const lim = Number(limitMs) > 0 ? Number(limitMs) : DAILY_QUOTA_MS;
+    const limMin = Math.round(lim / 60000);
+    const pct = Math.min(100, Math.round(((Number(totalMs) || 0) / lim) * 100));
+    const barCls = totalMs > lim ? 'bg-red-500' : pct >= 75 ? 'bg-amber-500' : 'bg-emerald-500';
+    return '<div class="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden mt-1" title="Accordé ' + limMin + ' min : ' + pct + '%"><div class="h-full ' + barCls + '" style="width:' + pct + '%"></div></div>';
   }
 
   function renderRegistered(d) {
@@ -808,14 +810,14 @@
     }
 
     const overtime = overview.filter((a) => a.overtimeMs > 0);
-    const available = overview.filter((a) => a.currentStatus === 'Disponible');
+    const available = overview.filter((a) => a.currentStatus === 'Disponible' && a.isOnline && !a.isLoggedOut);
 
     $('kpi-pending').textContent = pending.length;
     $('kpi-validated').textContent = validated.length;
     $('kpi-running').textContent = inProgress.length;
     $('kpi-overtime').textContent = overtime.length;
     $('kpi-avail').textContent = available.length;
-    $('kpi-online').textContent = Number(d.onlineCount) || overview.filter((a) => a.isOnline).length;
+    $('kpi-online').textContent = (d.onlineCount != null) ? Number(d.onlineCount) : overview.filter((a) => a.isOnline && !a.isLoggedOut).length;
     $('kpi-reg-sub').textContent = (Number(an.registeredCount) || 0) + ' / ' + (Number(an.directoryTotal) || 0) + ' inscrits';
 
     $('cnt-queue').textContent = pending.length;
@@ -871,25 +873,35 @@
     $('inprogress-count').textContent = inProgress.length;
     $('inprogress-list').innerHTML = !inProgress.length
       ? '<div class="text-center text-slate-400 text-xs py-6">Aucune.</div>'
-      : inProgress.map((r) =>
-        '<div class="bg-blue-50 rounded-lg p-2 flex items-center justify-between border border-blue-100">' +
+      : inProgress.map((r) => {
+        const isLiveVonage = r.source === 'vonage_live';
+        const targetMin = parseMin(r.pauseType);
+        const timerHtml = isLiveVonage || targetMin <= 0
+          ? '<span class="mono font-bold text-xs text-yellow-500" data-elapsed="' + esc(r.startUnix || 0) + '">00:00:00</span>'
+          : '<span class="mono font-bold text-xs text-yellow-500" data-run="' + esc(r.startUnix || 0) + '" data-target="' + esc(targetMin) + '">00:00:00</span>';
+        const actHtml = isLiveVonage
+          ? '<span class="px-2 py-0.5 bg-slate-100 text-slate-600 font-bold text-[10px] rounded">Vonage</span>'
+          : '<button type="button" data-act="force-end" data-id="' + esc(r.id) + '" class="px-2 py-1 bg-red-500 hover:bg-red-600 text-white font-bold text-[10px] rounded shadow-sm transition active:scale-90" title="Forcer l\'arrêt"><i class="fa-solid fa-stop"></i></button>';
+        return '<div class="bg-blue-50 rounded-lg p-2 flex items-center justify-between border border-blue-100">' +
           '<div class="min-w-0">' +
             '<div class="font-bold text-slate-800 text-xs truncate">' + esc(r.agentName) + '</div>' +
             '<div class="text-[10px] text-slate-500">' + esc(r.pauseType) + ' · départ ' + esc(shortTime(r.startTxt || r.timestamp)) + '</div>' +
           '</div>' +
           '<div class="flex items-center gap-2 shrink-0">' +
-            '<span class="mono font-bold text-xs" data-run="' + esc(r.startUnix || 0) + '" data-target="' + esc(parseMin(r.pauseType)) + '">00:00</span>' +
-            '<button type="button" data-act="force-end" data-id="' + esc(r.id) + '" class="px-2 py-1 bg-red-500 hover:bg-red-600 text-white font-bold text-[10px] rounded shadow-sm transition active:scale-90" title="Forcer l\'arrêt"><i class="fa-solid fa-stop"></i></button>' +
+            timerHtml +
+            actHtml +
           '</div>' +
-        '</div>'
-      ).join('');
+        '</div>';
+      }).join('');
 
     // Overtime list
     $('overtime-count').textContent = overtime.length;
     $('overtime-list').innerHTML = !overtime.length
       ? '<div class="text-center text-slate-400 text-xs py-6">Aucun dépassement.</div>'
-      : overtime.map((a) =>
-        '<div class="bg-red-50 rounded-lg p-2 border border-red-100">' +
+      : overtime.map((a) => {
+        const limMs = Number(a.dailyLimitMs) > 0 ? Number(a.dailyLimitMs) : DAILY_QUOTA_MS;
+        const limMin = Math.round(limMs / 60000);
+        return '<div class="bg-red-50 rounded-lg p-2 border border-red-100">' +
           '<div class="flex items-center justify-between gap-2">' +
             '<div class="font-bold text-slate-800 text-xs flex items-center gap-1.5 truncate">' +
               '<span class="w-2 h-2 rounded-full ' + (a.isOnline ? 'bg-green-500 animate-pulse' : 'bg-slate-300') + ' shrink-0"></span>' +
@@ -897,16 +909,19 @@
             '</div>' +
             '<span class="mono font-extrabold text-xs text-red-600 shrink-0">+' + esc(fmtHMS(a.overtimeMs)) + '</span>' +
           '</div>' +
-          quotaBar(a.totalTakenMs) +
-        '</div>'
-      ).join('');
+          '<div class="text-[10px] text-slate-500 mt-0.5">Total ' + esc(fmtHMS(a.totalTakenMs)) + ' · accordé ' + limMin + ' min</div>' +
+          quotaBar(a.totalTakenMs, limMs) +
+        '</div>';
+      }).join('');
 
     // Available list
     $('available-count').textContent = available.length;
     $('available-list').innerHTML = !available.length
-      ? '<div class="text-center text-slate-400 text-xs py-6 col-span-2">Aucune activité.</div>'
-      : available.map((a) =>
-        '<div class="bg-slate-50 rounded-lg p-2 border border-slate-100">' +
+      ? '<div class="text-center text-slate-400 text-xs py-6 col-span-2">Aucun agent disponible actuellement.</div>'
+      : available.map((a) => {
+        const limMs = Number(a.dailyLimitMs) > 0 ? Number(a.dailyLimitMs) : DAILY_QUOTA_MS;
+        const limMin = Math.round(limMs / 60000);
+        return '<div class="bg-slate-50 rounded-lg p-2 border border-slate-100">' +
           '<div class="flex items-center justify-between gap-1">' +
             '<span class="font-semibold text-slate-700 text-xs truncate flex items-center gap-1.5">' +
               '<span class="w-2 h-2 rounded-full ' + (a.isOnline ? 'bg-green-500 animate-pulse' : 'bg-slate-300') + ' shrink-0"></span>' + esc(a.name) +
@@ -914,11 +929,11 @@
             '<span class="mono font-bold text-[11px] text-slate-700 shrink-0">' + esc(fmtHMS(a.totalTakenMs)) + '</span>' +
           '</div>' +
           '<div class="text-[10px] text-slate-500 flex justify-between mt-0.5">' +
-            '<span>' + esc(a.lot || a.canal) + '</span><span>' + esc(a.pauseCount) + ' pause(s)</span>' +
+            '<span>' + esc(a.lot || a.canal) + ' · ' + limMin + 'm</span><span>' + esc(a.pauseCount) + ' pause(s)</span>' +
           '</div>' +
-          quotaBar(a.totalTakenMs) +
-        '</div>'
-      ).join('');
+          quotaBar(a.totalTakenMs, limMs) +
+        '</div>';
+      }).join('');
 
     renderRegistered(d);
     renderHistory(d);
@@ -931,17 +946,22 @@
       const ts = Number(el.getAttribute('data-wait')) || 0;
       if (ts > 0) el.textContent = fmtMS(Math.max(0, now - ts));
     });
+    document.querySelectorAll('[data-elapsed]').forEach((el) => {
+      const startTs = Number(el.getAttribute('data-elapsed')) || 0;
+      if (!startTs) return;
+      el.textContent = fmtHMS(Math.max(0, now - startTs));
+    });
     document.querySelectorAll('[data-run]').forEach((el) => {
       const startTs = Number(el.getAttribute('data-run')) || 0;
       const targetMs = (Number(el.getAttribute('data-target')) || 0) * 60 * 1000;
       if (!startTs) return;
       const diff = targetMs - (now - startTs);
       if (diff >= 0) {
-        el.className = 'mono font-bold text-xs text-blue-600';
-        el.textContent = fmtMS(diff);
+        el.className = 'mono font-bold text-xs text-yellow-500';
+        el.textContent = fmtHMS(diff);
       } else {
         el.className = 'mono font-bold text-xs text-red-600 animate-pulse';
-        el.textContent = '+' + fmtMS(-diff);
+        el.textContent = '+' + fmtHMS(-diff);
       }
     });
   }

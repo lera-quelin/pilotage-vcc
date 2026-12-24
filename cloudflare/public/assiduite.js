@@ -1396,7 +1396,12 @@ function syncTimelines() {
     const ivs = ivsAll.filter(x => x[1] > d0 && x[0] < d1).map(x => [Math.max(x[0], d0), Math.min(x[1], d1)]);
     if (ivs.length) {
       ivs.sort((x, y) => x[0] - y[0]);
-      const entry = { first: ivs[0][0], last: Math.max(...ivs.map(x => x[1])), ivs, sum: a.summary || {}, name: a.name };
+      const dayEvs = (a.timeline || []).filter(e => {
+        if (!e || !e.s) return false;
+        const s = Date.parse(e.s);
+        return !isNaN(s) && s < d1 && (s + (e.d || 0) > d0 || (s >= d0 && (e.d || 0) === 0));
+      });
+      const entry = { first: ivs[0][0], last: Math.max(...ivs.map(x => x[1])), ivs, sum: a.summary || {}, name: a.name, evs: dayEvs };
       map.set(String(a.agentId), entry);
       // Index secondaire : résoudre le WD depuis le nom Vonage via LISTE_ACTIVE_MATCHING
       // C'est nécessaire car agentNumber Vonage (20090) ≠ WD du PROFIL_AGENT (3083705)
@@ -2221,31 +2226,123 @@ function paintTable(list, iso) {
   </tr></thead><tbody>${rows || `<tr><td colspan="9" class="as-empty">Aucun agent pour ces filtres</td></tr>`}</tbody></table></div>`;
 }
 function detailHtml(r) {
+  const tz = tzName(), isToday = S.date === todayISO(tz);
   const t = tlLookupForRec(r), s = t ? t.sum : null;
+  const fmtMsShort = (ms) => {
+    const v = Math.max(0, Number(ms) || 0);
+    if (!v) return '0 min';
+    if (v < 60000) return `${Math.max(1, Math.round(v / 1000))} s`;
+    return fmtDur(v / 60000);
+  };
   const segs = r.segs.map(x => { const F = FAMILIES[x.fam]; return `<tr><td class="as-time">${x.s != null ? fmtMin(x.s) + ' → ' + fmtMin(x.e) : '-'}</td><td>${esc(x.act)}</td><td>${badge(x.fam, x.obs)}</td><td>${esc(x.com)}</td></tr>`; }).join('');
-  const live = (S.date === todayISO(tzName()) && s) ? `<div class="as-detail-live">Aujourd'hui (Vonage) · 1ʳᵉ connexion <b>${new Date(t.first).toLocaleTimeString('fr-FR', { timeZone: tzName(), hour: '2-digit', minute: '2-digit' })}</b> · Prêt ${fmtDur((s.ready_ms || 0) / 60000)} · Appel ${fmtDur((s.connected_ms || 0) / 60000)} · Wrap ${fmtDur((s.wrap_ms || 0) / 60000)} · Pause ${s.has_pause ? fmtDur((s.pause_ms || 0) / 60000) + ' (' + s.pause_count + 'x)' : 'aucune'}</div>` : '';
+  const live = (isToday && s) ? `<div class="as-detail-live">Aujourd'hui (Vonage) · 1ʳᵉ connexion <b>${new Date(t.first).toLocaleTimeString('fr-FR', { timeZone: tz, hour: '2-digit', minute: '2-digit' })}</b> · Prêt ${fmtMsShort(s.ready_ms)} · Appel ${fmtMsShort(s.connected_ms)} · Wrap ${fmtMsShort(s.wrap_ms)} · Pause ${s.has_pause ? fmtMsShort(s.pause_ms) + ' (' + s.pause_count + 'x)' : 'aucune'}</div>` : '';
   /* Panneau RÉALISÉ (Timelines, calcul serveur /api/assiduite/compute) : mêmes
      conventions que le panneau planning - ce que l'agent a réellement fait. */
   const RC = { green: '#22c55e', amber: '#f59e0b', blue: '#3b82f6', violet: '#8b5cf6', cyan: '#06b6d4', rose: '#f43f5e', orange: '#f97316', gray: '#94a3b8', slate: '#64748b' };
   const realLabel = (x) => {
-    const m = x.m || '', l = x.l || '';
-    if (m === 'Case-SF') return 'En traitement mails';
+    const m = x.m || '', l = x.l || '', c = x.c || '';
+    const meta = `${l} ${x.rn || ''} ${x.rs || ''} ${x.rr || ''}`;
+    const isRejected = /rejet|reject/i.test(meta);
+    const isNotAccepted = /non r[ée]pondu|not ?accepted|no ?answer/i.test(meta);
+    const isRinging = /sonnerie|ring|alert/i.test(l) || c === 'cyan';
+    const isWrap = /wrap|acw/i.test(l) || c === 'violet';
+
+    if (m === 'Case-SF') {
+      if (isRejected) return 'Rejeté (Mail)';
+      if (isNotAccepted || c === 'rose') return 'Non répondu (Mail)';
+      if (isRinging) return 'Sonnerie (Mail)';
+      if (isWrap) return 'Wrap-up (Mail)';
+      return 'En traitement mails';
+    }
     if (m === 'Phone' || /^En appel/i.test(l)) {
+      if (isRejected) return 'Rejeté';
+      if (isNotAccepted || c === 'rose') return 'Non répondu';
+      if (isRinging) return 'Sonnerie';
+      if (isWrap) return 'Wrap-up';
       if (x.dir === 'Inbound') return 'En appel entrant';
       if (x.dir === 'Outbound') return 'En appel sortant';
       return l || 'En appel';
     }
+    if (isRejected) return l || 'Rejeté';
     return l || (x.lo ? 'Déconnecté' : '-');
   };
   /* Heures réalisées en HH:MM:SS (HH:MM toléré) → durée en h:mm:ss */
   const secOf = (hm) => { const m = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(hm || ''); return m ? (+m[1]) * 3600 + (+m[2]) * 60 + (+(m[3] || 0)) : null; };
   const fmtSecs = (s) => { if (s == null || isNaN(s)) return '-'; const a = Math.abs(Math.round(s)); return `${Math.floor(a / 3600)}:${pad(Math.floor((a % 3600) / 60))}:${pad(a % 60)}`; };
-  const realRows = (r.real || []).map(x => {
-    const a = secOf(x.s), b = secOf(x.e);
-    const dur = (a != null && b != null) ? fmtSecs(b >= a ? b - a : b + 86400 - a) : '-';
-    return `<tr><td>${esc(x.s)} → ${esc(x.e)}</td><td><span style="display:inline-block;width:7px;height:7px;border-radius:2px;background:${RC[x.c] || '#94a3b8'};margin-right:5px"></span>${esc(realLabel(x))}${x.p ? ' <span class="as-muted">· pause</span>' : ''}</td><td class="as-c">${dur}</td></tr>`;
+  const fmtHms = (ms) => new Date(ms).toLocaleTimeString('fr-FR', { timeZone: tz, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const nowMs = Date.now();
+  const realList = (r.real || []).slice();
+
+  /* Fallback local pour la journée en cours : si le serveur renvoie real=[] (ex. segments
+     courts < 30 s ou état encore ouvert d=0), afficher les événements réels du jour
+     reçus dans les Timelines (y compris l'état en cours) sans attendre de redéploiement. */
+  if (isToday && t && Array.isArray(t.evs) && t.evs.length) {
+    const d0 = toAbs(S.date, 0, tz), d1 = toAbs(S.date, 1440, tz);
+    const localEvs = t.evs.filter(e => !e.lo && e.s).map(e => {
+      const sMs = Date.parse(e.s);
+      const durMs = Math.max(0, Number(e.d) || 0);
+      return { e, sMs, durMs };
+    }).filter(x => !isNaN(x.sMs) && x.sMs >= d0 && x.sMs < d1).sort((a, b) => a.sMs - b.sMs);
+
+    if (!realList.length) {
+      localEvs.forEach(({ e, sMs, durMs }, idx) => {
+        const isOpen = durMs === 0 && idx === localEvs.length - 1;
+        if (!isOpen && durMs < 1000) return;
+        const endMs = isOpen ? Math.max(sMs, nowMs) : sMs + durMs;
+        realList.push({
+          s: fmtHms(sMs),
+          e: isOpen ? 'en cours' : fmtHms(endMs),
+          _durSec: Math.round((endMs - sMs) / 1000),
+          l: e.l || '',
+          p: !!e.p,
+          lo: false,
+          c: e.c || '',
+          m: e.m || '',
+          dir: e.dir || '',
+          rn: e.rn || '',
+          rs: e.rs || '',
+          rr: e.rr || '',
+          _live: isOpen,
+        });
+      });
+    } else {
+      const lastLocal = localEvs[localEvs.length - 1];
+      if (lastLocal && lastLocal.durMs === 0) {
+        const startTxt = fmtHms(lastLocal.sMs);
+        const alreadyShown = realList.some(x => x.s === startTxt && x.l === (lastLocal.e.l || ''));
+        if (!alreadyShown) {
+          realList.push({
+            s: startTxt,
+            e: 'en cours',
+            _durSec: Math.max(0, Math.round((nowMs - lastLocal.sMs) / 1000)),
+            l: lastLocal.e.l || '',
+            p: !!lastLocal.e.p,
+            lo: false,
+            c: lastLocal.e.c || '',
+            m: lastLocal.e.m || '',
+            dir: lastLocal.e.dir || '',
+            rn: lastLocal.e.rn || '',
+            rs: lastLocal.e.rs || '',
+            rr: lastLocal.e.rr || '',
+            _live: true,
+          });
+        }
+      }
+    }
+  }
+
+  const realRows = realList.map(x => {
+    let dur = '-';
+    if (x._durSec != null) dur = fmtSecs(x._durSec);
+    else {
+      const a = secOf(x.s), b = secOf(x.e);
+      dur = (a != null && b != null) ? fmtSecs(b >= a ? b - a : b + 86400 - a) : '-';
+    }
+    const endTxt = x._live ? '<span class="as-muted">en cours</span>' : esc(x.e);
+    return `<tr><td>${esc(x.s)} → ${endTxt}</td><td><span style="display:inline-block;width:7px;height:7px;border-radius:2px;background:${RC[x.c] || '#94a3b8'};margin-right:5px"></span>${esc(realLabel(x))}${x.p ? ' <span class="as-muted">· pause</span>' : ''}</td><td class="as-c">${dur}</td></tr>`;
   });
   const sc = ASRV.cache.get(S.date);
+  const tlLoaded = (isToday && S.tl.ok) || !!(sc && sc.rows && !sc.failed) || !!t;
   /* Réalisé découpé en COLONNES côte à côte (15 segments par colonne, en-tête
      répété) : dans l'expand inline, les données se répètent vers la DROITE
      (flex-wrap) au lieu d'allonger la page vers le bas. Le découpage se fait
@@ -2259,9 +2356,12 @@ function detailHtml(r) {
     for (let i = 0; i < realRows.length; i += CHUNK) chunks.push(realRows.slice(i, i + CHUNK));
     return chunks.map((ch, ci) => `<div class="as-detailbox"><table class="as-mini"><thead><tr><th>Créneau</th><th>Activité (réalisé)${ci > 0 ? ' (suite)' : ''}</th><th class="as-c">Durée</th></tr></thead><tbody>${ch.join('')}</tbody></table></div>`).join('');
   })();
+  const emptyRealMsg = tlLoaded
+    ? 'Aucun segment réalisé enregistré pour le moment'
+    : 'Aucun réalisé (Timelines indisponibles pour cette date)';
   const realBody = realCols || ((sc && !sc.rows && !sc.failed)
     ? '<div class="as-detailbox"><table class="as-mini"><tbody><tr><td style="padding:8px 0"><span class="load-spin" style="justify-content:flex-start;padding:4px 0"><span class="wait-spin"></span>Réalisé (Timelines) en cours de récupération…</span></td></tr></tbody></table></div>'
-    : '<div class="as-detailbox"><table class="as-mini"><tbody><tr><td class="as-muted">Aucun réalisé (Timelines indisponibles pour cette date)</td></tr></tbody></table></div>');
+    : `<div class="as-detailbox"><table class="as-mini"><tbody><tr><td class="as-muted">${emptyRealMsg}</td></tr></tbody></table></div>`);
   return `<div class="as-detail-cols"><div class="as-detailbox"><table class="as-mini"><thead><tr><th>Créneau</th><th>Activité (planning)</th><th>Tag OBS</th><th>Tag COM</th></tr></thead><tbody>${segs || '<tr><td colspan="4" class="as-muted">Aucune activité planifiée</td></tr>'}</tbody></table></div>${realBody}</div>${live}`;
 }
 /* ── Vue GRILLE HORAIRE (Gantt) ── */
