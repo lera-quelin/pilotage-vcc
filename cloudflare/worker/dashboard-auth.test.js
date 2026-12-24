@@ -69,7 +69,9 @@ function cookieFrom(response) {
 test('dashboard fails closed when DASHBOARD_PIN is missing or invalid', async () => {
   const env = createEnv('');
   const page = dashboardLoginPage(env);
-  assert.match(await page.text(), /DASHBOARD_PIN/);
+  const html = await page.text();
+  assert.match(html, /administrateur WFM/);
+  assert.doesNotMatch(html, /6 chiffres/);
   const result = await login(env);
   assert.equal(result.response.status, 503);
   assert.equal(result.body.error, 'dashboard_pin_not_configured');
@@ -94,7 +96,10 @@ test('dashboard PIN login creates an HttpOnly session and protects the dashboard
   assert.equal(await isDashboardRequestAuthorized(env, request('/', { headers: { Cookie: 'vcc_dashboard_session=invalid' } })), false);
 
   const protectedPage = await serveDashboard(env, request('/'));
-  assert.match(await protectedPage.text(), /Code PIN/);
+  const loginHtml = await protectedPage.text();
+  assert.match(loginHtml, /Bienvenue sur Pilotage VCC/);
+  assert.match(loginHtml, /Code PIN/);
+  assert.doesNotMatch(loginHtml, /6 chiffres/);
   const authenticatedPage = await serveDashboard(env, request('/', { headers: { Cookie: cookie } }));
   const html = await authenticatedPage.text();
   assert.match(html, /vcc-wfm-token/);

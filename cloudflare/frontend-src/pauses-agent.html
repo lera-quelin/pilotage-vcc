@@ -1,0 +1,1789 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Gestion des Pauses</title>
+  <meta name="description" content="Centre de Gestion des Pauses — Espace Agent et suivi en temps réel.">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23991b1b'/%3E%3Crect x='2' y='2' width='60' height='60' rx='14' fill='none' stroke='%23f97316' stroke-width='2.5' opacity='0.65'/%3E%3Cpath d='M24 20c-2-4 2-6 0-10M33 19c-2-4 2-6 0-10' fill='none' stroke='%23fdba74' stroke-width='2.8' stroke-linecap='round'/%3E%3Cpath d='M16 26h26v13c0 7-5.5 12-13 12s-13-5-13-12V26z' fill='%23fff7ed'/%3E%3Cpath d='M42 29h3.5c3.5 0 6 2.3 6 5.5s-2.5 5.5-6 5.5H42' fill='none' stroke='%23fff7ed' stroke-width='3.8' stroke-linecap='round'/%3E%3Crect x='13' y='52' width='32' height='4' rx='2' fill='%23f97316'/%3E%3C/svg%3E">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <style>
+    .otp-box {
+      width: 44px;
+      height: 50px;
+      border-radius: 12px;
+      border: 2px solid #fed7aa;
+      background: #fff7ed;
+      color: #1e293b;
+      text-align: center;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 20px;
+      font-weight: 800;
+      outline: none;
+      transition: border-color .15s, background-color .15s, box-shadow .15s;
+    }
+    .otp-box:focus {
+      border-color: #f97316;
+      background: #ffffff;
+      box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.22);
+    }
+    .dir-row {
+      width: 100%;
+      text-align: left;
+      padding: 10px 12px;
+      border-radius: 12px;
+      border: 1px solid #ffedd5;
+      background: #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      transition: border-color .15s, background-color .15s;
+      cursor: pointer;
+    }
+    .dir-row:hover {
+      border-color: #fb923c;
+      background: #fff7ed;
+    }
+    .dir-row.selected {
+      border-color: #ea580c;
+      background: #ffedd5;
+    }
+    @keyframes pauseSpin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    @keyframes pauseCupBob {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-4px); }
+    }
+    @keyframes pauseSteam {
+      0% { transform: translateY(6px) scaleX(0.95); opacity: 0; }
+      35% { opacity: 0.85; }
+      100% { transform: translateY(-14px) scaleX(1.1); opacity: 0; }
+    }
+    @keyframes pauseSweep {
+      0% { transform: translateX(-100%); }
+      50% { transform: translateX(65%); }
+      100% { transform: translateX(220%); }
+    }
+    .pause-orbit { transform-origin: center; animation: pauseSpin 7s linear infinite; }
+    .pause-cup { animation: pauseCupBob 2.6s ease-in-out infinite; }
+    .pause-steam-1 { animation: pauseSteam 2.2s ease-in-out infinite; }
+    .pause-steam-2 { animation: pauseSteam 2.2s ease-in-out 0.6s infinite; }
+    .pause-steam-3 { animation: pauseSteam 2.2s ease-in-out 1.2s infinite; }
+    .pause-sweep { animation: pauseSweep 1.35s ease-in-out infinite; }
+  </style>
+</head>
+<!--
+  ═══════════════════════════════════════════════════════════════════════════════
+  GLOSSAIRE & RÈGLES TECHNIQUES (INTERNE WFM UNIQUEMENT — NE PAS EXPOSER AUX AGENTS)
+  ═══════════════════════════════════════════════════════════════════════════════
+  - Annuaire source       : Liste active des agents (LOT 4 -> Canal "Chat", autres lots -> "Mail-Phone").
+  - Quota journalier      : 30 minutes cumulées par journée (dépassement alerté au-delà).
+  - Auto-validation       : Pauses courtes 3 et 5 min auto-validées sous réserve de disponibilité et cooldown 1h.
+  - Pause 5 globale       : Plafond simultané global de pauses 5 min validées/en cours avant passage en file manager.
+  - Règle FIFO non-5      : Demandes >= 10 min ou hors quota traitées strictement par ordre d'arrivée (FIFO).
+  - Expiration validation : Avertissement après 60 min sans départ, remise en attente à 65 min.
+  - Persistance session   : Jeton Bearer Agent stocké en localStorage (gdp_agent_token), haché SHA-256 côté serveur (TTL 24h), PIN 5 chiffres haché scrypt.
+  ═══════════════════════════════════════════════════════════════════════════════
+-->
+<body class="bg-orange-50 min-h-screen font-sans text-slate-800">
+
+  <!-- GLOBAL ACTION LOADER -->
+  <div id="global-loader" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-[100] hidden items-center justify-center transition-opacity duration-150">
+    <div class="bg-white p-6 rounded-2xl shadow-xl flex flex-col items-center space-y-3">
+      <i class="fa-solid fa-circle-notch fa-spin text-orange-500 text-3xl"></i>
+      <span class="text-sm font-bold text-slate-700">Traitement en cours...</span>
+    </div>
+  </div>
+
+  <!-- NAVIGATION (fidèle à l'original) -->
+  <nav class="bg-red-800 text-white shadow-md sticky top-0 z-30">
+    <div class="max-w-[1600px] mx-auto px-4 py-2 flex justify-between items-center gap-2 flex-wrap">
+      <div class="flex items-center space-x-3">
+        <i class="fa-solid fa-mug-saucer text-orange-400 text-xl"></i>
+        <span class="font-bold text-base">Centre de Gestion des Pauses</span>
+      </div>
+      <div id="nav-tabs" class="hidden flex items-center space-x-1">
+        <button id="nav-dashboard" type="button" onclick="switchView('dashboard', this)" class="px-3 py-1 text-sm rounded-lg font-medium transition duration-150 active:scale-90 text-orange-100 hover:bg-red-700 bg-red-700/50 disabled:opacity-50 disabled:cursor-wait">
+          <i class="fa-solid fa-gauge-high mr-1"></i> Tableau de bord
+        </button>
+        <button id="nav-agent" type="button" onclick="switchView('agent', this)" class="px-3 py-1 text-sm rounded-lg font-medium transition duration-150 active:scale-90 bg-orange-500 text-white disabled:opacity-50 disabled:cursor-wait">
+          <i class="fa-solid fa-headset mr-1"></i> Espace Agent
+        </button>
+      </div>
+    </div>
+  </nav>
+
+  <!-- MODAL CONFIRMATION (sans window.confirm/alert) -->
+  <div id="confirm-modal" class="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center hidden z-50 px-4">
+    <div class="bg-white p-6 rounded-2xl shadow-xl w-full max-w-sm text-center space-y-4">
+      <div class="text-red-500 text-4xl mb-2"><i class="fa-solid fa-triangle-exclamation"></i></div>
+      <h3 id="confirm-modal-title" class="font-bold text-lg text-slate-800">Confirmer l'action</h3>
+      <p id="confirm-modal-text" class="text-sm text-slate-500 mb-4">Êtes-vous sûr de vouloir effectuer cette action ?</p>
+      <div class="flex space-x-2 pt-2">
+        <button id="confirm-cancel-btn" type="button" class="w-1/2 py-2.5 bg-slate-200 text-slate-700 rounded-xl font-semibold text-sm transition duration-150 active:scale-90 hover:bg-slate-300">Non, fermer</button>
+        <button id="confirm-validate-btn" type="button" class="w-1/2 py-2.5 bg-red-500 text-white rounded-xl font-semibold text-sm transition duration-150 active:scale-90 hover:bg-red-600">Oui, confirmer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL CHANGEMENT CODE PIN (5 chiffres) -->
+  <div id="change-pin-modal" class="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center hidden z-50 px-4">
+    <div class="bg-white p-6 rounded-2xl shadow-xl w-full max-w-sm text-center space-y-4 border border-orange-200">
+      <div class="text-orange-500 text-3xl"><i class="fa-solid fa-key"></i></div>
+      <h3 class="font-bold text-lg text-slate-800">Modifier mon code PIN</h3>
+      <p class="text-xs text-slate-500">Saisissez votre code PIN actuel puis choisissez un nouveau code à 5 chiffres.</p>
+      <form id="change-pin-form" class="space-y-4">
+        <div>
+          <div class="text-xs font-bold text-slate-600 mb-1.5">Code PIN actuel</div>
+          <div id="otp-chg-old" class="flex justify-center gap-2">
+            <input class="otp-box" type="password" inputmode="numeric" maxlength="1" aria-label="PIN actuel chiffre 1">
+            <input class="otp-box" type="password" inputmode="numeric" maxlength="1" aria-label="PIN actuel chiffre 2">
+            <input class="otp-box" type="password" inputmode="numeric" maxlength="1" aria-label="PIN actuel chiffre 3">
+            <input class="otp-box" type="password" inputmode="numeric" maxlength="1" aria-label="PIN actuel chiffre 4">
+            <input class="otp-box" type="password" inputmode="numeric" maxlength="1" aria-label="PIN actuel chiffre 5">
+          </div>
+        </div>
+        <div>
+          <div class="text-xs font-bold text-slate-600 mb-1.5">Nouveau code PIN (5 chiffres)</div>
+          <div id="otp-chg-new" class="flex justify-center gap-2">
+            <input class="otp-box" type="password" inputmode="numeric" maxlength="1" aria-label="Nouveau PIN chiffre 1">
+            <input class="otp-box" type="password" inputmode="numeric" maxlength="1" aria-label="Nouveau PIN chiffre 2">
+            <input class="otp-box" type="password" inputmode="numeric" maxlength="1" aria-label="Nouveau PIN chiffre 3">
+            <input class="otp-box" type="password" inputmode="numeric" maxlength="1" aria-label="Nouveau PIN chiffre 4">
+            <input class="otp-box" type="password" inputmode="numeric" maxlength="1" aria-label="Nouveau PIN chiffre 5">
+          </div>
+        </div>
+        <div id="chg-pin-err" class="hidden text-xs bg-red-100 text-red-700 border border-red-200 rounded-xl p-2 font-semibold"></div>
+        <div class="flex space-x-2 pt-1">
+          <button id="chg-pin-cancel" type="button" class="w-1/2 py-2.5 bg-slate-200 text-slate-700 rounded-xl font-semibold text-sm hover:bg-slate-300 transition">Annuler</button>
+          <button id="chg-pin-submit" type="submit" class="w-1/2 py-2.5 bg-red-800 text-white rounded-xl font-semibold text-sm hover:bg-red-700 transition">Enregistrer</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ANIMATION CONTEXTE DE PAUSE (remplace l'écran d'accueil pendant la restauration de session) -->
+  <div id="session-splash" class="min-h-[calc(100vh-56px)] flex items-center justify-center px-4 py-8">
+    <div class="bg-white/95 border border-orange-200 rounded-3xl shadow-lg p-8 w-full max-w-sm text-center space-y-5">
+      <div class="relative w-28 h-28 mx-auto flex items-center justify-center">
+        <svg viewBox="0 0 120 120" class="w-28 h-28 overflow-visible" aria-hidden="true">
+          <circle cx="60" cy="60" r="52" fill="#fff7ed" stroke="#fed7aa" stroke-width="2" />
+          <circle cx="60" cy="60" r="46" fill="none" stroke="#f97316" stroke-width="3" stroke-linecap="round" stroke-dasharray="68 220" class="pause-orbit" />
+          <g class="pause-cup">
+            <!-- Vapeur -->
+            <path d="M48 40 C45 33, 51 29, 48 22" fill="none" stroke="#fb923c" stroke-width="2.6" stroke-linecap="round" class="pause-steam-1" />
+            <path d="M60 38 C57 31, 63 26, 60 19" fill="none" stroke="#ea580c" stroke-width="2.6" stroke-linecap="round" class="pause-steam-2" />
+            <path d="M72 40 C69 33, 75 29, 72 22" fill="none" stroke="#fb923c" stroke-width="2.6" stroke-linecap="round" class="pause-steam-3" />
+            <!-- Tasse -->
+            <path d="M38 48 H80 V67 C80 78, 71 85, 59 85 C47 85, 38 78, 38 67 Z" fill="#991b1b" />
+            <path d="M43 52 H75 V65 C75 74, 68 80, 59 80 C50 80, 43 74, 43 65 Z" fill="#b91c1c" opacity="0.45" />
+            <!-- Anse -->
+            <path d="M80 53 H85 C90 53, 93 57, 93 62 C93 67, 90 71, 85 71 H80" fill="none" stroke="#991b1b" stroke-width="4.5" stroke-linecap="round" />
+            <!-- Soucoupe -->
+            <rect x="33" y="87" width="52" height="5" rx="2.5" fill="#f97316" />
+          </g>
+        </svg>
+      </div>
+      <div class="space-y-1">
+        <h2 class="text-base font-bold text-slate-800">Préparation de votre espace pause...</h2>
+        <p class="text-xs text-slate-500">Reprise de votre session et de votre suivi en cours</p>
+      </div>
+      <div class="w-44 h-1.5 bg-orange-100 rounded-full mx-auto overflow-hidden">
+        <div class="w-1/2 h-full bg-orange-500 rounded-full pause-sweep"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ECRAN D'IDENTIFICATION (masqué au départ pour éviter tout flash lors du rechargement) -->
+  <div id="view-auth" class="hidden max-w-5xl mx-auto px-4 py-6">
+    <div id="auth-notice" class="hidden mb-4 p-3 rounded-xl text-sm text-center bg-amber-100 text-amber-800 border border-amber-200 font-semibold"></div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <!-- Colonne gauche : Recherche nominative -->
+      <div class="lg:col-span-7 bg-white p-6 rounded-2xl shadow-sm border border-orange-200 space-y-4">
+        <div>
+          <h1 class="text-lg font-bold text-slate-800 flex items-center gap-2">
+            <i class="fa-solid fa-users text-orange-500"></i> Sélectionnez votre nom
+          </h1>
+          <p class="text-xs text-slate-500 mt-0.5">Recherchez votre nom et connectez-vous avec votre code PIN à 5 chiffres.</p>
+        </div>
+
+        <div class="flex flex-col sm:flex-row gap-2">
+          <div class="relative flex-1">
+            <i class="fa-solid fa-magnifying-glass text-slate-400 text-xs absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+            <input id="dir-search" type="search" placeholder="Rechercher votre nom ou équipe..." autocomplete="off"
+              class="w-full pl-9 pr-3 py-2 border border-orange-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-orange-500 bg-orange-50/30">
+          </div>
+          <div id="dir-lot-filter" class="inline-flex rounded-xl border border-orange-200 bg-orange-50 p-1 gap-1 self-start">
+            <button type="button" data-lot="all" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-orange-500 text-white transition">Tous</button>
+            <button type="button" data-lot="Chat" class="px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-600 hover:bg-white transition">Chat</button>
+            <button type="button" data-lot="Mail-Phone" class="px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-600 hover:bg-white transition">Mail-Phone</button>
+          </div>
+        </div>
+
+        <div id="dir-list" class="space-y-2 max-h-[420px] overflow-y-auto pr-1">
+          <div class="py-10 text-center text-slate-400 text-sm">
+            <i class="fa-solid fa-circle-notch fa-spin text-orange-500 mr-2"></i> Chargement de la liste...
+          </div>
+        </div>
+      </div>
+
+      <!-- Colonne droite : Transition pause + Connexion par défaut / Création PIN interactive -->
+      <div class="lg:col-span-5 bg-white p-6 rounded-2xl shadow-sm border border-orange-200">
+        <div id="pin-empty" class="text-center py-12 space-y-3">
+          <div class="w-14 h-14 mx-auto rounded-2xl bg-orange-100 text-orange-500 flex items-center justify-center text-2xl">
+            <i class="fa-solid fa-hand-pointer"></i>
+          </div>
+          <h2 class="font-bold text-slate-800 text-base">Choisissez votre profil à gauche</h2>
+          <p class="text-xs text-slate-500 max-w-xs mx-auto">Sélectionnez votre nom pour accéder à la connexion ou créer votre code PIN à 5 chiffres.</p>
+        </div>
+
+        <div id="pin-transition" class="hidden text-center py-10 space-y-4">
+          <div class="relative w-20 h-20 mx-auto flex items-center justify-center">
+            <svg viewBox="0 0 120 120" class="w-20 h-20 overflow-visible" aria-hidden="true">
+              <circle cx="60" cy="60" r="50" fill="#fff7ed" stroke="#fed7aa" stroke-width="2" />
+              <circle cx="60" cy="60" r="44" fill="none" stroke="#f97316" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="64 210" class="pause-orbit" />
+              <g class="pause-cup">
+                <path d="M48 40 C45 33, 51 29, 48 22" fill="none" stroke="#fb923c" stroke-width="2.6" stroke-linecap="round" class="pause-steam-1" />
+                <path d="M60 38 C57 31, 63 26, 60 19" fill="none" stroke="#ea580c" stroke-width="2.6" stroke-linecap="round" class="pause-steam-2" />
+                <path d="M72 40 C69 33, 75 29, 72 22" fill="none" stroke="#fb923c" stroke-width="2.6" stroke-linecap="round" class="pause-steam-3" />
+                <path d="M38 48 H80 V67 C80 78, 71 85, 59 85 C47 85, 38 78, 38 67 Z" fill="#991b1b" />
+                <path d="M80 53 H85 C90 53, 93 57, 93 62 C93 67, 90 71, 85 71 H80" fill="none" stroke="#991b1b" stroke-width="4.5" stroke-linecap="round" />
+                <rect x="33" y="87" width="52" height="5" rx="2.5" fill="#f97316" />
+              </g>
+            </svg>
+          </div>
+          <div>
+            <div id="pin-trans-label" class="font-bold text-slate-800 text-sm">Préparation de votre profil...</div>
+            <div class="text-xs text-slate-500 mt-0.5">Espace pause prêt dans un instant</div>
+          </div>
+          <div class="w-36 h-1.5 bg-orange-100 rounded-full mx-auto overflow-hidden">
+            <div class="w-1/2 h-full bg-orange-500 rounded-full pause-sweep"></div>
+          </div>
+        </div>
+
+        <form id="pin-form" class="hidden space-y-4">
+          <div class="flex items-center justify-between gap-2 pb-3 border-b border-orange-100">
+            <div>
+              <h2 id="pin-card-title" class="font-bold text-slate-800 text-base">Connexion avec code PIN</h2>
+              <p id="pin-hint" class="text-xs text-slate-500 mt-0.5"></p>
+            </div>
+            <button id="btn-toggle-pin-vis" type="button" class="text-xs font-semibold text-orange-700 hover:text-orange-900 bg-orange-50 hover:bg-orange-100 px-2.5 py-1 rounded-lg border border-orange-200">
+              Afficher
+            </button>
+          </div>
+
+          <div class="p-3.5 rounded-xl bg-orange-50/70 border border-orange-200 flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div id="sel-name" class="font-bold text-sm text-slate-800 truncate">—</div>
+              <div id="sel-meta" class="text-xs text-slate-500 font-medium">—</div>
+            </div>
+            <span id="sel-canal" class="text-xs font-bold px-2.5 py-1 rounded-full shrink-0">—</span>
+          </div>
+
+          <div>
+            <label id="pin-lbl-1" class="block text-xs font-bold text-slate-600 text-center mb-2">Votre code PIN (5 chiffres)</label>
+            <div id="otp-pin-1" class="flex justify-center gap-2">
+              <input class="otp-box" type="password" inputmode="numeric" maxlength="1" aria-label="Code PIN chiffre 1">
+              <input class="otp-box" type="password" inputmode="numeric" maxlength="1" aria-label="Code PIN chiffre 2">
+              <input class="otp-box" type="password" inputmode="numeric" maxlength="1" aria-label="Code PIN chiffre 3">
+              <input class="otp-box" type="password" inputmode="numeric" maxlength="1" aria-label="Code PIN chiffre 4">
+              <input class="otp-box" type="password" inputmode="numeric" maxlength="1" aria-label="Code PIN chiffre 5">
+            </div>
+          </div>
+
+          <div id="otp-confirm-wrap" class="hidden">
+            <label class="block text-xs font-bold text-slate-600 text-center mb-2">Confirmer le code PIN (5 chiffres)</label>
+            <div id="otp-pin-2" class="flex justify-center gap-2">
+              <input class="otp-box" type="password" inputmode="numeric" maxlength="1" aria-label="Confirmation PIN chiffre 1">
+              <input class="otp-box" type="password" inputmode="numeric" maxlength="1" aria-label="Confirmation PIN chiffre 2">
+              <input class="otp-box" type="password" inputmode="numeric" maxlength="1" aria-label="Confirmation PIN chiffre 3">
+              <input class="otp-box" type="password" inputmode="numeric" maxlength="1" aria-label="Confirmation PIN chiffre 4">
+              <input class="otp-box" type="password" inputmode="numeric" maxlength="1" aria-label="Confirmation PIN chiffre 5">
+            </div>
+          </div>
+
+          <div id="pin-err" class="hidden text-xs bg-red-100 text-red-700 border border-red-200 rounded-xl p-2.5 text-center font-semibold"></div>
+
+          <button id="pin-submit" type="submit" class="w-full py-2.5 bg-red-800 hover:bg-red-700 text-white rounded-xl font-bold text-sm shadow-sm transition duration-150 active:scale-95 disabled:opacity-50">
+            Accéder à mon espace
+          </button>
+
+          <div id="pin-create-cta" class="hidden pt-3 border-t border-orange-100">
+            <div class="p-3 rounded-xl bg-orange-50 border border-orange-200 text-center space-y-2">
+              <p class="text-xs text-slate-600 font-medium">Votre code PIN n'est pas encore configuré ?</p>
+              <button id="btn-go-create-pin" type="button" class="w-full py-2 px-3 bg-orange-500 hover:bg-orange-600 text-white rounded-xl font-bold text-xs shadow-sm transition duration-150 active:scale-95 flex items-center justify-center gap-1.5">
+                <i class="fa-solid fa-key"></i> Créer mon code PIN
+              </button>
+            </div>
+          </div>
+
+          <div id="pin-forgot-note" class="hidden pt-2 border-t border-orange-100 text-center text-[11px] text-slate-500">
+            Code PIN oublié ? Demandez une réinitialisation à votre manager.
+          </div>
+
+          <button id="btn-back-login" type="button" class="hidden w-full py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-semibold text-xs transition">
+            <i class="fa-solid fa-arrow-left mr-1"></i> Retour à la connexion
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- ESPACE CONNECTÉ (fidèle au code original) -->
+  <div id="workspace-shell" class="hidden mx-auto px-4 py-2">
+
+    <!-- Barre d'état & bascule canal (lignes 80-94 de l'original) -->
+    <div class="max-w-7xl mx-auto flex justify-between items-center mb-3 gap-3 flex-wrap">
+      <div class="flex items-center gap-2">
+        <button id="dash-refresh-btn" type="button" onclick="manualRefreshDashboard(this)" class="hidden px-4 py-2 text-xs bg-red-800 hover:bg-red-700 text-white font-semibold rounded-xl shadow-sm items-center justify-center gap-2 transition duration-150 active:scale-90 disabled:opacity-50 disabled:cursor-wait">
+          <i class="fa-solid fa-arrows-rotate"></i> Actualiser
+        </button>
+        <button id="status-toggle" type="button" onclick="toggleAgentStatus()" class="text-xs font-semibold px-4 py-2 rounded-xl border flex items-center justify-center gap-1.5 shadow-sm transition duration-150 active:scale-90 bg-purple-100 text-purple-800 border-purple-200" title="Cliquer pour changer de canal (Chat / Mail-Phone)">
+          <span class="w-2 h-2 rounded-full bg-purple-500"></span> Chat
+        </button>
+      </div>
+
+      <div class="flex items-center gap-2 flex-wrap justify-end">
+        <span id="connected-user" class="text-xs font-semibold bg-white text-orange-700 px-3 py-2 rounded-xl border border-orange-200 flex items-center justify-center gap-1.5 shadow-sm whitespace-nowrap">
+          <i class="fa-solid fa-user-check text-orange-500"></i> Connecté : —
+        </span>
+        <span id="connected-lot" class="text-[11px] font-bold bg-orange-100 text-orange-800 px-2.5 py-2 rounded-xl border border-orange-200 whitespace-nowrap hidden sm:inline-flex">
+          LOT —
+        </span>
+        <button id="btn-change-pin" type="button" class="text-xs font-semibold bg-white hover:bg-orange-100 text-slate-700 px-3 py-2 rounded-xl border border-orange-200 shadow-sm transition active:scale-95" title="Changer mon code PIN 5 chiffres">
+          <i class="fa-solid fa-key text-orange-500 mr-1"></i> PIN
+        </button>
+        <button id="btn-logout" type="button" class="text-xs font-semibold bg-white hover:bg-red-50 text-red-700 px-3 py-2 rounded-xl border border-red-200 shadow-sm transition active:scale-95" title="Se déconnecter">
+          <i class="fa-solid fa-right-from-bracket mr-1"></i> Quitter
+        </button>
+      </div>
+    </div>
+
+    <!-- VUE TABLEAU DE BORD (fidèle à l'original) -->
+    <div id="view-dashboard" class="max-w-7xl mx-auto space-y-4 hidden">
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div class="bg-white p-4 rounded-xl shadow-sm border border-orange-200">
+          <div class="flex items-center justify-between mb-1">
+            <span class="text-sm font-semibold text-slate-500">En attentes de validation</span>
+            <i class="fa-solid fa-clock text-red-500 text-sm"></i>
+          </div>
+          <div id="dash-pending-count" class="text-3xl font-bold text-slate-800 mt-1">0</div>
+        </div>
+        <div class="bg-white p-4 rounded-xl shadow-sm border border-orange-200">
+          <div class="flex items-center justify-between mb-1">
+            <span class="text-sm font-semibold text-slate-500">Validées (en attente de départ)</span>
+            <i class="fa-solid fa-circle-check text-orange-500 text-sm"></i>
+          </div>
+          <div id="dash-validated-count" class="text-3xl font-bold text-slate-800 mt-1">0</div>
+        </div>
+        <div class="bg-white p-4 rounded-xl shadow-sm border border-orange-200">
+          <div class="flex items-center justify-between mb-1">
+            <span class="text-sm font-semibold text-slate-500">Actuellement en Pause</span>
+            <i class="fa-solid fa-mug-hot text-orange-500 text-sm"></i>
+          </div>
+          <div id="dash-inprogress-count" class="text-3xl font-bold text-slate-800 mt-1">0</div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div class="bg-white p-4 rounded-xl shadow-sm border border-orange-200">
+          <h3 class="text-sm font-bold text-slate-800 mb-2 flex items-center gap-2"><i class="fa-solid fa-hourglass-half text-red-500 text-sm"></i> Demandes en attente</h3>
+          <div id="dashboard-pending-list" class="space-y-1 text-sm text-slate-600">
+            <p class="text-slate-400 text-xs py-4 text-center">Chargement...</p>
+          </div>
+        </div>
+        <div class="bg-white p-4 rounded-xl shadow-sm border border-orange-200">
+          <h3 class="text-sm font-bold text-slate-800 mb-2 flex items-center gap-2"><i class="fa-solid fa-circle-check text-orange-500 text-sm"></i> Validées (en attente de départ)</h3>
+          <div id="dashboard-validated-list" class="space-y-1 text-sm text-slate-600">
+            <p class="text-slate-400 text-xs py-4 text-center">Chargement...</p>
+          </div>
+        </div>
+        <div class="bg-white p-4 rounded-xl shadow-sm border border-orange-200">
+          <h3 class="text-sm font-bold text-slate-800 mb-2 flex items-center gap-2"><i class="fa-solid fa-stopwatch text-orange-500 text-sm"></i> Pauses en cours</h3>
+          <div id="dashboard-inprogress-list" class="space-y-1 text-sm text-slate-600">
+            <p class="text-slate-400 text-xs py-4 text-center">Chargement...</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- VUE ESPACE AGENT (fidèle à l'original) -->
+    <div id="view-agent" class="max-w-7xl mx-auto space-y-6">
+      <div id="freeze-banner" class="hidden p-4 rounded-2xl text-sm font-bold text-center bg-rose-100 text-rose-800 border border-rose-300 shadow-sm flex items-center justify-center gap-2">
+        <i class="fa-solid fa-snowflake text-rose-600"></i>
+        <span id="freeze-banner-txt">Les demandes de pause sont temporairement suspendues par le manager.</span>
+      </div>
+
+      <!-- Résumé journalier -->
+      <div id="daily-summary-card" class="bg-white p-6 rounded-2xl shadow-sm border border-orange-200">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6 items-center text-center">
+          <div class="border-b md:border-b-0 md:border-r border-slate-100 pb-4 md:pb-0">
+            <span class="text-xs font-bold text-slate-500 uppercase tracking-widest">Temps pris aujourd'hui</span>
+            <div id="taken-time" class="text-4xl font-bold mt-1 font-mono text-red-600">00:00:00</div>
+          </div>
+          <div class="pt-4 md:pt-0">
+            <span class="text-xs font-bold text-slate-500 uppercase tracking-widest">Temps restant</span>
+            <div id="remaining-time" class="text-4xl font-bold mt-1 font-mono text-emerald-600">00:30:00</div>
+            <div id="quota-basis" class="text-[11px] font-medium text-slate-400 mt-1 hidden"></div>
+          </div>
+        </div>
+        <div id="overtime-status" class="mt-5 pt-4 border-t border-slate-100 text-center text-sm font-bold text-emerald-600 flex items-center justify-center gap-2">
+          <i class="fa-solid fa-medal text-lg"></i> Bravo, aucun dépassement aujourd'hui !
+        </div>
+      </div>
+
+      <!-- Ma Pause (active / validée / en attente) -->
+      <div id="active-pause-panel" class="bg-white p-6 rounded-2xl shadow-sm border border-orange-200">
+        <div id="no-pause-message" class="text-center text-slate-500 text-sm py-4">
+          <i class="fa-solid fa-mug-saucer text-3xl text-orange-400 mb-3 block"></i>
+          <span class="font-semibold text-slate-700">Aucune pause en cours</span><br>
+          Vous pouvez faire une demande juste en dessous !
+        </div>
+        <div id="active-pause-content" class="hidden">
+          <div class="flex items-center justify-between gap-2 flex-wrap mb-3">
+            <h3 class="text-md font-bold text-slate-800 flex items-center gap-2">
+              <i class="fa-solid fa-stopwatch-20 text-orange-500"></i> Ma Pause
+            </h3>
+            <span id="vonage-live-pill" class="hidden text-[11px] font-semibold px-2.5 py-0.5 rounded-full border"></span>
+          </div>
+          <div id="countdown-display" class="text-2xl sm:text-3xl text-center my-4 font-mono font-bold text-slate-800"></div>
+          <div id="active-pause-actions" class="flex justify-center gap-3 flex-wrap items-center"></div>
+        </div>
+      </div>
+
+      <!-- Faire une demande de pause -->
+      <div id="request-pause-box" class="bg-white p-6 rounded-2xl shadow-sm border border-orange-200">
+        <div class="mb-4">
+          <h2 class="text-xl font-bold text-slate-800 flex items-center">
+            <i class="fa-solid fa-bell-concierge text-orange-500 mr-2"></i> Faire une demande de pause
+          </h2>
+        </div>
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+          <button type="button" onclick="submitPause('Pause 3 min', this)" class="preset-req-btn p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50 transition duration-150 active:scale-90 font-bold text-slate-800 disabled:opacity-50 disabled:cursor-not-allowed">3 min</button>
+          <button type="button" onclick="submitPause('Pause 5 min', this)" class="preset-req-btn p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50 transition duration-150 active:scale-90 font-bold text-slate-800 disabled:opacity-50 disabled:cursor-not-allowed">5 min</button>
+          <button type="button" onclick="submitPause('Pause 10 min', this)" class="preset-req-btn p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50 transition duration-150 active:scale-90 font-bold text-slate-800 disabled:opacity-50 disabled:cursor-not-allowed">10 min</button>
+          <button type="button" onclick="submitPause('Pause 15 min', this)" class="preset-req-btn p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50 transition duration-150 active:scale-90 font-bold text-slate-800 disabled:opacity-50 disabled:cursor-not-allowed">15 min</button>
+        </div>
+        <form onsubmit="submitCustomPause(document.getElementById('custom-submit-btn')); return false;" class="flex gap-2">
+          <input type="text" id="custom-pause" placeholder="Autre (ex: Pause 12 min)" class="flex-1 px-4 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-orange-500">
+          <button id="custom-submit-btn" type="submit" class="px-5 py-2 bg-red-800 text-white rounded-xl text-sm font-semibold hover:bg-red-700 transition duration-150 active:scale-90 disabled:opacity-50 disabled:cursor-not-allowed">Valider saisie</button>
+        </form>
+        <div id="agent-feedback" class="mt-4 hidden p-3 rounded-xl text-sm text-center"></div>
+      </div>
+
+      <!-- File d'attente générale + Mes dernières demandes -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-6 pb-8">
+        <div class="bg-white p-6 rounded-2xl shadow-sm border border-orange-200">
+          <div class="flex justify-between items-center mb-3">
+            <h3 class="text-md font-bold text-slate-800 flex items-center gap-2"><i class="fa-solid fa-list-check text-orange-500"></i> File d'attente générale</h3>
+            <button type="button" onclick="manualRefreshQueue(this)" class="p-2 text-xs text-orange-600 hover:bg-orange-50 rounded-lg transition duration-150 active:scale-90 font-semibold disabled:opacity-50 disabled:cursor-wait" title="Actualiser">
+              <i id="queue-refresh-icon" class="fa-solid fa-arrows-rotate"></i>
+            </button>
+          </div>
+          <div id="public-queue" class="text-sm text-slate-600">
+            <p class="text-slate-400 text-xs py-4 text-center">Chargement de la file...</p>
+          </div>
+        </div>
+
+        <div class="bg-white p-6 rounded-2xl shadow-sm border border-orange-200">
+          <h3 class="text-md font-bold text-slate-800 mb-3 flex items-center gap-2"><i class="fa-solid fa-clock-rotate-left text-orange-500"></i> Mes dernières demandes</h3>
+          <div id="agent-history" class="text-sm text-slate-600">
+            <p class="text-slate-400 text-xs py-4 text-center">Chargement de l'historique...</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+(function () {
+  'use strict';
+
+  const DAILY_LIMIT_MS = 30 * 60 * 1000;
+  const STATE = {
+    token: '',          // JS memory only
+    agent: null,        // { id, name, lot, canal }
+    directory: [],
+    selectedAgentId: '',
+    authMode: 'login',  // 'login' (default) | 'setup' (via Création PIN button)
+    transitionSeq: 0,
+    searchQuery: '',
+    lotFilter: 'all',
+    pinVisible: false,
+    currentView: 'agent',
+    serverOffsetMs: 0,
+    countdownInterval: null,
+    pollTimer: null,
+    dashTickTimer: null,
+    warnTickTimer: null,
+    currentActivePauseId: null,
+    currentActivePauseStatus: null,
+    currentActivePauseValidationUnix: null,
+    currentActivePauseExpired: false,
+    currentCountdownStartMs: 0,
+    currentCountdownSource: '',
+    dailyQuota: { baseTakenMs: 0, limitMs: DAILY_LIMIT_MS, liveStartMs: 0, isLiveCoffee: false, fetchedAt: 0 },
+    audioCtx: null,
+    beepInterval: null,
+    confirmCallback: null,
+    statusToggleCooldown: false,
+  };
+
+  const AGENT_TOKEN_KEY = 'gdp_agent_token';
+  function saveAgentToken(tok) {
+    try { if (tok) localStorage.setItem(AGENT_TOKEN_KEY, tok); } catch {}
+  }
+  function loadAgentToken() {
+    try { return localStorage.getItem(AGENT_TOKEN_KEY) || ''; } catch { return ''; }
+  }
+  function clearAgentToken() {
+    try { localStorage.removeItem(AGENT_TOKEN_KEY); } catch {}
+  }
+
+  function $(id) { return document.getElementById(id); }
+  function esc(v) {
+    return String(v ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  async function api(url, opts) {
+    const headers = { 'Content-Type': 'application/json' };
+    if (STATE.token) headers['Authorization'] = 'Bearer ' + STATE.token;
+    const res = await fetch(url, Object.assign({ headers }, opts || {}));
+    const json = await res.json().catch(() => ({ ok: false, message: 'Réponse invalide.' }));
+    return { status: res.status, json };
+  }
+
+  /* ─── Loaders & Confirm Modal ─── */
+  function showGlobalLoader() {
+    const loader = $('global-loader');
+    loader.classList.remove('hidden');
+    loader.classList.add('flex');
+  }
+  function hideGlobalLoader() {
+    const loader = $('global-loader');
+    loader.classList.add('hidden');
+    loader.classList.remove('flex');
+  }
+  function showConfirmModal(title, text, callback) {
+    $('confirm-modal-title').textContent = title;
+    $('confirm-modal-text').textContent = text;
+    STATE.confirmCallback = callback;
+    $('confirm-modal').classList.remove('hidden');
+  }
+  function closeConfirmModal() {
+    $('confirm-modal').classList.add('hidden');
+    STATE.confirmCallback = null;
+  }
+  $('confirm-cancel-btn').addEventListener('click', closeConfirmModal);
+  $('confirm-validate-btn').addEventListener('click', () => {
+    const cb = STATE.confirmCallback;
+    closeConfirmModal();
+    if (cb) cb();
+  });
+
+  /* ─── Audio Alerts (fidèle à l'original) ─── */
+  function initAudio() {
+    try {
+      if (!STATE.audioCtx) STATE.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (STATE.audioCtx.state === 'suspended') STATE.audioCtx.resume();
+    } catch {}
+  }
+  function playValidationMelody() {
+    initAudio();
+    if (!STATE.audioCtx) return;
+    const notes = [523.25, 659.25, 783.99];
+    notes.forEach((freq, index) => {
+      try {
+        const osc = STATE.audioCtx.createOscillator();
+        const gain = STATE.audioCtx.createGain();
+        osc.connect(gain);
+        gain.connect(STATE.audioCtx.destination);
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        const start = STATE.audioCtx.currentTime + index * 0.15;
+        gain.gain.setValueAtTime(0, start);
+        gain.gain.linearRampToValueAtTime(0.35, start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.14);
+        osc.start(start);
+        osc.stop(start + 0.15);
+      } catch {}
+    });
+  }
+  function playBeep() {
+    if (!STATE.audioCtx || STATE.beepInterval) return;
+    STATE.beepInterval = setInterval(() => {
+      try {
+        const osc = STATE.audioCtx.createOscillator();
+        const gain = STATE.audioCtx.createGain();
+        osc.connect(gain);
+        gain.connect(STATE.audioCtx.destination);
+        osc.frequency.value = 850;
+        gain.gain.setValueAtTime(0.6, STATE.audioCtx.currentTime);
+        osc.start(STATE.audioCtx.currentTime);
+        osc.stop(STATE.audioCtx.currentTime + 0.15);
+      } catch {}
+    }, 500);
+  }
+  function stopBeep() {
+    if (STATE.beepInterval) {
+      clearInterval(STATE.beepInterval);
+      STATE.beepInterval = null;
+    }
+  }
+
+  function formatTime(ms) {
+    if (isNaN(ms) || ms < 0) ms = 0;
+    const totalSeconds = Math.floor(ms / 1000);
+    const hours = Math.floor(totalSeconds / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    const seconds = totalSeconds % 60;
+    return String(hours).padStart(2, '0') + ':' + String(minutes).padStart(2, '0') + ':' + String(seconds).padStart(2, '0');
+  }
+
+  /* ─── 5-Digit OTP PIN Helpers ─── */
+  function wireOtpGroup(containerId, onComplete) {
+    const inputs = Array.from($(containerId).querySelectorAll('input'));
+    inputs.forEach((inp, idx) => {
+      inp.addEventListener('input', () => {
+        const digits = inp.value.replace(/\D/g, '');
+        if (digits.length > 1) {
+          for (let i = 0; i < inputs.length && idx + i < inputs.length; i++) {
+            inputs[idx + i].value = digits[i] || '';
+          }
+          const next = inputs[Math.min(inputs.length - 1, idx + digits.length)];
+          if (next) next.focus();
+        } else {
+          inp.value = digits;
+          if (digits && idx < inputs.length - 1) inputs[idx + 1].focus();
+        }
+        if (onComplete && inputs.every((x) => /^\d$/.test(x.value))) onComplete();
+      });
+      inp.addEventListener('keydown', (e) => {
+        if (e.key === 'Backspace' && !inp.value && idx > 0) {
+          inputs[idx - 1].value = '';
+          inputs[idx - 1].focus();
+        }
+      });
+      inp.addEventListener('paste', (e) => {
+        const txt = (e.clipboardData || window.clipboardData).getData('text').replace(/\D/g, '');
+        if (!txt) return;
+        e.preventDefault();
+        for (let i = 0; i < inputs.length; i++) inputs[i].value = txt[i] || '';
+        const target = inputs[Math.min(inputs.length - 1, txt.length)];
+        if (target) target.focus();
+        if (onComplete && inputs.every((x) => /^\d$/.test(x.value))) onComplete();
+      });
+    });
+  }
+  function getOtpVal(containerId) {
+    return Array.from($(containerId).querySelectorAll('input')).map((x) => x.value).join('');
+  }
+  function clearOtp(containerId, focusFirst) {
+    const inputs = Array.from($(containerId).querySelectorAll('input'));
+    inputs.forEach((x) => { x.value = ''; });
+    if (focusFirst && inputs[0]) inputs[0].focus();
+  }
+  function setOtpVisibility(show) {
+    document.querySelectorAll('#otp-pin-1 input, #otp-pin-2 input').forEach((inp) => {
+      inp.type = show ? 'text' : 'password';
+    });
+    $('btn-toggle-pin-vis').textContent = show ? 'Masquer' : 'Afficher';
+  }
+
+  wireOtpGroup('otp-pin-1', () => {
+    if (STATE.authMode === 'setup') {
+      const first2 = $('otp-pin-2').querySelector('input');
+      if (first2) first2.focus();
+    }
+  });
+  wireOtpGroup('otp-pin-2');
+  wireOtpGroup('otp-chg-old', () => {
+    const firstNew = $('otp-chg-new').querySelector('input');
+    if (firstNew) firstNew.focus();
+  });
+  wireOtpGroup('otp-chg-new');
+
+  $('btn-toggle-pin-vis').addEventListener('click', () => {
+    STATE.pinVisible = !STATE.pinVisible;
+    setOtpVisibility(STATE.pinVisible);
+  });
+
+  /* ─── Directory & Interactive 5-Digit PIN Onboarding ─── */
+  async function loadDirectory() {
+    try {
+      const { json } = await api('/api/pauses/directory', { method: 'GET' });
+      if (json && json.ok && Array.isArray(json.data)) {
+        STATE.directory = json.data;
+        renderDirectory();
+      } else {
+        $('dir-list').innerHTML = '<div class="py-8 text-center text-red-500 text-xs font-semibold">Impossible de charger la liste.</div>';
+      }
+    } catch {
+      $('dir-list').innerHTML = '<div class="py-8 text-center text-red-500 text-xs font-semibold">Erreur réseau lors du chargement de la liste.</div>';
+    }
+  }
+
+  function renderDirectory() {
+    const q = STATE.searchQuery.trim().toLowerCase();
+    const list = STATE.directory.filter((a) => {
+      if (STATE.lotFilter !== 'all' && a.canal !== STATE.lotFilter) return false;
+      if (q) {
+        const hay = (a.name + ' ' + (a.lot || '') + ' ' + (a.canal || '')).toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    const host = $('dir-list');
+    if (!list.length) {
+      host.innerHTML = '<div class="py-8 text-center text-slate-400 text-xs">Aucun agent trouvé pour cette recherche.</div>';
+      return;
+    }
+    host.innerHTML = list.map((a) => {
+      const isSel = a.id === STATE.selectedAgentId;
+      const canalBadge = a.canal === 'Chat'
+        ? '<span class="bg-purple-100 text-purple-800 border border-purple-200 text-[11px] font-bold px-2 py-0.5 rounded-full">Chat</span>'
+        : '<span class="bg-pink-100 text-pink-800 border border-pink-200 text-[11px] font-bold px-2 py-0.5 rounded-full">Mail-Phone</span>';
+      return '<button type="button" class="dir-row' + (isSel ? ' selected' : '') + '" data-agent-id="' + esc(a.id) + '">' +
+        '<div class="min-w-0">' +
+          '<div class="font-bold text-sm text-slate-800 truncate">' + esc(a.name) + '</div>' +
+          '<div class="text-xs text-slate-500">' + esc(a.lot || '—') + '</div>' +
+        '</div>' +
+        '<div class="flex items-center gap-1.5 shrink-0">' + canalBadge + '</div>' +
+      '</button>';
+    }).join('');
+  }
+
+  function applyAuthPanelMode(agent) {
+    $('sel-name').textContent = agent.name;
+    $('sel-meta').textContent = agent.lot || 'Équipe';
+    const sc = $('sel-canal');
+    sc.textContent = agent.canal;
+    sc.className = agent.canal === 'Chat'
+      ? 'text-xs font-bold px-2.5 py-1 rounded-full shrink-0 bg-purple-100 text-purple-800 border border-purple-200'
+      : 'text-xs font-bold px-2.5 py-1 rounded-full shrink-0 bg-pink-100 text-pink-800 border border-pink-200';
+
+    const isSetup = STATE.authMode === 'setup';
+    $('pin-card-title').textContent = isSetup ? 'Créer votre code PIN (5 chiffres)' : 'Connexion avec code PIN';
+    $('pin-lbl-1').textContent = isSetup ? 'Choisissez 5 chiffres' : 'Votre code PIN (5 chiffres)';
+    $('pin-hint').textContent = isSetup
+      ? 'Choisissez un code secret à 5 chiffres et confirmez-le pour activer votre accès.'
+      : 'Saisissez votre code PIN à 5 chiffres pour accéder à votre espace.';
+    $('otp-confirm-wrap').classList.toggle('hidden', !isSetup);
+    $('pin-submit').textContent = isSetup ? 'Valider et créer mon code PIN' : 'Accéder à mon espace';
+    $('pin-create-cta').classList.toggle('hidden', isSetup || Boolean(agent.hasPin));
+    $('pin-forgot-note').classList.toggle('hidden', isSetup || !agent.hasPin);
+    $('btn-back-login').classList.toggle('hidden', !isSetup);
+    $('pin-err').classList.add('hidden');
+    clearOtp('otp-pin-1', true);
+    clearOtp('otp-pin-2', false);
+  }
+
+  function transitionToAuthPanel(mode, label) {
+    const agent = STATE.directory.find((a) => a.id === STATE.selectedAgentId);
+    if (!agent) {
+      $('pin-empty').classList.remove('hidden');
+      $('pin-transition').classList.add('hidden');
+      $('pin-form').classList.add('hidden');
+      return;
+    }
+    STATE.authMode = mode;
+    const seq = ++STATE.transitionSeq;
+    $('pin-empty').classList.add('hidden');
+    $('pin-form').classList.add('hidden');
+    $('pin-trans-label').textContent = label || (mode === 'setup' ? 'Préparation de la création du code PIN...' : 'Préparation de votre profil...');
+    $('pin-transition').classList.remove('hidden');
+
+    setTimeout(() => {
+      if (seq !== STATE.transitionSeq) return;
+      $('pin-transition').classList.add('hidden');
+      $('pin-form').classList.remove('hidden');
+      applyAuthPanelMode(agent);
+    }, 360);
+  }
+
+  $('dir-list').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-agent-id]');
+    if (!btn) return;
+    STATE.selectedAgentId = btn.dataset.agentId;
+    try { localStorage.setItem('gdp_last_agent_id', STATE.selectedAgentId); } catch {}
+    renderDirectory();
+    transitionToAuthPanel('login', 'Chargement du profil...');
+  });
+  $('btn-go-create-pin').addEventListener('click', () => {
+    transitionToAuthPanel('setup', 'Initialisation de votre nouveau code PIN...');
+  });
+  $('btn-back-login').addEventListener('click', () => {
+    transitionToAuthPanel('login', 'Retour à la connexion...');
+  });
+  $('dir-search').addEventListener('input', (e) => {
+    STATE.searchQuery = e.target.value || '';
+    renderDirectory();
+  });
+  $('dir-lot-filter').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-lot]');
+    if (!b) return;
+    STATE.lotFilter = b.dataset.lot || 'all';
+    $('dir-lot-filter').querySelectorAll('button').forEach((x) => {
+      if (x === b) x.className = 'px-2.5 py-1 rounded-lg text-xs font-semibold bg-orange-500 text-white transition';
+      else x.className = 'px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-600 hover:bg-white transition';
+    });
+    renderDirectory();
+  });
+
+  $('pin-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    initAudio();
+    const agent = STATE.directory.find((a) => a.id === STATE.selectedAgentId);
+    if (!agent) return;
+    const errEl = $('pin-err');
+    errEl.classList.add('hidden');
+
+    const pin = getOtpVal('otp-pin-1');
+    if (!/^\d{5}$/.test(pin)) {
+      errEl.textContent = 'Veuillez saisir exactement 5 chiffres.';
+      errEl.classList.remove('hidden');
+      return;
+    }
+    const isSetup = STATE.authMode === 'setup';
+    if (isSetup) {
+      const pin2 = getOtpVal('otp-pin-2');
+      if (pin !== pin2) {
+        errEl.textContent = 'Les deux codes PIN ne correspondent pas.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+    }
+
+    const submitBtn = $('pin-submit');
+    submitBtn.disabled = true;
+    const url = isSetup ? '/api/pauses/agent/setup-pin' : '/api/pauses/agent/login';
+    try {
+      const { json } = await api(url, {
+        method: 'POST',
+        body: JSON.stringify({ agentId: agent.id, pin }),
+      });
+      if (json && json.ok && json.data && json.data.token) {
+        STATE.token = json.data.token;
+        saveAgentToken(STATE.token);
+        STATE.agent = json.data.agent || { id: agent.id, name: agent.name, lot: agent.lot, canal: agent.canal };
+        STATE.currentActivePauseId = null;
+        STATE.currentActivePauseStatus = null;
+        STATE.currentActivePauseValidationUnix = null;
+        STATE.currentActivePauseExpired = false;
+        $('auth-notice').classList.add('hidden');
+        enterWorkspace();
+      } else {
+        const msg = (json && json.data && json.data.message) || (json && json.message) || 'Connexion refusée.';
+        errEl.textContent = msg;
+        errEl.classList.remove('hidden');
+        if (json && json.data && (json.data.error === 'already_configured' || json.data.error === 'pin_already_set')) {
+          await loadDirectory();
+          transitionToAuthPanel('login', 'Compte déjà activé, retour connexion...');
+        } else {
+          clearOtp('otp-pin-1', true);
+          clearOtp('otp-pin-2', false);
+        }
+      }
+    } catch {
+      errEl.textContent = 'Erreur réseau lors de la connexion.';
+      errEl.classList.remove('hidden');
+    } finally {
+      submitBtn.disabled = false;
+    }
+  });
+
+  /* ─── Workspace Navigation (Tableau de bord / Espace Agent) ─── */
+  function setActiveNavButton(view) {
+    const btns = {
+      dashboard: $('nav-dashboard'),
+      agent: $('nav-agent'),
+    };
+    Object.keys(btns).forEach((key) => {
+      const el = btns[key];
+      if (!el) return;
+      if (key === view) {
+        el.classList.remove('text-orange-100', 'hover:bg-red-700', 'bg-red-700/50');
+        el.classList.add('bg-orange-500', 'text-white');
+      } else {
+        el.classList.add('text-orange-100', 'hover:bg-red-700', 'bg-red-700/50');
+        el.classList.remove('bg-orange-500', 'text-white');
+      }
+    });
+  }
+
+  window.switchView = function (view, btnElement) {
+    STATE.currentView = view;
+    const navBtns = document.querySelectorAll('#nav-tabs button');
+    navBtns.forEach((b) => { b.disabled = true; });
+    if (btnElement) btnElement.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Chargement...';
+
+    setTimeout(() => {
+      $('view-agent').classList.add('hidden');
+      $('view-dashboard').classList.add('hidden');
+      $('view-' + view).classList.remove('hidden');
+
+      const dashRefreshBtn = $('dash-refresh-btn');
+      const statusToggle = $('status-toggle');
+      if (view === 'dashboard') {
+        dashRefreshBtn.classList.remove('hidden');
+        dashRefreshBtn.classList.add('flex');
+        statusToggle.classList.add('hidden');
+        loadDashboardData(true);
+      } else {
+        dashRefreshBtn.classList.add('hidden');
+        dashRefreshBtn.classList.remove('flex');
+        statusToggle.classList.remove('hidden');
+        refreshAgentData();
+      }
+
+      $('nav-dashboard').innerHTML = '<i class="fa-solid fa-gauge-high mr-1"></i> Tableau de bord';
+      $('nav-agent').innerHTML = '<i class="fa-solid fa-headset mr-1"></i> Espace Agent';
+      setActiveNavButton(view);
+      navBtns.forEach((b) => { b.disabled = false; });
+    }, 120);
+  };
+
+  function enterWorkspace() {
+    $('view-auth').classList.add('hidden');
+    $('workspace-shell').classList.remove('hidden');
+    $('nav-tabs').classList.remove('hidden');
+    STATE.currentView = 'agent';
+    setActiveNavButton('agent');
+    $('view-dashboard').classList.add('hidden');
+    $('view-agent').classList.remove('hidden');
+    $('dash-refresh-btn').classList.add('hidden');
+    $('status-toggle').classList.remove('hidden');
+
+    if (STATE.agent) {
+      $('connected-user').innerHTML = '<i class="fa-solid fa-user-check text-orange-500"></i> Connecté : ' + esc(STATE.agent.name);
+      $('connected-lot').textContent = STATE.agent.lot || '—';
+      applyStatusVisuals(STATE.agent.canal || 'Chat');
+    }
+    refreshAgentData();
+    startTimers();
+  }
+
+  function exitWorkspace(noticeMsg) {
+    STATE.token = '';
+    STATE.agent = null;
+    clearAgentToken();
+    clearInterval(STATE.countdownInterval);
+    STATE.countdownInterval = null;
+    stopBeep();
+    $('workspace-shell').classList.add('hidden');
+    $('nav-tabs').classList.add('hidden');
+    $('view-auth').classList.remove('hidden');
+    if (noticeMsg) {
+      $('auth-notice').textContent = noticeMsg;
+      $('auth-notice').classList.remove('hidden');
+    } else {
+      $('auth-notice').classList.add('hidden');
+    }
+    loadDirectory();
+  }
+
+  function startTimers() {
+    if (!STATE.pollTimer) {
+      STATE.pollTimer = setInterval(() => {
+        if (!STATE.token || document.hidden) return;
+        refreshAgentData();
+      }, 3000);
+    }
+    if (!STATE.dashTickTimer) {
+      STATE.dashTickTimer = setInterval(updateDashCountdowns, 333);
+    }
+    if (!STATE.warnTickTimer) {
+      STATE.warnTickTimer = setInterval(updateAgentWarnings, 1000);
+    }
+  }
+
+  /* ─── Status Toggle (Chat / Mail-Phone) ─── */
+  function applyStatusVisuals(status) {
+    const btn = $('status-toggle');
+    if (!btn) return;
+    if (btn.dataset.status === status && !btn.disabled) return;
+    if (status === 'Chat') {
+      btn.innerHTML = '<span class="w-2 h-2 rounded-full bg-purple-500"></span> Chat';
+      btn.className = 'text-xs font-semibold px-4 py-2 rounded-xl border flex items-center justify-center gap-1.5 shadow-sm transition duration-150 active:scale-90 bg-purple-100 text-purple-800 border-purple-200';
+    } else {
+      btn.innerHTML = '<span class="w-2 h-2 rounded-full bg-pink-500"></span> Mail-Phone';
+      btn.className = 'text-xs font-semibold px-4 py-2 rounded-xl border flex items-center justify-center gap-1.5 shadow-sm transition duration-150 active:scale-90 bg-pink-100 text-pink-800 border-pink-200';
+    }
+    btn.dataset.status = status;
+  }
+
+  window.toggleAgentStatus = async function () {
+    const btn = $('status-toggle');
+    if (!btn || btn.disabled || !STATE.token) return;
+    const currentStatus = btn.dataset.status || 'Chat';
+    const newStatus = currentStatus === 'Chat' ? 'Mail-Phone' : 'Chat';
+
+    showGlobalLoader();
+    STATE.statusToggleCooldown = true;
+    btn.disabled = true;
+    btn.classList.add('cursor-wait');
+    btn.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin"></i> Mise à jour...';
+
+    try {
+      const { json } = await api('/api/pauses/agent/canal', {
+        method: 'POST',
+        body: JSON.stringify({ canal: newStatus }),
+      });
+      if (json && json.ok) {
+        if (STATE.agent) STATE.agent.canal = newStatus;
+        applyStatusVisuals(newStatus);
+        refreshAgentData();
+      } else {
+        applyStatusVisuals(currentStatus);
+      }
+    } catch {
+      applyStatusVisuals(currentStatus);
+    } finally {
+      btn.disabled = false;
+      btn.classList.remove('cursor-wait');
+      hideGlobalLoader();
+      setTimeout(() => { STATE.statusToggleCooldown = false; }, 2500);
+    }
+  };
+
+  /* ─── Active Pause Countdown (source Vonage live, même flux que Dash Agent) ─── */
+  function startCountdown(startMsInput, pauseTypeStr, source = 'local') {
+    clearInterval(STATE.countdownInterval);
+    stopBeep();
+    const startMs = Number(startMsInput);
+    const display = $('countdown-display');
+    if (isNaN(startMs) || startMs <= 0) {
+      display.innerHTML = '<span class="text-red-600 font-bold">Erreur: Heure de départ manquante.</span>';
+      return;
+    }
+    STATE.currentCountdownStartMs = startMs;
+    STATE.currentCountdownSource = source;
+    const match = String(pauseTypeStr).match(/(\d+)/);
+    const durationMin = match ? parseInt(match[1], 10) : 5;
+    const endTime = startMs + durationMin * 60 * 1000;
+
+    const tick = () => {
+      const now = Date.now() + STATE.serverOffsetMs;
+      const diff = endTime - now;
+      if (diff <= 0) {
+        display.innerHTML = '<div class="text-red-600 font-bold animate-pulse"><i class="fa-solid fa-triangle-exclamation mr-2"></i> Dépassement : ' + formatTime(-diff) + '</div>';
+        playBeep();
+      } else {
+        display.innerHTML = '<div class="text-purple-600"><i class="fa-solid fa-stopwatch mr-2"></i> Temps de pause restant : ' + formatTime(diff) + '</div>';
+      }
+    };
+    tick();
+    STATE.countdownInterval = setInterval(tick, 1000);
+  }
+
+  function renderDailyNumbers(takenMs, limitMs) {
+    $('taken-time').textContent = formatTime(takenMs);
+    const overtimeMs = takenMs - limitMs;
+    const remainingMs = limitMs - takenMs;
+    const remainingEl = $('remaining-time');
+    const statusEl = $('overtime-status');
+
+    if (overtimeMs > 0) {
+      remainingEl.textContent = '00:00:00';
+      remainingEl.classList.remove('text-emerald-600');
+      remainingEl.classList.add('text-red-600', 'animate-pulse');
+      statusEl.className = 'mt-5 pt-4 border-t border-slate-100 text-center text-base font-bold text-red-600 flex items-center justify-center gap-2 animate-pulse';
+      statusEl.innerHTML = '<i class="fa-solid fa-triangle-exclamation text-lg"></i> Dépassement : ' + formatTime(overtimeMs);
+    } else {
+      remainingEl.textContent = formatTime(remainingMs);
+      remainingEl.classList.add('text-emerald-600');
+      remainingEl.classList.remove('text-red-600', 'animate-pulse');
+      statusEl.className = 'mt-5 pt-4 border-t border-slate-100 text-center text-sm font-bold text-emerald-600 flex items-center justify-center gap-2';
+      statusEl.innerHTML = '<i class="fa-solid fa-medal text-lg"></i> Bravo, aucun dépassement aujourd\'hui !';
+    }
+  }
+
+  function updateAgentWarnings() {
+    if (!STATE.token || STATE.currentView !== 'agent') return;
+    if (STATE.dailyQuota && STATE.dailyQuota.isLiveCoffee && STATE.dailyQuota.fetchedAt > 0) {
+      const nowServer = Date.now() + STATE.serverOffsetMs;
+      const delta = Math.max(0, nowServer - STATE.dailyQuota.fetchedAt);
+      renderDailyNumbers(STATE.dailyQuota.baseTakenMs + delta, STATE.dailyQuota.limitMs);
+    }
+    if (STATE.currentActivePauseStatus !== 'VALIDÉ' || !STATE.currentActivePauseValidationUnix) {
+      const existingWarn = $('agent-warning-display');
+      if (existingWarn) existingWarn.remove();
+      return;
+    }
+    const valTime = Number(STATE.currentActivePauseValidationUnix);
+    const diff = (Date.now() + STATE.serverOffsetMs) - valTime;
+    const display = $('countdown-display');
+    if (!display) return;
+    if (diff > 60 * 60 * 1000) {
+      const timeLeft = 65 * 60 * 1000 - diff;
+      const minsLeft = Math.max(0, Math.floor(timeLeft / 60000));
+      const secsLeft = Math.max(0, Math.floor((timeLeft % 60000) / 1000));
+      const warnText = '<i class="fa-solid fa-bell mr-1"></i> Expire bientôt ! Plus que ' + String(minsLeft).padStart(2, '0') + ':' + String(secsLeft).padStart(2, '0') + '.';
+      const existing = $('agent-warning-display');
+      if (existing) existing.innerHTML = warnText;
+      else display.insertAdjacentHTML('beforeend', '<div id="agent-warning-display" class="text-red-600 font-bold animate-pulse text-sm mt-2">' + warnText + '</div>');
+    } else {
+      const existing = $('agent-warning-display');
+      if (existing) existing.remove();
+    }
+  }
+
+  function updateDailySummary(data) {
+    const takenMs = Number(data.totalTakenMs || 0);
+    const limitMs = Number(data.dailyLimitMs || DAILY_LIMIT_MS);
+    const live = data.vonage && data.vonage.liveState;
+    const isLiveCoffee = Boolean(live && live.matched && live.isCoffeePause);
+    STATE.dailyQuota = {
+      baseTakenMs: takenMs,
+      limitMs,
+      liveStartMs: isLiveCoffee ? Number(live.startedAtMs || 0) : 0,
+      isLiveCoffee,
+      fetchedAt: data.serverNow || (Date.now() + STATE.serverOffsetMs),
+    };
+    renderDailyNumbers(takenMs, limitMs);
+
+    const basisEl = $('quota-basis');
+    if (basisEl) {
+      const granted = data.vonage && data.vonage.granted;
+      const mins = Math.round(limitMs / 60000);
+      if (granted && granted.source === 'planning' && granted.plannedMin) {
+        const hrs = Math.round((granted.plannedMin / 60) * 10) / 10;
+        basisEl.textContent = 'Accordé : ' + mins + ' min (' + hrs + 'h planifiées)';
+        basisEl.classList.remove('hidden');
+      } else if (mins > 0) {
+        basisEl.textContent = 'Accordé : ' + mins + ' min';
+        basisEl.classList.remove('hidden');
+      } else {
+        basisEl.classList.add('hidden');
+      }
+    }
+  }
+
+  function updateVonagePill(vonageData, isInProgress) {
+    const pill = $('vonage-live-pill');
+    if (!pill) return;
+    const live = vonageData && vonageData.liveState;
+    if (!live || !live.matched) {
+      if (isInProgress) {
+        pill.className = 'text-[11px] font-semibold px-2.5 py-0.5 rounded-full border bg-amber-50 text-amber-700 border-amber-200';
+        pill.innerHTML = '<i class="fa-solid fa-rotate fa-spin mr-1"></i>Statut Vonage en attente';
+      } else {
+        pill.classList.add('hidden');
+      }
+      return;
+    }
+    if (live.isCoffeePause) {
+      pill.className = 'text-[11px] font-semibold px-2.5 py-0.5 rounded-full border bg-emerald-50 text-emerald-700 border-emerald-200';
+      pill.innerHTML = '<span class="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500 mr-1.5"></span>Vonage : ' + esc(live.presenceState || 'Pause Café');
+    } else if (isInProgress) {
+      pill.className = 'text-[11px] font-semibold px-2.5 py-0.5 rounded-full border bg-amber-50 text-amber-700 border-amber-200';
+      pill.innerHTML = '<i class="fa-solid fa-rotate fa-spin mr-1"></i>Vonage : ' + esc(live.presenceState || 'Synchro...');
+    } else {
+      pill.className = 'text-[11px] font-semibold px-2.5 py-0.5 rounded-full border bg-slate-50 text-slate-600 border-slate-200';
+      pill.innerHTML = 'Vonage : ' + esc(live.presenceState || live.agentState || '—');
+    }
+  }
+
+  function updateActivePausePanel(activePause, vonageData) {
+    const panel = $('active-pause-panel');
+    const actionsDiv = $('active-pause-actions');
+    const display = $('countdown-display');
+    const noPauseMsg = $('no-pause-message');
+    const contentDiv = $('active-pause-content');
+
+    if (!activePause || !activePause.id || (activePause.status !== 'EN ATTENTE' && activePause.status !== 'VALIDÉ' && activePause.status !== 'EN COURS')) {
+      clearInterval(STATE.countdownInterval);
+      STATE.countdownInterval = null;
+      stopBeep();
+      STATE.currentActivePauseId = null;
+      STATE.currentActivePauseStatus = null;
+      STATE.currentActivePauseValidationUnix = null;
+      STATE.currentActivePauseExpired = false;
+      STATE.currentCountdownStartMs = 0;
+      STATE.currentCountdownSource = '';
+      panel.classList.remove('hidden');
+      contentDiv.classList.add('hidden');
+      noPauseMsg.classList.remove('hidden');
+      updateVonagePill(vonageData, false);
+      return;
+    }
+
+    panel.classList.remove('hidden');
+    contentDiv.classList.remove('hidden');
+    noPauseMsg.classList.add('hidden');
+    updateVonagePill(vonageData, activePause.status === 'EN COURS');
+
+    const live = vonageData && vonageData.liveState;
+    const useVonageTimer = Boolean(
+      activePause.status === 'EN COURS' &&
+      live &&
+      live.matched &&
+      live.isCoffeePause &&
+      Number(live.startedAtMs) > 0
+    );
+    const effectiveStartMs = useVonageTimer ? Number(live.startedAtMs) : Number(activePause.unixStart || 0);
+    const effectiveSource = useVonageTimer ? 'vonage' : 'local';
+
+    const changed =
+      STATE.currentActivePauseId !== activePause.id ||
+      STATE.currentActivePauseStatus !== activePause.status ||
+      STATE.currentActivePauseExpired !== Boolean(activePause.expired);
+
+    const timerReanchored =
+      activePause.status === 'EN COURS' &&
+      effectiveStartMs > 0 &&
+      (STATE.currentCountdownSource !== effectiveSource || Math.abs(STATE.currentCountdownStartMs - effectiveStartMs) > 2500);
+
+    if (changed) {
+      const previousStatus = STATE.currentActivePauseStatus;
+      STATE.currentActivePauseId = activePause.id;
+      STATE.currentActivePauseStatus = activePause.status;
+      STATE.currentActivePauseValidationUnix = activePause.validationUnix;
+      STATE.currentActivePauseExpired = Boolean(activePause.expired);
+
+      if (activePause.status === 'EN ATTENTE') {
+        clearInterval(STATE.countdownInterval);
+        STATE.countdownInterval = null;
+        STATE.currentCountdownStartMs = 0;
+        STATE.currentCountdownSource = '';
+        stopBeep();
+        const expNote = activePause.expired
+          ? '<div class="text-xs bg-amber-100 text-amber-800 border border-amber-200 rounded-xl px-3 py-2 mb-3 font-semibold">Votre pause précédente a expiré avant le départ et a été remise en attente.</div>'
+          : '';
+        display.innerHTML = expNote +
+          '<span class="text-orange-600 font-bold"><i class="fa-solid fa-hourglass-half mr-2"></i>Demande en attente de validation... (' + esc(activePause.pauseType) + ')</span>';
+        actionsDiv.innerHTML =
+          '<button type="button" onclick="agentCancelPause(\'' + esc(activePause.id) + '\', this)" class="px-4 py-2 bg-slate-100 text-slate-600 rounded-xl font-semibold hover:bg-slate-200 transition duration-150 active:scale-90 text-xs disabled:opacity-50 disabled:cursor-wait">' +
+            '<i class="fa-solid fa-xmark mr-1"></i>Annuler' +
+          '</button>';
+      } else if (activePause.status === 'VALIDÉ') {
+        clearInterval(STATE.countdownInterval);
+        STATE.countdownInterval = null;
+        STATE.currentCountdownStartMs = 0;
+        STATE.currentCountdownSource = '';
+        stopBeep();
+        if (previousStatus !== 'VALIDÉ') playValidationMelody();
+        display.innerHTML = '<span class="text-orange-600 font-bold"><i class="fa-solid fa-thumbs-up mr-2"></i>Pause validée ! Prêt à partir. (' + esc(activePause.pauseType) + ')</span>';
+        actionsDiv.innerHTML =
+          '<button type="button" onclick="agentLeavePause(\'' + esc(activePause.id) + '\', this)" class="px-6 py-2 bg-green-600 text-white rounded-xl font-semibold hover:bg-green-700 transition duration-150 active:scale-90 disabled:opacity-50 disabled:cursor-wait">' +
+            '<i class="fa-solid fa-arrow-right-from-bracket mr-2"></i>Je pars en pause' +
+          '</button>' +
+          '<button type="button" onclick="agentCancelPause(\'' + esc(activePause.id) + '\', this)" class="px-4 py-2 bg-slate-100 text-slate-600 rounded-xl font-semibold hover:bg-slate-200 transition duration-150 active:scale-90 text-xs disabled:opacity-50 disabled:cursor-wait">' +
+            '<i class="fa-solid fa-xmark mr-1"></i>Annuler' +
+          '</button>';
+        updateAgentWarnings();
+      } else if (activePause.status === 'EN COURS') {
+        startCountdown(effectiveStartMs, activePause.pauseType, effectiveSource);
+        actionsDiv.innerHTML =
+          '<button type="button" onclick="agentReturnPause(\'' + esc(activePause.id) + '\', this)" class="px-6 py-2 bg-red-600 text-white rounded-xl font-semibold hover:bg-red-700 transition duration-150 active:scale-90 disabled:opacity-50 disabled:cursor-wait">' +
+            '<i class="fa-solid fa-arrow-right-to-bracket mr-2"></i>Je reviens de pause' +
+          '</button>';
+      }
+    } else if (timerReanchored) {
+      startCountdown(effectiveStartMs, activePause.pauseType, effectiveSource);
+    }
+  }
+
+  /* ─── Agent Mutations ─── */
+  window.submitPause = function (pauseType, btnElement) {
+    initAudio();
+    if (btnElement) {
+      const originalHtml = btnElement.innerHTML;
+      btnElement.disabled = true;
+      btnElement.classList.add('cursor-wait');
+      btnElement.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin"></i> ' + esc(pauseType);
+      sendPauseRequest(pauseType, btnElement, originalHtml);
+    } else {
+      sendPauseRequest(pauseType);
+    }
+  };
+
+  window.submitCustomPause = function (btnElement) {
+    initAudio();
+    const input = $('custom-pause');
+    const val = input.value.trim();
+    if (!val) return;
+    const formatted = val.toLowerCase().startsWith('pause') ? val : 'Pause ' + val;
+    if (btnElement) {
+      const originalHtml = btnElement.innerHTML;
+      btnElement.disabled = true;
+      btnElement.classList.add('cursor-wait');
+      btnElement.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin"></i>';
+      sendPauseRequest(formatted, btnElement, originalHtml);
+    } else {
+      sendPauseRequest(formatted);
+    }
+    input.value = '';
+  };
+
+  async function sendPauseRequest(pauseType, btnElement, originalHtml) {
+    if (!STATE.token) return;
+    showGlobalLoader();
+    const feedback = $('agent-feedback');
+    feedback.className = 'mt-4 p-3 rounded-xl text-sm text-center bg-orange-100 text-orange-800 border border-orange-200 flex items-center justify-center space-x-2';
+    feedback.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin"></i><span>Transmission de la demande...</span>';
+    feedback.classList.remove('hidden');
+
+    try {
+      const { status, json } = await api('/api/pauses/agent/request', {
+        method: 'POST',
+        body: JSON.stringify({ pauseType }),
+      });
+      if (status === 401) {
+        exitWorkspace('Votre session agent a expiré. Reconnectez-vous.');
+        return;
+      }
+      if (json && json.ok && json.data && json.data.success) {
+        feedback.className = 'mt-4 p-3 rounded-xl text-sm text-center bg-green-100 text-green-800 border border-green-200';
+        feedback.textContent = json.data.autoValidated
+          ? 'Pause validée ! Vous pouvez partir en pause.'
+          : 'Demande transmise avec succès !';
+      } else {
+        feedback.className = 'mt-4 p-3 rounded-xl text-sm text-center bg-red-100 text-red-700 border border-red-200';
+        feedback.textContent = (json && json.data && json.data.message) || (json && json.message) || 'Demande refusée.';
+      }
+      await refreshAgentData();
+    } catch {
+      feedback.className = 'mt-4 p-3 rounded-xl text-sm text-center bg-red-100 text-red-700 border border-red-200';
+      feedback.textContent = 'Erreur lors de l\'envoi de la demande.';
+    } finally {
+      hideGlobalLoader();
+      if (btnElement) {
+        btnElement.disabled = false;
+        btnElement.classList.remove('cursor-wait');
+        btnElement.innerHTML = originalHtml;
+      }
+    }
+  }
+
+  window.agentLeavePause = async function (id, btnElement) {
+    initAudio();
+    showGlobalLoader();
+    if (btnElement) {
+      btnElement.disabled = true;
+      btnElement.classList.add('cursor-wait');
+      btnElement.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin mr-2"></i>Départ...';
+    }
+    try {
+      const { status, json } = await api('/api/pauses/agent/start', {
+        method: 'POST',
+        body: JSON.stringify({ requestId: id }),
+      });
+      if (status === 401) {
+        exitWorkspace('Votre session a expiré. Reconnectez-vous.');
+        return;
+      }
+      if (json && json.ok && json.data && json.data.success) {
+        const vs = json.data.vonageSync;
+        const feedback = $('agent-feedback');
+        if (vs && vs.synced) {
+          feedback.className = 'mt-4 p-3 rounded-xl text-sm text-center bg-green-100 text-green-800 border border-green-200';
+          feedback.innerHTML = '<i class="fa-solid fa-circle-check mr-2"></i>Statut Vonage passé en <b>' + esc(vs.description || 'Pause Café') + '</b>' + (vs.released && vs.released.attempted && vs.released.ok ? ' (interaction libérée).' : '.');
+          feedback.classList.remove('hidden');
+          setTimeout(() => { if (STATE.token) refreshAgentData(); }, 1200);
+        } else if (vs && vs.queued) {
+          feedback.className = 'mt-4 p-3 rounded-xl text-sm text-center bg-amber-50 text-amber-800 border border-amber-200';
+          feedback.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin mr-2"></i>Départ enregistré — mise à jour du statut Vonage en Pause Café...';
+          feedback.classList.remove('hidden');
+          setTimeout(() => { if (STATE.token) refreshAgentData(); }, 1800);
+        } else if (vs && vs.attempted && !vs.ok) {
+          feedback.className = 'mt-4 p-3 rounded-xl text-sm text-center bg-amber-50 text-amber-800 border border-amber-200';
+          feedback.textContent = 'Départ en pause enregistré (' + (vs.message || vs.error || 'synchro Vonage indisponible') + ').';
+          feedback.classList.remove('hidden');
+        }
+        await refreshAgentData();
+      } else {
+        const feedback = $('agent-feedback');
+        feedback.className = 'mt-4 p-3 rounded-xl text-sm text-center bg-red-100 text-red-700 border border-red-200';
+        feedback.textContent = (json && json.data && json.data.message) || 'Impossible de démarrer la pause.';
+        feedback.classList.remove('hidden');
+        await refreshAgentData();
+      }
+    } finally {
+      hideGlobalLoader();
+    }
+  };
+
+  window.agentReturnPause = async function (id, btnElement) {
+    showGlobalLoader();
+    if (btnElement) {
+      btnElement.disabled = true;
+      btnElement.classList.add('cursor-wait');
+      btnElement.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin mr-2"></i>Retour...';
+    }
+    try {
+      const { status, json } = await api('/api/pauses/agent/end', {
+        method: 'POST',
+        body: JSON.stringify({ requestId: id }),
+      });
+      if (status === 401) {
+        exitWorkspace('Votre session a expiré. Reconnectez-vous.');
+        return;
+      }
+      if (json && json.ok && json.data && json.data.success) {
+        clearInterval(STATE.countdownInterval);
+        STATE.countdownInterval = null;
+        stopBeep();
+        STATE.currentActivePauseId = null;
+        STATE.currentActivePauseStatus = null;
+        STATE.currentCountdownStartMs = 0;
+        STATE.currentCountdownSource = '';
+        if (STATE.dailyQuota) {
+          STATE.dailyQuota.isLiveCoffee = false;
+          STATE.dailyQuota.liveStartMs = 0;
+        }
+        const durMs = Number(json.data.durationMs);
+        const vs = json.data.vonageSync;
+        const feedback = $('agent-feedback');
+        if (!isNaN(durMs)) {
+          const durMin = Math.floor(durMs / 60000);
+          const durSec = Math.floor((durMs % 60000) / 1000);
+          const durTxt = '<b>' + durMin + 'm ' + String(durSec).padStart(2, '0') + 's</b>';
+          let vonageNote = '';
+          if (vs && vs.synced) {
+            vonageNote = ' — statut Vonage passé en <b>' + esc(vs.description || 'Ready') + '</b>.';
+          } else if (vs && vs.queued) {
+            vonageNote = ' — passage du statut Vonage en <b>' + esc(vs.description || 'Ready') + '</b> en cours...';
+          } else if (vs && vs.attempted && !vs.ok) {
+            vonageNote = ' (synchro Vonage : ' + esc(vs.message || vs.error || 'indisponible') + ').';
+          }
+          feedback.className = (vs && vs.attempted && !vs.ok)
+            ? 'mt-4 p-3 rounded-xl text-sm text-center bg-amber-50 text-amber-800 border border-amber-200'
+            : 'mt-4 p-3 rounded-xl text-sm text-center bg-green-100 text-green-800 border border-green-200';
+          feedback.innerHTML = '<i class="fa-solid fa-circle-check mr-2"></i>Pause terminée ! Durée totale : ' + durTxt + vonageNote;
+          feedback.classList.remove('hidden');
+        }
+        await refreshAgentData();
+        setTimeout(() => { if (STATE.token) refreshAgentData(); }, 1800);
+        setTimeout(() => { if (STATE.token) refreshAgentData(); }, 4500);
+      } else {
+        const feedback = $('agent-feedback');
+        feedback.className = 'mt-4 p-3 rounded-xl text-sm text-center bg-red-100 text-red-700 border border-red-200';
+        feedback.textContent = (json && json.data && json.data.message) || 'Impossible de clôturer la pause.';
+        feedback.classList.remove('hidden');
+        await refreshAgentData();
+      }
+    } finally {
+      hideGlobalLoader();
+    }
+  };
+
+  window.agentCancelPause = function (id, btnElement) {
+    showConfirmModal('Annuler la pause', 'Voulez-vous vraiment annuler cette pause ?', async () => {
+      showGlobalLoader();
+      if (btnElement) {
+        btnElement.disabled = true;
+        btnElement.classList.add('cursor-wait');
+      }
+      try {
+        const { status, json } = await api('/api/pauses/agent/cancel', {
+          method: 'POST',
+          body: JSON.stringify({ requestId: id }),
+        });
+        if (status === 401) {
+          exitWorkspace('Votre session a expiré. Reconnectez-vous.');
+          return;
+        }
+        if (json && json.ok) {
+          clearInterval(STATE.countdownInterval);
+          STATE.countdownInterval = null;
+          stopBeep();
+          STATE.currentActivePauseId = null;
+          STATE.currentActivePauseStatus = null;
+          await refreshAgentData();
+        }
+      } finally {
+        hideGlobalLoader();
+      }
+    });
+  };
+
+  /* ─── Data Polling (Agent + Public Queue + Tableau de bord) ─── */
+  async function refreshAgentData() {
+    if (!STATE.token) return;
+    if (STATE.currentView === 'dashboard') {
+      loadDashboardData(false);
+      return;
+    }
+
+    try {
+      const { status, json } = await api('/api/pauses/agent/me', { method: 'POST', body: '{}' });
+      if (status === 401) {
+        exitWorkspace('Votre session agent a expiré. Reconnectez-vous.');
+        return;
+      }
+      if (!json || !json.ok || !json.data) return;
+      const data = json.data;
+      if (data.serverNow) STATE.serverOffsetMs = data.serverNow - Date.now();
+
+      $('connected-user').innerHTML = '<i class="fa-solid fa-user-check text-orange-500"></i> Connecté : ' + esc(data.agentName);
+      if (data.lot) $('connected-lot').textContent = data.lot;
+
+      const statusToggle = $('status-toggle');
+      if (!statusToggle.disabled && !STATE.statusToggleCooldown) {
+        const canal = data.agentStatus || 'Chat';
+        applyStatusVisuals(canal);
+        if (STATE.agent) STATE.agent.canal = canal;
+      }
+
+      updateDailySummary(data);
+
+      let activePause = data.activePause;
+      if (!activePause && Array.isArray(data.history) && data.history.length > 0 && data.history[0].status === 'EN ATTENTE') {
+        activePause = data.history[0];
+      }
+      updateActivePausePanel(activePause, data.vonage || null);
+
+      const fz = data.freezeState || {};
+      const myCanal = data.agentStatus || (STATE.agent && STATE.agent.canal) || 'Mail-Phone';
+      const isFrozen = myCanal === 'Chat' ? Boolean(fz.chat) : Boolean(fz.mailPhone);
+      const freezeEl = $('freeze-banner');
+      if (isFrozen) {
+        $('freeze-banner-txt').textContent = 'Gel des pauses actif sur votre canal (' + myCanal + ') : nouvelles demandes temporairement suspendues (hausse de flux).';
+        freezeEl.classList.remove('hidden');
+      } else {
+        freezeEl.classList.add('hidden');
+      }
+
+      const requestPauseBox = $('request-pause-box');
+      const isPauseActive = activePause && (activePause.status === 'EN ATTENTE' || activePause.status === 'VALIDÉ' || activePause.status === 'EN COURS');
+      if (isPauseActive) {
+        requestPauseBox.classList.add('hidden');
+      } else {
+        requestPauseBox.classList.remove('hidden');
+        document.querySelectorAll('.preset-req-btn').forEach((b) => { b.disabled = isFrozen; });
+        $('custom-submit-btn').disabled = isFrozen;
+      }
+
+      const historyContainer = $('agent-history');
+      const hist = Array.isArray(data.history) ? data.history : [];
+      if (!hist.length) {
+        historyContainer.innerHTML = '<p class="text-slate-400 text-xs py-4 text-center">Aucune demande récente.</p>';
+      } else {
+        let html = '<ul class="divide-y divide-orange-100">';
+        hist.forEach((item) => {
+          let badgeColor = 'bg-orange-100 text-orange-800';
+          if (item.status === 'VALIDÉ') badgeColor = 'bg-green-100 text-green-800';
+          else if (item.status === 'EN COURS') badgeColor = 'bg-blue-100 text-blue-800';
+          else if (item.status === 'TERMINÉ') badgeColor = 'bg-slate-100 text-slate-600';
+          else if (item.status === 'ANNULÉ') badgeColor = 'bg-red-100 text-red-700';
+
+          html += '<li class="py-2 flex justify-between items-center text-xs gap-2">' +
+            '<div><span class="font-semibold text-slate-800">' + esc(item.pauseType) + '</span> <span class="text-slate-400">(' + esc(item.timestamp) + ')</span></div>' +
+            '<span class="px-2 py-0.5 rounded-full font-bold shrink-0 ' + badgeColor + '">' + esc(item.status) + '</span>' +
+          '</li>';
+        });
+        historyContainer.innerHTML = html + '</ul>';
+      }
+    } catch {
+      $('agent-history').innerHTML = '<p class="text-red-400 text-xs py-4 text-center">Erreur de chargement de l\'historique.</p>';
+    }
+    loadPublicQueue();
+  }
+
+  async function loadPublicQueue() {
+    try {
+      const { json } = await api('/api/pauses/pending', { method: 'GET' });
+      if (!json || !json.ok) return;
+      const requests = Array.isArray(json.data) ? json.data : [];
+      const queueContainer = $('public-queue');
+      if (!requests.length) {
+        queueContainer.innerHTML = '<p class="text-slate-400 text-xs py-4 text-center">Aucune pause en attente actuellement.</p>';
+        return;
+      }
+      let html = '<ul class="divide-y divide-orange-100">';
+      requests.forEach((req) => {
+        const canalTag = req.agentStatus === 'Mail-Phone'
+          ? '<span class="ml-1.5 bg-pink-100 text-pink-800 text-[10px] font-bold px-1.5 py-0.5 rounded-full">Mail-Phone</span>'
+          : '<span class="ml-1.5 bg-purple-100 text-purple-800 text-[10px] font-bold px-1.5 py-0.5 rounded-full">Chat</span>';
+        html += '<li class="py-2 flex justify-between items-center text-xs gap-2">' +
+          '<div><span class="font-semibold text-slate-700">' + esc(req.agentName) + '</span> : ' + esc(req.pauseType) + canalTag + '</div>' +
+          '<span class="text-slate-400 shrink-0">' + esc(req.timestamp) + '</span>' +
+        '</li>';
+      });
+      queueContainer.innerHTML = html + '</ul>';
+    } catch {}
+  }
+
+  window.manualRefreshQueue = async function (btn) {
+    showGlobalLoader();
+    const icon = btn.querySelector('i');
+    btn.disabled = true;
+    icon.classList.add('fa-spin');
+    try {
+      await loadPublicQueue();
+    } finally {
+      hideGlobalLoader();
+      btn.disabled = false;
+      icon.classList.remove('fa-spin');
+    }
+  };
+
+  function updateDashCountdowns() {
+    if (STATE.currentView !== 'dashboard') return;
+    document.querySelectorAll('.dash-countdown').forEach((el) => {
+      const startMs = Number(el.dataset.unixstart);
+      if (isNaN(startMs) || startMs === 0) return;
+      const pauseType = el.dataset.pausetype;
+      const match = String(pauseType).match(/(\d+)/);
+      const durationMin = match ? parseInt(match[1], 10) : 5;
+      const endTime = startMs + durationMin * 60 * 1000;
+      const diff = endTime - (Date.now() + STATE.serverOffsetMs);
+      if (diff <= 0) {
+        el.innerHTML = '<span class="text-red-500 font-bold"><i class="fa-solid fa-triangle-exclamation mr-1"></i> ' + formatTime(-diff) + '</span>';
+      } else {
+        el.innerHTML = '<span class="text-orange-500 font-bold"><i class="fa-solid fa-stopwatch mr-1"></i> ' + formatTime(diff) + '</span>';
+      }
+    });
+  }
+
+  async function loadDashboardData(showSpinners, callback) {
+    if (showSpinners) {
+      $('dash-pending-count').innerHTML = '<i class="fa-solid fa-spinner fa-spin text-slate-300 text-2xl"></i>';
+      $('dash-validated-count').innerHTML = '<i class="fa-solid fa-spinner fa-spin text-slate-300 text-2xl"></i>';
+      $('dash-inprogress-count').innerHTML = '<i class="fa-solid fa-spinner fa-spin text-slate-300 text-2xl"></i>';
+    }
+    try {
+      const { json } = await api('/api/pauses/dashboard', { method: 'GET' });
+      if (!json || !json.ok || !json.data) return;
+      const data = json.data;
+      if (data.serverNow) STATE.serverOffsetMs = data.serverNow - Date.now();
+
+      $('dash-pending-count').textContent = data.pendingCount || 0;
+      $('dash-validated-count').textContent = data.validatedNotTakenCount || 0;
+      $('dash-inprogress-count').textContent = data.inProgressCount || 0;
+
+      const pList = Array.isArray(data.pendingAgents) ? data.pendingAgents : [];
+      const pendingEl = $('dashboard-pending-list');
+      pendingEl.innerHTML = !pList.length
+        ? '<p class="text-slate-400 text-xs py-4 text-center">Aucune demande en attente.</p>'
+        : pList.map((a) => '<div class="flex justify-between border-b border-orange-100 pb-1 text-xs"><span><i class="fa-solid fa-user text-orange-400 mr-2"></i>' + esc(a.agentName) + '</span><span class="font-semibold">' + esc(a.pauseType) + '</span></div>').join('');
+
+      const vList = Array.isArray(data.validatedAgents) ? data.validatedAgents : [];
+      const valEl = $('dashboard-validated-list');
+      valEl.innerHTML = !vList.length
+        ? '<p class="text-slate-400 text-xs py-4 text-center">Aucune pause validée en attente.</p>'
+        : vList.map((a) => '<div class="flex justify-between border-b border-orange-100 pb-1 text-xs"><span><i class="fa-solid fa-user text-orange-400 mr-2"></i>' + esc(a.agentName) + '</span><span class="font-semibold">' + esc(a.pauseType) + '</span></div>').join('');
+
+      const rList = Array.isArray(data.inProgressAgents) ? data.inProgressAgents : [];
+      const runEl = $('dashboard-inprogress-list');
+      if (!rList.length) {
+        runEl.innerHTML = '<p class="text-slate-400 text-xs py-4 text-center">Aucune pause en cours.</p>';
+      } else {
+        runEl.innerHTML = rList.map((a) =>
+          '<div class="flex justify-between items-center border-b border-orange-100 pb-1 text-xs">' +
+            '<span><i class="fa-solid fa-user text-orange-400 mr-2"></i>' + esc(a.agentName) + '</span>' +
+            '<span class="dash-countdown font-mono" data-unixstart="' + esc(a.unixStart) + '" data-pausetype="' + esc(a.pauseType) + '"></span>' +
+          '</div>'
+        ).join('');
+        updateDashCountdowns();
+      }
+    } finally {
+      if (typeof callback === 'function') callback();
+    }
+  }
+
+  window.manualRefreshDashboard = function (btnElement) {
+    if (btnElement.disabled) return;
+    showGlobalLoader();
+    const icon = btnElement.querySelector('i');
+    btnElement.disabled = true;
+    icon.classList.add('fa-spin');
+    loadDashboardData(true, () => {
+      btnElement.disabled = false;
+      icon.classList.remove('fa-spin');
+      hideGlobalLoader();
+    });
+  };
+
+  /* ─── Account PIN Change & Logout ─── */
+  $('btn-change-pin').addEventListener('click', () => {
+    $('chg-pin-err').classList.add('hidden');
+    clearOtp('otp-chg-old', true);
+    clearOtp('otp-chg-new', false);
+    $('change-pin-modal').classList.remove('hidden');
+  });
+  $('chg-pin-cancel').addEventListener('click', () => $('change-pin-modal').classList.add('hidden'));
+
+  $('change-pin-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errEl = $('chg-pin-err');
+    errEl.classList.add('hidden');
+    const currentPin = getOtpVal('otp-chg-old');
+    const newPin = getOtpVal('otp-chg-new');
+    if (!/^\d{5}$/.test(currentPin) || !/^\d{5}$/.test(newPin)) {
+      errEl.textContent = 'Les deux codes PIN doivent contenir exactement 5 chiffres.';
+      errEl.classList.remove('hidden');
+      return;
+    }
+    const { json } = await api('/api/pauses/agent/change-pin', {
+      method: 'POST',
+      body: JSON.stringify({ currentPin, newPin }),
+    });
+    if (json && json.ok) {
+      $('change-pin-modal').classList.add('hidden');
+      const feedback = $('agent-feedback');
+      feedback.className = 'mt-4 p-3 rounded-xl text-sm text-center bg-green-100 text-green-800 border border-green-200';
+      feedback.textContent = 'Votre code PIN a été modifié avec succès.';
+      feedback.classList.remove('hidden');
+    } else {
+      errEl.textContent = (json && json.data && json.data.message) || 'Impossible de modifier le code PIN.';
+      errEl.classList.remove('hidden');
+    }
+  });
+
+  $('btn-logout').addEventListener('click', async () => {
+    try { await api('/api/pauses/agent/logout', { method: 'POST', body: '{}' }); } catch {}
+    exitWorkspace('Vous êtes déconnecté(e).');
+  });
+
+  function hideSessionSplash() {
+    const sp = $('session-splash');
+    if (sp) sp.classList.add('hidden');
+  }
+
+  /* ─── Init (restauration session persistante sans flash d'accueil) ─── */
+  try { STATE.selectedAgentId = localStorage.getItem('gdp_last_agent_id') || ''; } catch {}
+  (async function init() {
+    const saved = loadAgentToken();
+    if (saved) {
+      STATE.token = saved;
+      try {
+        const { status, json } = await api('/api/pauses/agent/me', { method: 'POST', body: '{}' });
+        if (status === 200 && json && json.ok && json.data) {
+          const d = json.data;
+          STATE.agent = {
+            id: d.agentId || STATE.selectedAgentId,
+            name: d.agentName || '',
+            lot: d.lot || d.agentLot || '',
+            canal: d.agentStatus || 'Mail-Phone',
+          };
+          hideSessionSplash();
+          enterWorkspace();
+          return;
+        }
+      } catch {}
+      clearAgentToken();
+      STATE.token = '';
+    }
+    hideSessionSplash();
+    $('view-auth').classList.remove('hidden');
+    loadDirectory();
+  })();
+})();
+</script>
+</body>
+</html>
