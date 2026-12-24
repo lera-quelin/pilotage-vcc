@@ -833,7 +833,7 @@ export default {
     // /push (collector) et /state + /state/ws (dashboard) → mémoire du DO + WebSocket.
     // Sauvegarde durable dans le SQLite du DO (throttlée ≥ 85 s) ; KV en lecture seule
     // sert uniquement de repli pour les données écrites avant la migration.
-    if ((path === "/push" || path === "/state" || path === "/state/ws")) {
+    if ((path === "/push" || path === "/state" || path === "/state/ws" || path === "/cumul_state")) {
       if (path === "/push" && request.headers.get("X-API-Key") !== env.PUSH_API_KEY) {
         return json({ error: "unauthorized" }, 401, CORS);
       }
@@ -1475,6 +1475,75 @@ async function kvTakeAll(env, key) {
 // Le collector pousse (POST /push → mémoire), les dashboards reçoivent instantanément
 // (WS "dash"), le collector est réveillé pour les commandes (WS "collector").
 // SQLite du DO = stockage durable (100k lignes/jour gratuites) ; KV = lecture seule (repli migration).
+function cumulClone(value) {
+  return value == null ? value : JSON.parse(JSON.stringify(value));
+}
+
+function cumulParisDay() {
+  return new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Paris" });
+}
+
+function cumulTimestamp(value) {
+  const parsed = Date.parse(value || "");
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function emptyFlashInternal(day, savedAt) {
+  return {
+    date: day || cumulParisDay(),
+    saved_at: savedAt || new Date().toISOString(),
+    last_snap_cre_idx: -1,
+    current_cumuls: {},
+    snapshots: {},
+    manual: {},
+  };
+}
+
+function normalizeLastSnapshot(internal) {
+  let last = -1;
+  for (const list of Object.values(internal.snapshots || {})) {
+    if (!Array.isArray(list)) continue;
+    for (let i = 0; i < list.length; i++) {
+      if (list[i] && typeof list[i] === "object") last = Math.max(last, i);
+    }
+  }
+  internal.last_snap_cre_idx = last;
+  return internal;
+}
+
+function mailManualFromHist(hist) {
+  const data = {};
+  for (const [hour, bucket] of Object.entries((hist && hist.buckets) || {})) {
+    if (!bucket || typeof bucket !== "object" || !Array.isArray(bucket.manual)) continue;
+    for (const field of bucket.manual) {
+      if (!['recu', 'trait'].includes(field) || bucket[field] == null) continue;
+      data[hour] = data[hour] || {};
+      data[hour][field] = Number(bucket[field]) || 0;
+    }
+  }
+  return { day: String((hist && hist.day) || ""), data };
+}
+
+function mailHistWithManual(hist, manual) {
+  const source = hist && typeof hist === "object" ? hist : { day: "", buckets: {} };
+  const buckets = cumulClone(source.buckets || {});
+  for (const bucket of Object.values(buckets)) {
+    if (bucket && typeof bucket === "object") delete bucket.manual;
+  }
+  if (manual && manual.day === source.day && manual.data && typeof manual.data === "object") {
+    for (const [hour, fields] of Object.entries(manual.data)) {
+      if (!fields || typeof fields !== "object") continue;
+      const bucket = buckets[hour] || { backlog: 0, recu: 0, trait: 0 };
+      for (const field of ['recu', 'trait']) {
+        if (fields[field] != null) bucket[field] = Number(fields[field]) || 0;
+      }
+      bucket.manual = Object.keys(fields).filter(field => ['recu', 'trait'].includes(field)).sort();
+      buckets[hour] = bucket;
+    }
+  }
+  return { day: String(source.day || ""), buckets };
+}
+
 export class StateHub {
   constructor(state, env) {
     this.state = state; this.env = env;
@@ -1499,6 +1568,8 @@ export class StateHub {
     // Historique mails Case-SF : copie durable du DO (fusionnée à chaque push,
     // survit aux redémarrages collector ET du DO).
     this.mailHist = null; this.mailHistRestored = false;
+    this.flashQsInternal = null; this.flashQsInternalRestored = false;
+    this.durableCache = new Map(); this.durableRestored = new Set();
     this.queuesRestored = false;
     // Table SQLite du DO : remplace TOUTES les écritures KV (état, planning,
     // archives Timelines). Limites gratuites : 100k lignes écrites/jour, 5 Go.
@@ -1546,6 +1617,53 @@ export class StateHub {
       }
     } catch (e) { /* SQL indisponible : fallback lecture KV ci-dessous */ }
     try { this.raw = await this.env.STATE_KV.get(KV_KEY, "text"); } catch (e) { this.raw = null; }
+  }
+  async _durableGet(key) {
+    if (this.durableRestored.has(key)) return this.durableCache.get(key) ?? null;
+    this.durableRestored.add(key);
+    let value = null;
+    try {
+      const saved = await this.state.storage.get(key);
+      if (saved != null) value = typeof saved === "string" ? JSON.parse(saved) : saved;
+    } catch (e) {}
+    if (value == null) {
+      try {
+        if (this._ensureTable()) {
+          const raw = this._sqlGet(key);
+          if (raw != null) value = JSON.parse(raw);
+        }
+      } catch (e) {}
+    }
+    this.durableCache.set(key, value);
+    return value;
+  }
+  async _durableSet(key, value) {
+    this.durableCache.set(key, value);
+    this.durableRestored.add(key);
+    try {
+      await this.state.storage.put(key, value);
+      return true;
+    } catch (e) {}
+    try {
+      if (this._ensureTable()) this._sqlSet(key, JSON.stringify(value));
+      return true;
+    } catch (e) { return false; }
+  }
+  async _restoreFlashQsInternal() {
+    if (this.flashQsInternalRestored) return this.flashQsInternal;
+    this.flashQsInternalRestored = true;
+    const saved = await this._durableGet("flash_qs_internal");
+    if (saved && typeof saved === "object") this.flashQsInternal = normalizeLastSnapshot(saved);
+    if (!this.flashQsInternal && this.raw) {
+      try {
+        const parsed = JSON.parse(this.raw);
+        if (parsed.flash_qs_internal && typeof parsed.flash_qs_internal === "object") {
+          this.flashQsInternal = normalizeLastSnapshot(parsed.flash_qs_internal);
+          await this._durableSet("flash_qs_internal", this.flashQsInternal);
+        }
+      } catch (e) {}
+    }
+    return this.flashQsInternal;
   }
   async _restoreQueues() {
     if (this.queuesRestored) return;
@@ -1632,42 +1750,265 @@ export class StateHub {
   async _restoreMailHist() {
     if (this.mailHistRestored) return this.mailHist;
     this.mailHistRestored = true;
-    try {
-      const saved = await this.state.storage.get("mail_hist");
-      if (saved && typeof saved === "object" && saved.buckets) this.mailHist = saved;
-    } catch (e) { /* stockage indisponible : mémoire seule */ }
+    const saved = await this._durableGet("mail_hist");
+    if (saved && typeof saved === "object" && saved.buckets) this.mailHist = saved;
+    if (!this.mailHist && this.raw) {
+      try {
+        const parsed = JSON.parse(this.raw);
+        const candidate = parsed.mail_hist_raw || parsed.mail_hist;
+        if (candidate && typeof candidate === "object" && candidate.buckets) {
+          this.mailHist = candidate;
+          await this._durableSet("mail_hist", this.mailHist);
+        }
+      } catch (e) {}
+    }
+    if (this.mailHist) {
+      const legacyManual = mailManualFromHist(this.mailHist);
+      if (Object.keys(legacyManual.data).length) {
+        const existing = await this._durableGet("mail_manual");
+        if (!existing || existing.day !== legacyManual.day) await this._durableSet("mail_manual", legacyManual);
+        const clean = cumulClone(this.mailHist);
+        for (const bucket of Object.values(clean.buckets || {})) {
+          if (bucket && typeof bucket === "object") delete bucket.manual;
+        }
+        this.mailHist = clean;
+        await this._durableSet("mail_hist", clean);
+      }
+    }
     return this.mailHist;
   }
-  async _mergeMailHist(mh) {
-    const day = String((mh && mh.day) || "");
-    const buckets = (mh && mh.buckets && typeof mh.buckets === "object") ? mh.buckets : {};
-    const cur = await this._restoreMailHist();
-    if (!cur || !cur.day || cur.day !== day) {
-      this.mailHist = { day, buckets: {} };
-      for (const [h, b] of Object.entries(buckets)) this.mailHist.buckets[h] = Object.assign({}, b);
-    } else {
-      const merged = { day, buckets: {} };
-      for (const [h, b] of Object.entries(cur.buckets)) merged.buckets[h] = Object.assign({}, b);
-      for (const [h, b] of Object.entries(buckets)) {
-        if (!b || typeof b !== "object") continue;
-        const prev = merged.buckets[h] || {};
-        const out = Object.assign({}, prev);
-        out.backlog = b.backlog != null ? b.backlog : (prev.backlog || 0);
-        if (b.manual) { out.recu = b.recu || 0; out.trait = b.trait || 0; out.manual = b.manual; }
-        else {
-          out.recu = Math.max(prev.recu || 0, b.recu || 0);
-          out.trait = Math.max(prev.trait || 0, b.trait || 0);
-          if (prev.manual) out.manual = prev.manual;
-        }
-        merged.buckets[h] = out;
-      }
-      this.mailHist = merged;
+  async _mergeFlashQsInternal(incoming) {
+    if (!incoming || typeof incoming !== "object") return await this._restoreFlashQsInternal();
+    const current = await this._restoreFlashQsInternal();
+    const reset = await this._durableGet("flash_qs_reset");
+    const incomingDay = String(incoming.date || "");
+    const incomingTime = cumulTimestamp(incoming.saved_at);
+    if (reset?.day && (!incomingDay || incomingDay === reset.day)) {
+      if (incoming.reset_token !== reset.token) return current || emptyFlashInternal(reset.day, reset.at);
+      if (reset.pending) await this._durableSet("flash_qs_reset", { ...reset, pending: false });
     }
-    mh.day = this.mailHist.day;
-    mh.buckets = Object.fromEntries(Object.entries(this.mailHist.buckets).map(([h, b]) => [h, Object.assign({}, b)]));
-    /* Copie durable à CHAQUE push : objet minuscule (< 2 Ko), et aucun créneau
-       ne peut être perdu même si le collector ET le DO redémarrent ensemble. */
-    try { await this.state.storage.put("mail_hist", this.mailHist); } catch (e) { /* retenté au prochain push */ }
+    if (current?.date && incomingDay && incomingDay < current.date) return current;
+    let merged;
+    if (!current || !current.date || (incomingDay && incomingDay !== current.date)) {
+      merged = cumulClone(incoming);
+    } else {
+      merged = cumulClone(current);
+      const snapshots = cumulClone(current.snapshots || {});
+      const comps = new Set([...Object.keys(current.snapshots || {}), ...Object.keys(incoming.snapshots || {})]);
+      for (const comp of comps) {
+        const oldList = (current.snapshots || {})[comp] || [];
+        const newList = (incoming.snapshots || {})[comp] || [];
+        const list = Array.from({ length: Math.max(oldList.length, newList.length) }, (_, i) => cumulClone(oldList[i] || null));
+        for (let i = 0; i < list.length; i++) {
+          const oldSnap = oldList[i], newSnap = newList[i];
+          if (!oldSnap && newSnap) list[i] = cumulClone(newSnap);
+          else if (oldSnap && newSnap) {
+            const oldTime = cumulTimestamp(oldSnap.ts), newTime = cumulTimestamp(newSnap.ts);
+            if (newTime && (!oldTime || newTime < oldTime)) list[i] = cumulClone(newSnap);
+          }
+        }
+        snapshots[comp] = list;
+      }
+      merged.snapshots = snapshots;
+      const currentCumuls = cumulClone(current.current_cumuls || {});
+      for (const [comp, incomingCum] of Object.entries(incoming.current_cumuls || {})) {
+        if (!incomingCum || typeof incomingCum !== "object") continue;
+        const old = currentCumuls[comp] || {};
+        const out = Object.assign({}, old);
+        for (const field of ["offered", "answered", "answered_lt60"]) {
+          out[field] = Math.max(Number(old[field]) || 0, Number(incomingCum[field]) || 0);
+        }
+        for (const field of ["sla", "dmt_actual"]) {
+          if (incomingCum[field] != null && (incomingTime >= cumulTimestamp(current.saved_at) || old[field] == null)) out[field] = incomingCum[field];
+        }
+        currentCumuls[comp] = out;
+      }
+      merged.current_cumuls = currentCumuls;
+      merged.saved_at = incomingTime >= cumulTimestamp(current.saved_at) ? incoming.saved_at : current.saved_at;
+      merged.date = incomingDay || current.date;
+    }
+    normalizeLastSnapshot(merged);
+    if (!merged.date) merged.date = cumulParisDay();
+    if (!merged.saved_at) merged.saved_at = new Date().toISOString();
+    let manual = await this._durableGet("flash_qs_manual");
+    if (!manual || manual.day !== merged.date) {
+      const incomingHasManual = incoming.manual && typeof incoming.manual === "object" && Object.keys(incoming.manual).length > 0;
+      const currentHasManual = current?.date === merged.date && current.manual && typeof current.manual === "object" && Object.keys(current.manual).length > 0;
+      const source = incomingHasManual ? incoming.manual : currentHasManual ? current.manual : (incoming.manual || {});
+      manual = { day: merged.date, data: cumulClone(source) };
+      await this._durableSet("flash_qs_manual", manual);
+    }
+    merged.manual = cumulClone(manual.data || {});
+    await this._durableSet("flash_qs_internal", merged);
+    this.flashQsInternal = merged;
+    return merged;
+  }
+  async _mergeMailHist(mh, manualPayload = null) {
+    const incoming = mh && typeof mh === "object" ? mh : {};
+    const incomingDay = String(incoming.day || "");
+    const manualDay = String(manualPayload?.day || "");
+    const incomingBuckets = incoming.buckets && typeof incoming.buckets === "object" ? incoming.buckets : {};
+    const cur = await this._restoreMailHist();
+    const rollover = manualDay && manualDay !== incomingDay && manualDay > (incomingDay || cur?.day || "");
+    const day = rollover ? manualDay : (incomingDay || manualDay || cur?.day || cumulParisDay());
+    const buckets = rollover ? {} : incomingBuckets;
+    if (cur?.day && day && day < cur.day) {
+      const manual = await this._durableGet("mail_manual");
+      const display = mailHistWithManual(cur, manual?.day === cur.day ? manual : null);
+      mh.day = display.day; mh.buckets = display.buckets; mh.mail_hist_raw = cumulClone(cur);
+      if (manual) mh.mail_manual = cumulClone(manual);
+      return manual;
+    }
+    let raw;
+    if (!cur || !cur.day || (day && day !== cur.day)) {
+      raw = { day, buckets: {} };
+      for (const [hour, bucket] of Object.entries(buckets)) {
+        if (!bucket || typeof bucket !== "object") continue;
+        raw.buckets[hour] = cumulClone(bucket);
+        delete raw.buckets[hour].manual;
+      }
+    } else {
+      raw = cumulClone(cur);
+      raw.day = day;
+      for (const [hour, bucket] of Object.entries(buckets)) {
+        if (!bucket || typeof bucket !== "object") continue;
+        const prev = raw.buckets[hour] || {};
+        const out = Object.assign({}, prev);
+        out.backlog = bucket.backlog != null ? bucket.backlog : (prev.backlog || 0);
+        const manualFields = new Set(Array.isArray(bucket.manual) ? bucket.manual : []);
+        for (const field of ["recu", "trait"]) {
+          if (manualFields.has(field) && prev[field] != null) out[field] = prev[field];
+          else out[field] = Math.max(Number(prev[field]) || 0, Number(bucket[field]) || 0);
+        }
+        delete out.manual;
+        raw.buckets[hour] = out;
+      }
+    }
+    let manual = await this._durableGet("mail_manual");
+    if (!manual || manual.day !== raw.day) {
+      let data = {};
+      if (manualPayload && manualPayload.day === raw.day && manualPayload.data && typeof manualPayload.data === "object") {
+        data = cumulClone(manualPayload.data);
+      } else {
+        data = mailManualFromHist({ day: raw.day, buckets }).data;
+        if (!Object.keys(data).length && cur?.day === raw.day) data = mailManualFromHist(cur).data;
+      }
+      manual = { day: raw.day, data };
+      await this._durableSet("mail_manual", manual);
+    }
+    this.mailHist = raw;
+    await this._durableSet("mail_hist", raw);
+    const display = mailHistWithManual(raw, manual.day === raw.day ? manual : null);
+    mh.day = display.day; mh.buckets = display.buckets; mh.mail_hist_raw = cumulClone(raw);
+    mh.mail_manual = cumulClone(manual);
+    return manual;
+  }
+  async _applyDurableOp(item) {
+    if (!item || typeof item !== "object") return false;
+    if (["set", "clear", "clear_all", "reset_all"].includes(item.op)) {
+      const internal = await this._restoreFlashQsInternal();
+      const day = cumulParisDay();
+      if (item.op === "reset_all") {
+        const now = new Date().toISOString();
+        const token = crypto.randomUUID();
+        const empty = emptyFlashInternal(day, now);
+        item.reset_token = token;
+        await this._durableSet("flash_qs_internal", empty);
+        await this._durableSet("flash_qs_manual", { day, data: {} });
+        await this._durableSet("flash_qs_reset", { day, at: now, token, pending: true });
+        this.flashQsInternal = empty;
+        return true;
+      }
+      let manual = await this._durableGet("flash_qs_manual");
+      if (!manual || manual.day !== day) {
+        const source = internal?.date === day && internal.manual ? internal.manual : {};
+        manual = { day, data: cumulClone(source) };
+      }
+      let data = manual.data && typeof manual.data === "object" ? manual.data : {};
+      if (item.op === "set") {
+        const idx = Number(item.creneau_idx), value = Number(item.value);
+        if (!item.comp || !Number.isInteger(idx) || idx < 0 || !["offered", "answered", "answered_lt60"].includes(item.field) || !Number.isFinite(value) || value < 0) return false;
+        data[item.comp] = data[item.comp] || {};
+        data[item.comp][String(idx)] = data[item.comp][String(idx)] || {};
+        data[item.comp][String(idx)][item.field] = value;
+      } else if (item.op === "clear") {
+        if (!item.comp || !Number.isInteger(Number(item.creneau_idx))) return false;
+        const idx = String(Number(item.creneau_idx));
+        if (data[item.comp]) {
+          if (item.field) {
+            if (!["offered", "answered", "answered_lt60"].includes(item.field)) return false;
+            delete data[item.comp][idx]?.[item.field];
+            if (!Object.keys(data[item.comp][idx] || {}).length) delete data[item.comp][idx];
+          } else delete data[item.comp][idx];
+          if (!Object.keys(data[item.comp]).length) delete data[item.comp];
+        }
+      } else if (item.op === "clear_all") data = {};
+      manual.data = data;
+      await this._durableSet("flash_qs_manual", manual);
+      const base = internal?.date === day ? internal : emptyFlashInternal(day, new Date().toISOString());
+      base.date = day; base.manual = cumulClone(data); base.saved_at = new Date().toISOString();
+      await this._durableSet("flash_qs_internal", base);
+      this.flashQsInternal = base;
+      return true;
+    }
+    if (item.op === "mail_set" || item.op === "mail_clear") {
+      let hist = await this._restoreMailHist();
+      const day = cumulParisDay();
+      if (!hist || hist.day !== day) {
+        hist = { day, buckets: {} };
+        this.mailHist = hist;
+        await this._durableSet("mail_hist", hist);
+      }
+      let manual = await this._durableGet("mail_manual");
+      if (!manual || manual.day !== day) {
+        const source = hist?.day === day ? mailManualFromHist(hist).data : {};
+        manual = { day, data: cumulClone(source) };
+      }
+      const data = manual.data && typeof manual.data === "object" ? manual.data : {};
+      const hour = Number(item.hour);
+      if (!Number.isInteger(hour) || hour < 8 || hour >= 21) return false;
+      if (item.op === "mail_set") {
+        const value = Number(item.value);
+        if (!["recu", "trait"].includes(item.field) || !Number.isFinite(value) || value < 0) return false;
+        data[hour] = data[hour] || {};
+        data[hour][item.field] = value;
+      } else {
+        if (item.field && !["recu", "trait"].includes(item.field)) return false;
+        if (data[hour]) {
+          if (item.field) {
+            delete data[hour][item.field];
+            if (!Object.keys(data[hour]).length) delete data[hour];
+          } else delete data[hour];
+        }
+      }
+      manual.data = data;
+      await this._durableSet("mail_manual", manual);
+      return true;
+    }
+    return true;
+  }
+  async _withDurableCumul(raw) {
+    let obj = {};
+    if (raw) {
+      try { obj = JSON.parse(raw); } catch (e) { return raw; }
+    }
+    const internal = await this._restoreFlashQsInternal();
+    const manual = await this._durableGet("flash_qs_manual");
+    const hist = await this._restoreMailHist();
+    const mailManual = await this._durableGet("mail_manual");
+    const reset = await this._durableGet("flash_qs_reset");
+    if (internal) {
+      obj.flash_qs_internal = cumulClone(internal);
+      if (manual?.day === obj.flash_qs_internal.date) obj.flash_qs_internal.manual = cumulClone(manual.data || {});
+    }
+    if (manual) obj.flash_qs_manual = cumulClone(manual);
+    if (hist) {
+      obj.mail_hist_raw = cumulClone(hist);
+      obj.mail_hist = mailHistWithManual(hist, mailManual?.day === hist.day ? mailManual : null);
+    }
+    if (mailManual) obj.mail_manual = cumulClone(mailManual);
+    if (reset) obj.flash_qs_reset = cumulClone(reset);
+    return JSON.stringify(obj);
   }
   _broadcastAudit(raw) {
     // Canal dédié module Audit : uniquement les WS ouverts avec ?channel=audit
@@ -1698,12 +2039,22 @@ export class StateHub {
                collectors qui alternent (clignotement des données côté dashboards). */
             conflict = this.collectorSwitches.length >= 2;
           }
-          /* Historique mails : fusionné avec la copie durable du DO AVANT
-             diffusion/persistance - un collector qui redémarre ne peut plus
-             écraser les créneaux déjà comptés de la journée. */
-          if (peek.mail_hist && typeof peek.mail_hist === "object") {
-            try { await this._mergeMailHist(peek.mail_hist); raw = JSON.stringify(peek); } catch (e) { /* état entrant conservé tel quel */ }
+          let durableMerge = false;
+          if (peek.flash_qs_internal && typeof peek.flash_qs_internal === "object") {
+            try {
+              const merged = await this._mergeFlashQsInternal(peek.flash_qs_internal);
+              if (merged) { peek.flash_qs_internal = merged; durableMerge = true; }
+            } catch (e) {}
           }
+          if ((peek.mail_hist && typeof peek.mail_hist === "object") || peek.mail_manual) {
+            try {
+              const mail = peek.mail_hist && typeof peek.mail_hist === "object" ? peek.mail_hist : {};
+              await this._mergeMailHist(mail, peek.mail_manual || null);
+              peek.mail_hist = mail;
+              durableMerge = true;
+            } catch (e) {}
+          }
+          if (durableMerge) raw = JSON.stringify(peek);
         }
         this.raw = raw;
         // Push partiel (état agents rapide, X-Partial: 1) : diffusé mais PAS persisté -
@@ -1715,13 +2066,13 @@ export class StateHub {
       }
       return json({ ok: true, ts: Date.now(), collector_conflict: conflict, tl_needed: Date.now() < this.tlNeededUntil, tl_want: Date.now() < this.tlNeededUntil ? (this.tlWantDate || "") : "" }, 200, CORS);
     }
-    if (url.pathname === "/state") {
-      if (!this.raw) return json({ connected: false, stale: true, error: "no_state" }, 503, CORS);
-      let body = this.raw;
+    if (url.pathname === "/state" || url.pathname === "/cumul_state") {
+      let body = await this._withDurableCumul(this.raw);
+      if (!this.raw && body === "{}") return json({ connected: false, stale: true, error: "no_state" }, 503, CORS);
       const now = Date.now();
       while (this.collectorSwitches.length && now - this.collectorSwitches[0] > 120000) this.collectorSwitches.shift();
       if (this.collectorSwitches.length >= 2) {
-        try { const o = JSON.parse(body); o.collector_conflict = true; body = JSON.stringify(o); } catch (e) { /* état non JSON : ignoré */ }
+        try { const o = JSON.parse(body); o.collector_conflict = true; body = JSON.stringify(o); } catch (e) {}
       }
       return new Response(body, {
         status: 200,
@@ -1748,10 +2099,13 @@ export class StateHub {
     if (url.pathname === "/op" && request.method === "POST") {
       const item = await request.json().catch(() => null);
       if (!item || !item.op) return json({ error: "bad body" }, 400, CORS);
+      if (!await this._applyDurableOp(item)) return json({ error: "invalid_operation" }, 400, CORS);
       await this._restoreQueues();
       this.ops.push(item);
       if (this.ops.length > 100) this.ops = this.ops.slice(-100);
       await this._saveQueues();
+      const enriched = await this._withDurableCumul(this.raw);
+      if (enriched !== "{}") this._broadcast(enriched);
       this._wakeCollector();
       return json({ ok: true, queued: this.ops.length }, 200, CORS);
     }
@@ -1966,7 +2320,10 @@ export class StateHub {
       // l'état complet - les clients existants (sans channel) ne changent pas.
       const channel = url.searchParams.get("channel") === "audit" ? "audit" : null;
       this.state.acceptWebSocket(pair[1], channel ? ["audit"] : [role]);
-      if (role === "dash" && !channel && this.raw) { try { pair[1].send(this.raw); } catch (e) {} }
+      if (role === "dash" && !channel) {
+        const initial = await this._withDurableCumul(this.raw);
+        if (initial !== "{}") { try { pair[1].send(initial); } catch (e) {} }
+      }
       return new Response(null, { status: 101, webSocket: pair[0] });
     }
     return json({ error: "not_found" }, 404, CORS);
