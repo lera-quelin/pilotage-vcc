@@ -869,7 +869,7 @@
     $('inprogress-list').innerHTML = !inProgress.length
       ? '<div class="text-center text-slate-400 text-xs py-6">Aucune.</div>'
       : inProgress.map((r) => {
-        const isLiveVonage = r.source === 'vonage_live';
+        const isLiveVonage = r.source === 'vonage_live' || r.liveVonage === true;
         const withoutValidationBadge = r.withoutValidation
           ? '<span class="px-1.5 py-0.5 bg-red-600 text-white text-[9px] font-bold rounded">sans validation</span>'
           : '';
