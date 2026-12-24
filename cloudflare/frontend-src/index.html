@@ -2475,6 +2475,8 @@
 
   .gp-tbl-wrap{overflow:auto;max-height:260px;flex:1}
   .gp-scroll{overflow-y:auto;max-height:132px;flex:1}
+  #gp-col-validation .gp-tbl-wrap{max-height:440px}
+  #gp-col-live #gp-running-list{max-height:440px}
   .gp-ops-grid.mode-queue .gp-tbl-wrap{max-height:520px}
   .gp-ops-grid.mode-queue .gp-scroll{max-height:240px}
   .gp-ops-grid.mode-agents .gp-scroll{max-height:250px}
@@ -11192,7 +11194,7 @@ window.vccStepDate = function (inputId, deltaDays) {
       rList.innerHTML = '<div class="gp-empty">Aucun agent en pause actuellement.</div>';
     } else {
       rList.innerHTML = inProgress.map((r) => {
-        const isLiveVonage = r.source === 'vonage_live';
+        const isLiveVonage = r.source === 'vonage_live' || r.liveVonage === true;
         const withoutValidationBadge = r.withoutValidation
           ? '<span class="gp-st" style="display:inline-block;background:#dc2626;color:#fff;padding:2px 6px;border-radius:999px;font-size:9px;">sans validation</span>'
           : '';
