@@ -112,8 +112,8 @@ export function dashboardLoginPage(env) {
   const configured = Boolean(configuredPin(env));
   const form = configured
     ? `<form id="pin-form">
-  <label for="pin">Code PIN à 6 chiffres</label>
-  <input id="pin" name="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="current-password" required autofocus>
+  <label for="pin">Code PIN</label>
+  <input id="pin" name="pin" type="password" inputmode="numeric" autocomplete="current-password" required autofocus>
   <button type="submit">Accéder au dashboard</button>
   <p id="error" role="alert"></p>
 </form>
@@ -135,13 +135,13 @@ document.getElementById('pin-form').addEventListener('submit', async (event) => 
   error.textContent = result.message || 'Code PIN incorrect.';
 });
 </script>`
-    : `<p class="error">Le PIN du dashboard n’est pas configuré. Définissez la variable secrète <strong>DASHBOARD_PIN</strong> avec un code à 6 chiffres.</p>`;
+    : `<p class="error">L’accès n’est pas encore configuré. Contactez votre administrateur WFM.</p>`;
   return new Response(`<!doctype html>
 <html lang="fr">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Accès Dashboard — Pilotage VCC</title>
+  <title>Bienvenue — Pilotage VCC</title>
   <style>
     body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f4f7f6;color:#17352d;font-family:system-ui,sans-serif}
     main{width:min(92vw,380px);padding:30px;background:#fff;border:1px solid #d8e5df;border-radius:16px;box-shadow:0 12px 35px #17352d18}
@@ -151,7 +151,7 @@ document.getElementById('pin-form').addEventListener('submit', async (event) => 
     #error,.error{color:#b42318;min-height:20px;font-size:13px}
   </style>
 </head>
-<body><main><h1>Pilotage VCC</h1><p>Accès réservé aux administrateurs WFM.</p>${form}</main></body>
+<body><main><h1>Bienvenue sur Pilotage VCC 👋</h1><p>Nous sommes ravis de vous accueillir. Connectez-vous pour retrouver votre espace de pilotage.</p>${form}</main></body>
 </html>`, {
     status: 200,
     headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store, no-cache, must-revalidate" },

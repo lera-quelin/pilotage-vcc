@@ -87,11 +87,39 @@ function canalFromLot(lot) {
   return /^LOT\s*4\b/i.test(String(lot || "").trim()) ? "Chat" : "Mail-Phone";
 }
 
-function parseDirectory(source) {
-  const match = String(source || "").match(/const LISTE_ACTIVE_AGENTS\s*=\s*(\{[\s\S]*?\n\});/);
+function extractObjectLiteral(source, name) {
+  const match = String(source || "").match(new RegExp(`\\b${name}\\s*=\\s*\\{`));
   if (!match) return null;
+  const start = match.index + match[0].lastIndexOf("{");
+  let depth = 0;
+  let quote = null;
+  let escaped = false;
+  for (let i = start; i < source.length; i++) {
+    const char = source[i];
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === quote) quote = null;
+      continue;
+    }
+    if (char === "\"" || char === "'" || char === "`") {
+      quote = char;
+      continue;
+    }
+    if (char === "{") depth++;
+    else if (char === "}") {
+      depth--;
+      if (depth === 0) return source.slice(start, i + 1);
+    }
+  }
+  return null;
+}
+
+function parseDirectory(source) {
+  const objectSource = extractObjectLiteral(source, "LISTE_ACTIVE_AGENTS");
+  if (!objectSource) return null;
   try {
-    const raw = JSON.parse(match[1].replace(/,\s*([}\]])/g, "$1"));
+    const raw = JSON.parse(objectSource.replace(/,\s*([}\]])/g, "$1"));
     const byId = new Map();
     const list = [];
     for (const [id, record] of Object.entries(raw)) {
