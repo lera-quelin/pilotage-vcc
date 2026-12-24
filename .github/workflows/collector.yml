@@ -209,8 +209,8 @@ jobs:
           if ! gh api "repos/$GITHUB_REPOSITORY/actions/workflows/collector.yml/dispatches" \
             --method POST \
             -f "ref=$REF" \
-            -F "inputs[handoff]=true" \
-            -F "inputs[hors_fenetre]=false" \
+            -f "inputs[handoff]=true" \
+            -f "inputs[hors_fenetre]=false" \
             -f "inputs[handoff_count]=$NEXT" >/dev/null; then
             echo "Échec du déclenchement du relais — le cron restera disponible."
             exit 1
