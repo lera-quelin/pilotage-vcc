@@ -198,7 +198,8 @@ html[data-theme="dark"] .eff-subtab.on { color:#2dd4bf; }
 .eff-kpis { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:7px; }
 .eff-ctx { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:7px; }
 .eff-ccards { display:grid; grid-template-columns:repeat(auto-fill,minmax(160px,1fr)); gap:7px; }
-.eff-kpi { background:var(--card); border:1px solid var(--border); border-radius:9px; padding:7px 10px; display:flex; flex-direction:column; gap:2px; box-shadow:inset 0 2px 0 var(--kc,var(--border)); min-width:0; }
+.eff-kpi { background:radial-gradient(125% 95% at 100% 0%,color-mix(in srgb,var(--kc,transparent) var(--wash-strength,8%),transparent) 0%,transparent 62%),var(--glass-sheen,none),var(--card); border:1px solid var(--border); border-radius:10px; padding:9px 11px; display:flex; flex-direction:column; gap:2.5px; box-shadow:var(--elev-card,none); min-width:0; transition:border-color 160ms ease,box-shadow 160ms ease; }
+.eff-kpi:hover { border-color:var(--border-strong); box-shadow:var(--elev-card-hover,none); }
 .eff-kpi-t { font-size:9.5px; font-weight:600; color:var(--muted2); display:flex; align-items:center; gap:5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .eff-kpi-t svg { width:11px; height:11px; flex:0 0 auto; }
 .eff-kpi-v { font-size:17px; font-weight:700; line-height:1.15; color:var(--kc,var(--text)); font-family:"JetBrains Mono",ui-monospace,monospace; font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -273,7 +274,7 @@ html[data-theme="dark"] .eff-table thead th.eff-sort-on { color:#2dd4bf; }
 .eff-table tbody tr:hover td { background:var(--row-hover); }
 .eff-table tbody tr:hover td:first-child { background:color-mix(in srgb,var(--accent) 6%,var(--card)); }
 .eff-table tbody tr.eff-sel td { background:var(--accent-soft); }
-.eff-table tbody tr.eff-sel td:first-child { background:color-mix(in srgb,var(--accent) 14%,var(--card)); box-shadow:inset 2px 0 0 var(--accent); }
+.eff-table tbody tr.eff-sel td:first-child { background:color-mix(in srgb,var(--accent) 14%,var(--card)); }
 .eff-table tbody tr:last-child td { border-bottom:none; }
 .eff-bar { display:inline-block; vertical-align:middle; width:34px; height:4px; border-radius:99px; background:var(--chart-track,var(--soft3)); margin-left:5px; overflow:hidden; }
 .eff-bar i { display:block; height:100%; border-radius:99px; }

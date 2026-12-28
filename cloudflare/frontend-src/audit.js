@@ -617,9 +617,9 @@ function injectStyles() {
 
   /* Executive KPI Strip */
   .au-kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:7px}
-  .au-kpi{appearance:none;text-align:left;background:var(--card);border:1px solid var(--border);border-radius:9px;padding:7px 10px;cursor:pointer;display:flex;flex-direction:column;gap:2px;box-shadow:inset 0 2px 0 var(--kc,var(--border));transition:border-color 140ms ease,background 140ms ease}
-  .au-kpi:hover{background:var(--soft);border-color:var(--border-strong)}
-  .au-kpi.on{border-color:var(--kc,var(--accent));background:color-mix(in srgb,var(--kc,var(--accent)) 6%,var(--card))}
+  .au-kpi{appearance:none;text-align:left;background:radial-gradient(125% 95% at 100% 0%,color-mix(in srgb,var(--kc,transparent) var(--wash-strength,8%),transparent) 0%,transparent 62%),var(--glass-sheen,none),var(--card);border:1px solid var(--border);border-radius:10px;padding:9px 11px;cursor:pointer;display:flex;flex-direction:column;gap:2.5px;box-shadow:var(--elev-card,none);transition:border-color 160ms cubic-bezier(0.16,1,0.3,1),box-shadow 160ms cubic-bezier(0.16,1,0.3,1),background-color 160ms ease}
+  .au-kpi:hover{border-color:var(--border-strong);box-shadow:var(--elev-card-hover,none)}
+  .au-kpi.on{border-color:color-mix(in srgb,var(--kc,var(--accent)) 52%,var(--border));background:radial-gradient(125% 95% at 100% 0%,color-mix(in srgb,var(--kc,var(--accent)) 14%,transparent) 0%,transparent 66%),color-mix(in srgb,var(--kc,var(--accent)) 6%,var(--card))}
   .au-kpi-top{display:flex;align-items:center;justify-content:space-between;gap:6px}
   .au-kpi-l{font-size:10px;font-weight:600;color:var(--muted2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .au-kpi-v{font-size:18px;font-weight:700;line-height:1.15;color:var(--text);font-family:'JetBrains Mono',ui-monospace,monospace;font-variant-numeric:tabular-nums}
@@ -890,7 +890,7 @@ function matchSearch(parts) {
 function card(title, count, inner, opts) {
   opts = opts || {};
   const cls = opts.span ? `au-card ${opts.span}` : 'au-card';
-  const style = opts.accent ? ` style="box-shadow:inset 0 2px 0 ${opts.accent}"` : '';
+  const style = opts.accent ? ` style="background:radial-gradient(125% 90% at 100% 0%,color-mix(in srgb,${opts.accent} var(--wash-strength,8%),transparent) 0%,transparent 60%),var(--glass-sheen,none),var(--card);box-shadow:var(--elev-card,none)"` : '';
   const right = opts.right || (opts.sub ? `<span class="au-h-sub">${esc(opts.sub)}</span>` : '');
   const cnt = count != null ? `<span class="au-count">${count}</span>` : '';
   return `<div class="${cls}"${style}><div class="au-h-row"><div class="au-h"><span class="au-h-txt">${title}</span>${cnt}</div>${right}</div>${inner}${opts.note ? `<div class="au-note">${opts.note}</div>` : ''}</div>`;
