@@ -210,35 +210,35 @@
 
     <!-- 6 INDICATEURS KPI -->
     <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-      <div class="bg-white p-3 rounded-xl shadow-sm border border-orange-200 border-t-4 border-t-orange-500">
-        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">En attente</div>
-        <div id="kpi-pending" class="text-2xl font-extrabold mono text-orange-600 mt-0.5">0</div>
-        <div class="text-[10px] text-slate-400">File validation manager</div>
+      <div class="p-3.5 rounded-xl border border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition hover:border-slate-300" style="background:radial-gradient(125% 95% at 100% 0%,rgba(249,115,22,0.08) 0%,transparent 62%),#fff">
+        <div class="text-[10px] font-semibold tracking-wide text-slate-500">En attente</div>
+        <div id="kpi-pending" class="text-2xl font-extrabold mono tabular-nums text-orange-600 mt-1">0</div>
+        <div class="text-[10px] text-slate-400 mt-0.5">File validation manager</div>
       </div>
-      <div class="bg-white p-3 rounded-xl shadow-sm border border-green-200 border-t-4 border-t-emerald-500">
-        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Validées</div>
-        <div id="kpi-validated" class="text-2xl font-extrabold mono text-emerald-600 mt-0.5">0</div>
-        <div class="text-[10px] text-slate-400">En attente de départ</div>
+      <div class="p-3.5 rounded-xl border border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition hover:border-slate-300" style="background:radial-gradient(125% 95% at 100% 0%,rgba(16,185,129,0.08) 0%,transparent 62%),#fff">
+        <div class="text-[10px] font-semibold tracking-wide text-slate-500">Validées</div>
+        <div id="kpi-validated" class="text-2xl font-extrabold mono tabular-nums text-emerald-600 mt-1">0</div>
+        <div class="text-[10px] text-slate-400 mt-0.5">En attente de départ</div>
       </div>
-      <div class="bg-white p-3 rounded-xl shadow-sm border border-blue-200 border-t-4 border-t-blue-500">
-        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">En pause</div>
-        <div id="kpi-running" class="text-2xl font-extrabold mono text-blue-600 mt-0.5">0</div>
-        <div class="text-[10px] text-slate-400">Actuellement en pause</div>
+      <div class="p-3.5 rounded-xl border border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition hover:border-slate-300" style="background:radial-gradient(125% 95% at 100% 0%,rgba(59,130,246,0.08) 0%,transparent 62%),#fff">
+        <div class="text-[10px] font-semibold tracking-wide text-slate-500">En pause</div>
+        <div id="kpi-running" class="text-2xl font-extrabold mono tabular-nums text-blue-600 mt-1">0</div>
+        <div class="text-[10px] text-slate-400 mt-0.5">Actuellement en pause</div>
       </div>
-      <div class="bg-white p-3 rounded-xl shadow-sm border border-red-200 border-t-4 border-t-red-500">
-        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Dépassements</div>
-        <div id="kpi-overtime" class="text-2xl font-extrabold mono text-red-600 mt-0.5">0</div>
-        <div class="text-[10px] text-slate-400">Au-delà du temps autorisé</div>
+      <div class="p-3.5 rounded-xl border border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition hover:border-slate-300" style="background:radial-gradient(125% 95% at 100% 0%,rgba(239,68,68,0.08) 0%,transparent 62%),#fff">
+        <div class="text-[10px] font-semibold tracking-wide text-slate-500">Dépassements</div>
+        <div id="kpi-overtime" class="text-2xl font-extrabold mono tabular-nums text-red-600 mt-1">0</div>
+        <div class="text-[10px] text-slate-400 mt-0.5">Au-delà du temps autorisé</div>
       </div>
-      <div class="bg-white p-3 rounded-xl shadow-sm border border-orange-200 border-t-4 border-t-amber-500">
-        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Disponibles</div>
-        <div id="kpi-avail" class="text-2xl font-extrabold mono text-slate-800 mt-0.5">0</div>
-        <div class="text-[10px] text-slate-400">Agents actifs du jour</div>
+      <div class="p-3.5 rounded-xl border border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition hover:border-slate-300" style="background:radial-gradient(125% 95% at 100% 0%,rgba(245,158,11,0.08) 0%,transparent 62%),#fff">
+        <div class="text-[10px] font-semibold tracking-wide text-slate-500">Disponibles</div>
+        <div id="kpi-avail" class="text-2xl font-extrabold mono tabular-nums text-slate-800 mt-1">0</div>
+        <div class="text-[10px] text-slate-400 mt-0.5">Agents actifs du jour</div>
       </div>
-      <div class="bg-white p-3 rounded-xl shadow-sm border border-purple-200 border-t-4 border-t-purple-600">
-        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">En ligne / Inscrits</div>
-        <div id="kpi-online" class="text-2xl font-extrabold mono text-purple-700 mt-0.5">0</div>
-        <div id="kpi-reg-sub" class="text-[10px] text-slate-400">0 / 0 inscrits</div>
+      <div class="p-3.5 rounded-xl border border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition hover:border-slate-300" style="background:radial-gradient(125% 95% at 100% 0%,rgba(124,58,237,0.08) 0%,transparent 62%),#fff">
+        <div class="text-[10px] font-semibold tracking-wide text-slate-500">En ligne / Inscrits</div>
+        <div id="kpi-online" class="text-2xl font-extrabold mono tabular-nums text-violet-700 mt-1">0</div>
+        <div id="kpi-reg-sub" class="text-[10px] text-slate-400 mt-0.5">0 / 0 inscrits</div>
       </div>
     </div>
 
