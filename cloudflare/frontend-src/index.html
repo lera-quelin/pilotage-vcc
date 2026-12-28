@@ -6351,6 +6351,10 @@ document.getElementById("refresh").onclick = async () => {
 document.getElementById("hide-offline").onchange = () => render();
 
 /* ═══ CAPTURE D'ÉCRAN + COPIE TABLEAU ═══ */
+function captureHasUnsupportedColor(value) {
+  return /(?:color-mix|color|oklch|oklab|lab|lch|hwb)\s*\(/i.test(String(value || ''));
+}
+
 async function captureElement(el, filename) {
   if (!el || typeof html2canvas === 'undefined') {
     showToast('Capture indisponible : librairie html2canvas non chargée (CDN bloqué ?)'); return;
@@ -6386,9 +6390,26 @@ async function captureElement(el, filename) {
 
         // Neutralize html2canvas inset box-shadow bug across ANY tab (convert to crisp solid border)
         const cWin = clonedDoc.defaultView || window;
+        const captureTextColor = isDark ? '#f1f5f9' : '#0f172a';
+        const captureBorderColor = isDark ? '#2e3b52' : '#e2e8f0';
         [cEl, ...cEl.querySelectorAll('*')].forEach(node => {
           if (!node || !node.style) return;
           const cs = cWin.getComputedStyle(node);
+          if (captureHasUnsupportedColor(cs.backgroundImage)) node.style.backgroundImage = 'none';
+          if (captureHasUnsupportedColor(cs.listStyleImage)) node.style.listStyleImage = 'none';
+          if (captureHasUnsupportedColor(cs.backgroundColor)) node.style.backgroundColor = 'transparent';
+          if (captureHasUnsupportedColor(cs.color)) node.style.color = captureTextColor;
+          ['Top', 'Right', 'Bottom', 'Left'].forEach(side => {
+            const property = `border${side}Color`;
+            if (captureHasUnsupportedColor(cs[property])) node.style[property] = captureBorderColor;
+          });
+          if (captureHasUnsupportedColor(cs.boxShadow)) node.style.boxShadow = 'none';
+          if (captureHasUnsupportedColor(cs.textShadow)) node.style.textShadow = 'none';
+          if (captureHasUnsupportedColor(cs.textDecorationColor)) node.style.textDecorationColor = captureTextColor;
+          if (captureHasUnsupportedColor(cs.webkitTextStrokeColor)) node.style.webkitTextStrokeColor = captureTextColor;
+          const safeBackgroundColor = captureHasUnsupportedColor(cs.backgroundColor) ? 'transparent' : cs.backgroundColor;
+          const safeTextColor = captureHasUnsupportedColor(cs.color) ? captureTextColor : cs.color;
+          const safeBorder = captureHasUnsupportedColor(cs.border) ? `1px solid ${captureBorderColor}` : cs.border;
           const bs = cs.boxShadow || '';
           if (bs && bs.includes('inset')) {
             const mTop = bs.match(/(rgba?\([^)]+\)|#[0-9a-fA-F]{3,8})\s+0px\s+([1-4]px)\s+0px\s+0px\s+inset/)
@@ -6415,13 +6436,13 @@ async function captureElement(el, filename) {
             const val = node.value || node.getAttribute('placeholder') || '';
             const isPh = !node.value;
             div.textContent = val;
-            div.style.cssText = `display:inline-flex;align-items:center;height:${cs.height};min-width:${cs.minWidth};max-width:${cs.maxWidth};width:${cs.width};padding:${cs.padding};border:${cs.border};border-radius:${cs.borderRadius};background:${cs.backgroundColor};font-family:${cs.fontFamily};font-size:${cs.fontSize};font-weight:${cs.fontWeight};line-height:1;color:${isPh ? '#8f9db1' : cs.color};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-sizing:border-box;flex:${cs.flex};`;
+            div.style.cssText = `display:inline-flex;align-items:center;height:${cs.height};min-width:${cs.minWidth};max-width:${cs.maxWidth};width:${cs.width};padding:${cs.padding};border:${safeBorder};border-radius:${cs.borderRadius};background:${safeBackgroundColor};font-family:${cs.fontFamily};font-size:${cs.fontSize};font-weight:${cs.fontWeight};line-height:1;color:${isPh ? '#8f9db1' : safeTextColor};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-sizing:border-box;flex:${cs.flex};`;
             if (node.parentNode) node.parentNode.replaceChild(div, node);
           } else if (node.tagName === 'SELECT') {
             const selOpt = node.options && node.selectedIndex >= 0 ? node.options[node.selectedIndex] : null;
             const div = clonedDoc.createElement('div');
             div.textContent = selOpt ? selOpt.text : '';
-            div.style.cssText = `display:inline-flex;align-items:center;height:${cs.height};padding:${cs.padding};border:${cs.border};border-radius:${cs.borderRadius};background:${cs.backgroundColor};font-family:${cs.fontFamily};font-size:${cs.fontSize};font-weight:${cs.fontWeight};line-height:1;color:${cs.color};white-space:nowrap;box-sizing:border-box;gap:6px;flex:${cs.flex};`;
+            div.style.cssText = `display:inline-flex;align-items:center;height:${cs.height};padding:${cs.padding};border:${safeBorder};border-radius:${cs.borderRadius};background:${safeBackgroundColor};font-family:${cs.fontFamily};font-size:${cs.fontSize};font-weight:${cs.fontWeight};line-height:1;color:${safeTextColor};white-space:nowrap;box-sizing:border-box;gap:6px;flex:${cs.flex};`;
             if (node.parentNode) node.parentNode.replaceChild(div, node);
           }
         });
