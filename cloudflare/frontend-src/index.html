@@ -6364,7 +6364,14 @@ async function captureElement(el, filename) {
   const bgCol = (rootStyles.getPropertyValue('--bg') || '').trim() || (isDark ? '#0a0c10' : '#eef0f7');
   const capId = 'vcc-cap-' + Date.now();
   el.setAttribute('data-cap-id', capId);
+  // Tailwind met les <img> en display:block, ce qui fausse la mesure de ligne de base de
+  // html2canvas (texte décalé vers le bas puis coupé) : on rétablit son image témoin en inline.
+  const baselineFix = document.createElement('style');
+  baselineFix.setAttribute('data-vcc-cap', '');
+  baselineFix.textContent = 'body > div > img[src^="data:image/gif"]{display:inline !important}';
+  document.head.appendChild(baselineFix);
   try {
+    if (document.fonts && document.fonts.ready) await document.fonts.ready;
     const winW = Math.max(document.documentElement.scrollWidth || 0, Math.ceil(el.getBoundingClientRect().width) + 40, 1280);
     const canvas = await html2canvas(el, {
       scale: 2,
@@ -6381,6 +6388,12 @@ async function captureElement(el, filename) {
         cEl.style.backgroundColor = bgCol;
         cEl.style.boxSizing = 'border-box';
         cEl.style.overflow = 'visible';
+
+        // Dans l'image, les noms et files longs passent à la ligne au lieu d'être coupés
+        const wrapStyle = clonedDoc.createElement('style');
+        wrapStyle.textContent = '.al-kpi-s,.al-agent,.al-meta-grid div,.al-bar-row.top .al-bar-lbl{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;overflow-wrap:anywhere}'
+          + '.al-bar-row.top{grid-template-columns:minmax(0,220px) minmax(0,1fr) 58px!important}';
+        clonedDoc.head.appendChild(wrapStyle);
 
         // Expand scrollable alert lists / tables in the clone so cards are never cut mid-row
         cEl.querySelectorAll('.al-list, .al-tbl-wrap, .as-scroll, .tlw-dtbl-wrap, .tlw-tbl-wrap, .pr-tbl-wrap, .qf-tbl-wrap, .gp-tbl-wrap, .gp-scroll').forEach(node => {
@@ -6468,6 +6481,7 @@ async function captureElement(el, filename) {
     showToast('Erreur capture : ' + (e && e.message ? e.message : e));
   } finally {
     el.removeAttribute('data-cap-id');
+    baselineFix.remove();
   }
 }
 
