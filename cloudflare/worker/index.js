@@ -339,7 +339,7 @@ function auConnStatus(r, iso, idx, LA, now, liveStateOf) {
   if (first != null) {
     const delta = Math.round((first - startAbs) / 1000);
     let k = delta <= 0 ? "ONTIME" : "LATE";
-    if (last != null && last < refEnd) {
+    if (last != null && last >= startAbs && last < refEnd) {
       if (!today) k = (k === "LATE" ? "LATE" : "EARLYOUT");
       else if (live && live.off && now < refEnd && last < now - 60000) k = (k === "LATE" ? "LATE" : "EARLYOUT");
     }
@@ -460,7 +460,7 @@ function auComputeDetections(parsed, iso, agents, now, liveAgentsRaw) {
   for (const r of recs) {
     if (!r.planned || !r.conn || r.conn.k !== "EARLYOUT") continue;
     const refEnd = auProdEndAbs(r, iso);
-    if (refEnd == null || r.conn.last == null) continue;
+    if (refEnd == null || r.conn.last == null || (r.conn.startAbs != null && r.conn.last < r.conn.startAbs)) continue;
     early.push({ uid: `early|${iso}|${r.laNice || r.nice}`, date: iso, agent: r.name, nice: r.laNice || r.nice, kind: "early", endPrevu: auFmtTime(refEnd), endReel: auFmtTime(r.conn.last), durMs: refEnd - r.conn.last });
   }
   const lunch = [], lunchTolere = [];
@@ -708,7 +708,7 @@ function auEffRows(parsed, iso, agents, now, liveStateOf) {
     const pc = (num, den) => (den > 0 ? num / den : null);
     const absent = !!(r.planned && conn && conn.k === "MISSING");
     const retardMs = (conn && conn.k === "LATE" && conn.delta > 0) ? conn.delta * 1000 : 0;
-    const earlyMs = (conn && conn.k === "EARLYOUT" && conn.last != null && refEnd != null) ? Math.max(0, refEnd - conn.last) : 0;
+    const earlyMs = (conn && conn.k === "EARLYOUT" && conn.last != null && refEnd != null && (conn.startAbs == null || conn.last >= conn.startAbs)) ? Math.max(0, refEnd - conn.last) : 0;
     /* Absence = heures planifiées non travaillées. Aujourd'hui, l'absence est
        plafonnée à l'heure courante (« heure d'arrêt ») : un agent absent depuis
        2 h sur un shift de 8 h compte 2 h d'absence, pas 8 h. Jours passés :

@@ -1496,7 +1496,7 @@ function connStatus(rec, iso) {
   if (first != null) {
     const delta = Math.round((first - startAbs) / 1000);               // secondes : écart exact affiché HH:MM:SS (tolérance 0)
     let k = delta <= tol * 60 ? 'ONTIME' : 'LATE';
-    if (last != null && last < refEnd - tol * 60000) {
+    if (last != null && last >= startAbs && last < refEnd - tol * 60000) {
       if (!today) k = (k === 'LATE' ? 'LATE' : 'EARLYOUT');
       else if (live && live.off && now < refEnd - tol * 60000 && last < now - 60000) k = (k === 'LATE' ? 'LATE' : 'EARLYOUT');
     }
@@ -1565,6 +1565,14 @@ function asrvFail(iso, prev, err) {
   if (prev && prev.rows) ASRV.cache.set(iso, Object.assign({}, prev, { stale: true, staleErr: err }));
   else ASRV.cache.set(iso, { rows: null, byKey: null, failed: true, attempts: ((prev && prev.attempts) || 0) + 1, err });
 }
+/* Garde-fou tant que le Worker distant n'est pas redéployé : une déconnexion
+   antérieure au début du shift n'est pas un départ anticipé. */
+function fixEarlyOut(conn) {
+  if (conn && conn.k === 'EARLYOUT' && conn.last != null && conn.startAbs != null && conn.last < conn.startAbs) {
+    return Object.assign({}, conn, { k: conn.delta > 0 ? 'LATE' : 'ONTIME' });
+  }
+  return conn;
+}
 function fetchAssiduiteCompute(iso, force) {
   if (!iso || !srvApiBase()) return Promise.resolve(null);
   if (ASRV.pending.has(iso)) return Promise.resolve(null);
@@ -1589,7 +1597,7 @@ function fetchAssiduiteCompute(iso, force) {
          récupération (le collector fetch la journée à la demande, retry auto). */
       if (j && j.date === iso && Array.isArray(j.rows) && (j.src || j.date === todayISO(tzName()))) {
         const byKey = new Map();
-        j.rows.forEach(row => { if (row && row.conn) { byKey.set(String(row.laNice || row.nice), row); byKey.set(String(row.nice), row); } });
+        j.rows.forEach(row => { if (row && row.conn) { row.conn = fixEarlyOut(row.conn); byKey.set(String(row.laNice || row.nice), row); byKey.set(String(row.nice), row); } });
         /* MAJ silencieuse : un kpi absent de la réponse ne doit pas effacer le dernier kpi valide. */
         ASRV.cache.set(iso, { rows: j.rows, byKey, kpi: j.kpi || (prev && prev.kpi) || null, failed: false, attempts: 0, at: Date.now() });
       } else asrvFail(iso, prev, (j && j.error) || 'no_data');
@@ -1612,7 +1620,7 @@ function applySrvConns(iso, recs) {
   let hit = 0;
   recs.forEach(r => {
     const row = c.byKey.get(String(r.laNice || r.nice)) || c.byKey.get(String(r.nice));
-    if (row && row.conn) { r.conn = row.conn; r.real = row.real || []; hit++; }
+    if (row && row.conn) { r.conn = fixEarlyOut(row.conn); r.real = row.real || []; hit++; }
   });
   return hit > 0;
 }
@@ -2210,7 +2218,7 @@ function connCell(r) {
   if (c.live) live = c.live.off ? '<span class="as-dot off"></span>Hors ligne' : `<span class="as-dot on"></span>${esc(c.live.state)}`;
   /* Déconnexion : l'heure n'est affichée QUE pour un départ anticipé constaté
      (déconnecté avant fin de shift) ; congé, absence, à l'heure… → - */
-  const out = (c.k === 'EARLYOUT' && c.last != null) ? `<b style="color:#a21caf" title="Déconnecté avant fin de shift">${t(c.last)}</b>` : '<span class="as-muted">-</span>';
+  const out = (c.k === 'EARLYOUT' && c.last != null && (c.startAbs == null || c.last >= c.startAbs)) ? `<b style="color:#a21caf" title="Déconnecté avant fin de shift">${t(c.last)}</b>` : '<span class="as-muted">-</span>';
   return { first, ecart, live, out };
 }
 function paintTable(list, iso) {
