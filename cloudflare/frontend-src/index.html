@@ -6363,6 +6363,10 @@ async function captureElement(el, filename) {
   const rootStyles = getComputedStyle(document.documentElement);
   const bgCol = (rootStyles.getPropertyValue('--bg') || '').trim() || (isDark ? '#0a0c10' : '#eef0f7');
   const capId = 'vcc-cap-' + Date.now();
+  // Flash QS : on capture le panneau entier (titre + tableau), en plus grande définition
+  const fqPanel = el.classList.contains('fq-tbl-wrap') ? el.closest('.fq-panel') : null;
+  if (fqPanel) el = fqPanel;
+  const capScale = fqPanel ? 3 : 2;
   el.setAttribute('data-cap-id', capId);
   // Tailwind met les <img> en display:block, ce qui fausse la mesure de ligne de base de
   // html2canvas (texte décalé vers le bas puis coupé) : on rétablit son image témoin en inline.
@@ -6374,7 +6378,7 @@ async function captureElement(el, filename) {
     if (document.fonts && document.fonts.ready) await document.fonts.ready;
     const winW = Math.max(document.documentElement.scrollWidth || 0, Math.ceil(el.getBoundingClientRect().width) + 40, 1280);
     const canvas = await html2canvas(el, {
-      scale: 2,
+      scale: capScale,
       backgroundColor: bgCol,
       logging: false,
       useCORS: true,
@@ -6394,6 +6398,23 @@ async function captureElement(el, filename) {
         wrapStyle.textContent = '.al-kpi-s,.al-agent,.al-meta-grid div,.al-bar-row.top .al-bar-lbl{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;overflow-wrap:anywhere}'
           + '.al-bar-row.top{grid-template-columns:minmax(0,220px) minmax(0,1fr) 58px!important}';
         clonedDoc.head.appendChild(wrapStyle);
+
+        if (fqPanel) {
+          const fqStyle = clonedDoc.createElement('style');
+          fqStyle.textContent = [
+            '.fq-panel-acts{display:none!important}',
+            '.fq-panel-t{font-size:17px!important}',
+            '.fq-panel-sub{font-size:13px!important;color:var(--muted)!important;overflow:visible!important}',
+            '.fq-tbl-wrap{flex:0 0 auto!important;overflow:hidden!important;border:1.5px solid var(--border-strong)!important;border-radius:10px!important}',
+            '.fq-table thead th{font-size:12px!important;padding:8px 10px!important;color:var(--text)!important}',
+            '.fq-table tbody td,.fq-table tfoot td{font-size:14px!important;padding:7px 10px!important;font-weight:700}',
+            '.fq-table .fq-st-txt{font-size:12px!important}',
+            '.fq-table tbody tr.fq-row-fut td{opacity:.75!important}',
+            '.fq-table td.fq-na{color:var(--muted2)!important}'
+          ].join('');
+          clonedDoc.head.appendChild(fqStyle);
+          Object.assign(cEl.style, { width: 'max-content', minWidth: '620px', height: 'max-content', alignSelf: 'flex-start', padding: '16px', backgroundColor: 'var(--card)', border: '2px solid var(--border-strong)', borderRadius: '14px' });
+        }
 
         // Expand scrollable alert lists / tables in the clone so cards are never cut mid-row
         cEl.querySelectorAll('.al-list, .al-tbl-wrap, .as-scroll, .tlw-dtbl-wrap, .tlw-tbl-wrap, .pr-tbl-wrap, .qf-tbl-wrap, .gp-tbl-wrap, .gp-scroll').forEach(node => {
@@ -6461,11 +6482,23 @@ async function captureElement(el, filename) {
         });
       }
     });
-    canvas.toBlob(blob => {
+    // Marge autour du panneau Flash QS pour que les bordures arrondies restent visibles
+    let out = canvas;
+    if (fqPanel) {
+      const m = 14 * capScale;
+      out = document.createElement('canvas');
+      out.width = canvas.width + 2 * m;
+      out.height = canvas.height + 2 * m;
+      const ctx = out.getContext('2d');
+      ctx.fillStyle = bgCol;
+      ctx.fillRect(0, 0, out.width, out.height);
+      ctx.drawImage(canvas, m, m);
+    }
+    out.toBlob(blob => {
       if (!blob) { showToast('Erreur capture : image vide'); return; }
       const dl = () => {
         const a = document.createElement('a');
-        a.href = canvas.toDataURL('image/png');
+        a.href = out.toDataURL('image/png');
         a.download = (filename || 'capture') + '.png';
         a.click();
         showToast('Capture téléchargée');
