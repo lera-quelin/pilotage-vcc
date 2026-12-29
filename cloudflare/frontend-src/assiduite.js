@@ -2150,21 +2150,31 @@ function paintCover(list, iso) {
     return `<line x1="${pl}" x2="${W}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" style="stroke:var(--border-soft)" stroke-dasharray="${v === 0 ? '' : '2 3'}"/>` +
       `<text x="${pl - 5}" y="${(y + 3).toFixed(1)}" text-anchor="end" font-size="8" font-family="'JetBrains Mono',ui-monospace,monospace" style="fill:var(--faint)">${v}</text>`;
   }).join('');
+  const rTopPath = (x, y, w, h, r) => { r = Math.min(r, w / 2, h / 2); return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`; };
+  const rBotPath = (x, y, w, h, r) => { r = Math.min(r, w / 2, h / 2); return `M${x},${y}H${x + w}V${y + h - r}Q${x + w},${y + h} ${x + w - r},${y + h}H${x + r}Q${x},${y + h} ${x},${y + h - r}Z`; };
   const bars = slots.map((m, i) => {
     const h = planned[i] / max * ch, x = pl + i * bw;
     const ah = actual[i] != null ? actual[i] / max * ch : null;
     const gap = actual[i] != null ? actual[i] - planned[i] : null;
-    return `<g><title>${fmtMin(m)}–${fmtMin(m + 30)} · planifiés ${planned[i]}${actual[i] != null ? ` · connectés ${actual[i]} (${gap >= 0 ? '+' : ''}${gap})` : ''}</title>
+    const miss = actual[i] != null ? Math.max(0, planned[i] - actual[i]) : 0;
+    const mh = ah != null ? Math.max(0, h - ah) : 0;
+    const ix = x + bw * .24, iw = Math.max(1.5, bw * .52);
+    const box = (y, hh, v, op) => `<rect x="${ix.toFixed(1)}" y="${y.toFixed(1)}" width="${iw.toFixed(1)}" height="${hh.toFixed(1)}" style="fill:var(${v})" rx="2" opacity="${op}"/>`;
+    let inner = '';
+    if (ah > 0 && mh > 0) inner = `<path d="${rBotPath(ix, pt + ch - ah, iw, ah, 2)}" style="fill:var(--cov-conn)" opacity=".94"/><path d="${rTopPath(ix, pt + ch - h, iw, mh, 2)}" style="fill:var(--cov-short)" opacity=".92"/>`;
+    else if (ah > 0) inner = box(pt + ch - ah, ah, '--cov-conn', '.94');
+    else if (mh > 0) inner = box(pt + ch - h, h, '--cov-short', '.92');
+    return `<g><title>${fmtMin(m)}–${fmtMin(m + 30)} · planifiés ${planned[i]}${actual[i] != null ? ` · connectés ${actual[i]} ${miss > 0 ? ` · absents ${miss}` : ''} (${gap >= 0 ? '+' : ''}${gap})` : ''}</title>
       <rect x="${(x + 1.5).toFixed(1)}" y="${(pt + ch - h).toFixed(1)}" width="${Math.max(2, bw - 3).toFixed(1)}" height="${h.toFixed(1)}" style="fill:var(--cov-plan)" rx="2"/>
-      ${ah != null ? `<rect x="${(x + bw * .24).toFixed(1)}" y="${(pt + ch - ah).toFixed(1)}" width="${Math.max(1.5, bw * .52).toFixed(1)}" height="${ah.toFixed(1)}" style="fill:var(${gap < 0 ? '--cov-short' : '--cov-conn'})" rx="2" opacity=".92"/>` : ''}
-      ${planned[i] ? `<text x="${(x + bw / 2).toFixed(1)}" y="${(pt + ch - h - 3).toFixed(1)}" text-anchor="middle" font-size="7.5" font-family="'JetBrains Mono',ui-monospace,monospace" style="fill:var(--muted)">${planned[i]}</text>` : ''}
+      ${inner}
+      ${planned[i] ? `<text x="${(x + bw / 2).toFixed(1)}" y="${(pt + ch - Math.max(h, ah || 0) - 3).toFixed(1)}" text-anchor="middle" font-size="7.5" font-family="'JetBrains Mono',ui-monospace,monospace" style="fill:var(--muted)">${planned[i]}</text>` : ''}
       ${m % 60 === 0 ? `<text x="${(x + 2).toFixed(1)}" y="${H - 6}" font-size="8" font-family="'JetBrains Mono',ui-monospace,monospace" style="fill:var(--muted2)">${pad((m / 60) % 24)}h</text>` : ''}</g>`;
   }).join('');
   let nowLine = '';
-  if (today) { const nm = (now - toAbs(iso, 0, tz)) / 60000; if (nm >= lo && nm <= hi) { const x = pl + (nm - lo) / 30 * bw; nowLine = `<line x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${pt - 6}" y2="${H - pb}" stroke="#f43f5e" stroke-width="1.5" stroke-dasharray="3 2"/><text x="${(x + 3).toFixed(1)}" y="${pt - 2}" font-size="7.5" fill="#f43f5e" font-weight="700">maintenant</text>`; } }
+  if (today) { const nm = (now - toAbs(iso, 0, tz)) / 60000; if (nm >= lo && nm <= hi) { const x = pl + (nm - lo) / 30 * bw; nowLine = `<line x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${pt - 6}" y2="${H - pb}" style="stroke:var(--cov-now)" stroke-width="1.5" stroke-dasharray="3 2"/><text x="${(x + 3).toFixed(1)}" y="${pt - 2}" font-size="7.5" style="fill:var(--cov-now)" font-weight="700">maintenant</text>`; } }
   const peak = Math.max(...planned), peakAt = slots[planned.indexOf(peak)];
   el.innerHTML = `<div class="as-covhead"><div class="as-h">Couverture planifiée${showAct ? ' vs connectés' : ''} <span class="as-sub">· pas de 30 min · selon filtres actifs · heures ${tz === TZ.mada ? 'Madagascar' : 'Paris'}</span></div>
-    <div class="as-covleg"><i style="background:var(--cov-plan)"></i>Planifiés PROD${showAct ? '<i style="background:var(--cov-conn)"></i>Connectés<i style="background:var(--cov-short)"></i>Sous-effectif' : ''}<span class="as-sub">Pic : <b class="as-mono" style="color:var(--text)">${peak}</b> à ${fmtMin(peakAt)}</span></div></div>
+    <div class="as-covleg"><i style="background:var(--cov-plan)"></i>Planifiés PROD${showAct ? '<i style="background:var(--cov-conn)"></i>Connectés (présents)<i style="background:var(--cov-short)"></i>Absents (sous-effectif)' : ''}<span class="as-sub">Pic : <b class="as-mono" style="color:var(--text)">${peak}</b> à ${fmtMin(peakAt)}</span></div></div>
     <div class="overflow-x-auto"><svg class="as-cov-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" style="min-width:${Math.min(W, 640)}px">
       ${hGrid}<line x1="${pl}" x2="${W}" y1="${H - pb}" y2="${H - pb}" style="stroke:var(--cov-axis)"/>${bars}${nowLine}</svg></div>`;
 }
