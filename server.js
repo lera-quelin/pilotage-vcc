@@ -544,6 +544,23 @@ function isProxiedWorkerPath(pathname) {
   );
 }
 
+/* Une déconnexion antérieure au début du shift n'est pas un départ anticipé
+   (garde-fou tant que le Worker distant n'est pas redéployé). */
+function fixEarlyOutBody(body) {
+  try {
+    const data = JSON.parse(body.toString('utf8'));
+    for (const row of data.rows || []) {
+      const c = row && row.conn;
+      if (c && c.k === 'EARLYOUT' && c.last != null && c.startAbs != null && c.last < c.startAbs) {
+        c.k = c.delta > 0 ? 'LATE' : 'ONTIME';
+      }
+    }
+    return Buffer.from(JSON.stringify(data));
+  } catch {
+    return body;
+  }
+}
+
 const rawProxyParser = express.raw({ type: '*/*', limit: '2mb' });
 app.use((req, res, next) => {
   if (!isProxiedWorkerPath(req.path)) return next();
@@ -585,7 +602,8 @@ app.use((req, res, next) => {
     }
 
     const upstreamContentType = upstream.headers.get('content-type') || 'application/json';
-    const body = Buffer.from(await upstream.arrayBuffer());
+    let body = Buffer.from(await upstream.arrayBuffer());
+    if (upstream.ok && targetUrl.pathname === '/api/assiduite/compute') body = fixEarlyOutBody(body);
     res.status(upstream.status);
     res.set('Content-Type', upstreamContentType);
     res.set('Cache-Control', 'no-store');
