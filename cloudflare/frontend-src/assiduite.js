@@ -1894,9 +1894,9 @@ function paintKpis(recs, iso) {
     : (missingLive ? ` · ${missingLive} non connecté${missingLive > 1 ? 's' : ''}` : '');
   const absTotal = absj + absnj + missingLive;
   const absSub = `${absj} justif. · ${absnj} non justif.${missSub}`;
-  // Un absent est un planifié : les absents (ABS_J/ABS_NJ) restent comptés dans les planifiés
-  // (carte Planifiés PROD sans mention des absences - elles ont leur propre carte)
-  const prod = cnt('PROD') + absj + absnj;
+  // Référentiel unique « Planifiés PROD » (staffing, répartition, filtre) : les
+  // absences planning (ABS_J / ABS_NJ) ne sont comptées que dans la carte Absences.
+  const prod = cnt('PROD');
   let html = `<div class="as-kpis">
     ${kpiCard('Effectif', eff, prof(iso) ? 'Profil Agent' : 'déduit du planning', '#175b69', null, false)}
     ${kpiCard('Planifiés PROD', prod, pct(prod), FAMILIES.PROD.color, 'PROD', A('PROD'))}
@@ -2134,7 +2134,7 @@ function paintFacets(recs) {
 /* ── Courbe de couverture : planifiés vs connectés (pas de 30 min) ── */
 function paintCover(list, iso) {
   const el = $('as-cover'); if (!el) return;
-  const prodRecs = list.filter(r => r.segs.some(s => s.fam === 'PROD' && s.s != null));
+  const prodRecs = list.filter(r => r.fam === 'PROD' && r.planned && r.segs.some(s => s.fam === 'PROD' && s.s != null));
   if (!prodRecs.length) { el.innerHTML = ''; return; }
   const tz = tzName(), today = iso === todayISO(tz), now = Date.now();
   let lo = 1440, hi = 0;
@@ -2146,7 +2146,7 @@ function paintCover(list, iso) {
   const actual = slots.map(m => {
     const mid = toAbs(iso, m + 15, tz);
     if (!showAct || mid > now) return null;
-    let n = 0; for (const r of list) { const t = tlLookupForRec(r); if (t && t.ivs.some(iv => iv[0] <= mid && iv[1] > mid)) n++; }
+    let n = 0; for (const r of prodRecs) { const t = tlLookupForRec(r); if (t && t.ivs.some(iv => iv[0] <= mid && iv[1] > mid)) n++; }
     return n;
   });
   const max = Math.max(1, ...planned, ...actual.filter(x => x != null));
