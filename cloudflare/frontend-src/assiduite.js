@@ -2205,7 +2205,7 @@ function segPills(r) {
   if (!r.segs.length) return '<span class="as-muted">-</span>';
   // regroupe les segments contigus de même activité
   const g = []; r.segs.forEach(s => { const l = g[g.length - 1]; if (l && l.key === s.key && l.e === s.s) l.e = s.e; else g.push(Object.assign({}, s)); });
-  return g.map(s => { const F = FAMILIES[s.fam]; return `<span class="as-seg-pill" style="background:${F.soft};color:${F.text};border-color:${F.color}55" title="${esc(s.act)} → ${esc(s.obs)}/${esc(s.com)}">${esc(s.act)}${s.s != null ? ` <i>${fmtMin(s.s)}–${fmtMin(s.e)}</i>` : ''}</span>`; }).join('');
+  return g.map(s => { const F = FAMILIES[s.fam]; return `<span class="as-seg-pill" style="background:${F.soft};color:${F.text};border-color:${F.color}55" title="${esc(s.act)} → ${esc(s.obs)}/${esc(s.com)}"><span>${esc(s.act)}</span>${s.s != null ? `<i>${fmtMin(s.s)}–${fmtMin(s.e)}</i>` : ''}</span>`; }).join('');
 }
 function connCell(r) {
   const c = r.conn, tz = tzName();
