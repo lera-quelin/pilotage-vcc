@@ -299,12 +299,20 @@ function auAuditRecs(parsed, iso) {
     if (!la || used.has(la.nice)) continue;
     used.add(rec.nice); used.add(la.nice);
     const p = prof[rec.nice] || null;
-    out.push(Object.assign({}, rec, {
+    out.push(Object.assign({}, auNormalizeLunch(rec), {
       inProfil: p ? !!(prof[rec.nice] || prof[la.nice]) : null,
       wd: (p && p.wd) || la.w || "", name: la.n, laNice: la.nice
     }));
   }
   return out;
+}
+/* Plannings déjà en KV : le déjeuner encore classé PROD est reclassé DEJ. */
+function auNormalizeLunch(rec) {
+  const isOld = s => AUDIT_LUNCH_RE.test(String(s.act || "")) && (s.fam === "PROD" || s.obs === "PROD");
+  if (!(rec.segs || []).some(isOld)) return rec;
+  const segs = rec.segs.map(s => isOld(s) ? { ...s, obs: "DEJ", com: "DEJ", fam: "DEJ" } : s);
+  const prodMin = segs.reduce((n, s) => n + (s.fam === "PROD" && s.s != null && s.e != null ? s.e - s.s : 0), 0);
+  return { ...rec, segs, prodMin, flags: (rec.flags || []).filter(f => f !== "DEJ") };
 }
 function auProdEndAbs(rec, iso) {
   const prodEnds = (rec.segs || []).filter(s => s.fam === "PROD" && s.e != null).map(s => auDayAbs(iso, s.e));

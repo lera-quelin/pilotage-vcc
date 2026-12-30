@@ -79,11 +79,12 @@ const FLASH_ABS_TAG_MAPPING = {
 };
 
 /* Activités rencontrées dans les fichiers réels mais absentes du mapping fourni (pauses / activités productives) */
-const EXTRA_MAPPING = { "lunch": { obs: "PROD", com: "PROD" }, "sme support": { obs: "PROD", com: "PROD" } };
+const EXTRA_MAPPING = { "lunch": { obs: "DEJ", com: "DEJ" }, "sme support": { obs: "PROD", com: "PROD" } };
 
 /* Familles de statut du jour (regroupement des tags OBS) */
 const FAMILIES = {
   PROD:      { label: 'Planifié PROD',        short: 'Planifiés', color: '#10b981', soft: '#d1fae5', text: '#047857', order: 1 },
+  DEJ:       { label: 'Pause déjeuner',       short: 'Déjeuner',  color: '#f97316', soft: '#ffedd5', text: '#c2410c', order: 1.5 },
   FORM:      { label: 'Formation',            short: 'Formation', color: '#8b5cf6', soft: '#ede9fe', text: '#6d28d9', order: 2 },
   DO:        { label: 'Day Off',              short: 'Day Off',   color: '#94a3b8', soft: '#e2e8f0', text: '#475569', order: 3 },
   CONGE:     { label: 'Congé',                short: 'Congés',    color: '#0ea5e9', soft: '#e0f2fe', text: '#0369a1', order: 4 },
@@ -99,14 +100,14 @@ const FAMILIES = {
   NOPLAN:    { label: 'Sans ligne de planning', short: 'Sans planning', color: '#cbd5e1', soft: '#f8fafc', text: '#64748b', order: 14 }
 };
 const OBS_TO_FAM = {
-  'PROD': 'PROD', 'FIM': 'FORM', 'DO': 'DO', 'CONGE': 'CONGE', 'FERIE': 'FERIE', 'RECUP': 'RECUP',
+  'PROD': 'PROD', 'DEJ': 'DEJ', 'FIM': 'FORM', 'DO': 'DO', 'CONGE': 'CONGE', 'FERIE': 'FERIE', 'RECUP': 'RECUP',
   'ABS': 'ABS_J', 'ABS JUST': 'ABS_J', 'CONSULTATION MEDICALE': 'ABS_J', 'VISITE MEDICALE': 'ABS_J',
   'NON PRESENTE': 'ABS_NJ', 'AP': 'ABS_NJ', 'MISE A PIED': 'ABS_NJ',
   'RE': 'RETARD', 'DA': 'DEPART', 'DEMISSION': 'DEMISSION', 'NON PLANIFIE': 'NONPLAN',
   'DESTAFFING': 'AUTRE', 'DISPONIBILITE': 'AUTRE'
 };
 /* Priorité en cas d'égalité de durée / absence de durée */
-const FAM_PRIORITY = ['CONGE', 'FERIE', 'ABS_NJ', 'ABS_J', 'DEMISSION', 'DEPART', 'RETARD', 'DO', 'RECUP', 'FORM', 'PROD', 'NONPLAN', 'AUTRE'];
+const FAM_PRIORITY = ['CONGE', 'FERIE', 'ABS_NJ', 'ABS_J', 'DEMISSION', 'DEPART', 'RETARD', 'DO', 'RECUP', 'FORM', 'PROD', 'DEJ', 'NONPLAN', 'AUTRE'];
 
 /* Statuts de connexion (comparaison planning ↔ timelines, jour courant) */
 const CONN = {
@@ -162,7 +163,8 @@ function classify(rawName) {
   let map = FLASH_ABS_TAG_MAPPING[key] || EXTRA_MAPPING[key], inferred = false;
   if (!map) {
     // Repli : activités non listées dans le mapping → déduction par préfixe (signalée dans les contrôles qualité)
-    if (/^(voice|chat|e-?mail|mail|back office|assistance|appel|call|wfo|coaching|sme|lunch|pause|dejeuner)/.test(key)) map = { obs: 'PROD', com: 'PROD' };
+    if (/^(lunch|d[ée]jeuner|pause\s*d[ée]j)/.test(key)) map = { obs: 'DEJ', com: 'DEJ' };
+    else if (/^(voice|chat|e-?mail|mail|back office|assistance|appel|call|wfo|coaching|sme|pause)/.test(key)) map = { obs: 'PROD', com: 'PROD' };
     else if (/^conge/.test(key)) map = { obs: 'CONGE', com: key.replace(/^conge\s*/, '').toUpperCase() || 'CONGE' };
     else if (/^(form|training|initiative)/.test(key)) map = { obs: 'FIM', com: 'FC' };
     else if (/^(absence|abs\b)/.test(key)) map = { obs: 'ABS', com: 'JUSTIFIE' };
@@ -328,7 +330,7 @@ function finalizeDay(rec) {
     primary = cands.includes('PROD') ? 'PROD' : FAM_PRIORITY.find(f => cands.includes(f)) || cands[0];
   } else primary = FAM_PRIORITY.find(f => fams.includes(f)) || fams[0];
   rec.fam = primary;
-  rec.flags = fams.filter(f => f !== primary && f !== 'PROD' && f !== 'DO');   // familles partielles (ex. congé partiel)
+  rec.flags = fams.filter(f => f !== primary && f !== 'PROD' && f !== 'DO' && f !== 'DEJ');   // familles partielles (ex. congé partiel)
   const pseg = rec.segs.filter(s => s.fam === primary);
   const mainSeg = pseg.slice().sort((a, b) => ((b.e ?? 0) - (b.s ?? 0)) - ((a.e ?? 0) - (a.s ?? 0)))[0] || rec.segs[0];
   if (primary === 'PROD') {                                              // activité principale = tag du premier segment non-PROD notable sinon "PROD"
@@ -2463,7 +2465,7 @@ function paintGantt(list, iso) {
   }).join('');
   const segsAll = withSegs.flatMap(r => r.segs);
   const hasLunch = segsAll.some(s => isLunch(s.act)), allLunch = segsAll.length && segsAll.every(s => isLunch(s.act));
-  const legend = Object.keys(FAMILIES).filter(f => !allLunch && withSegs.some(r => r.segs.some(s => s.fam === f))).map(f => `<span class="as-leg2"><i style="background:${FAMILIES[f].color}"></i>${FAMILIES[f].short}</span>`).join('')
+  const legend = Object.keys(FAMILIES).filter(f => f !== 'DEJ' && !allLunch && withSegs.some(r => r.segs.some(s => s.fam === f))).map(f => `<span class="as-leg2"><i style="background:${FAMILIES[f].color}"></i>${FAMILIES[f].short}</span>`).join('')
     + (hasLunch ? '<span class="as-leg2"><i style="background:#f97316"></i>Lunch / Déjeuner</span>' : '')
     + (today && S.tl.ok ? '<span class="as-leg2"><i style="background:#0f766e;height:3px;margin-top:5px"></i>Connecté (Vonage)</span>' : '');
   return `<div class="as-legrow">${legend}</div><div class="overflow-auto as-scroll"><div style="min-width:${W + nameW}px">
