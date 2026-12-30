@@ -632,16 +632,24 @@
   #agents-table tbody td .interaction-text { font-size: 10.5px !important; }
   #agents-table tbody td .skill-pill { font-size: 9.5px !important; padding: 1px 5px !important; border-radius: 4px !important; font-weight: 700; }
   #agents-table tbody td .duration-text { font-size: 10px !important; font-family: 'JetBrains Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+  .agent-search-wrap { position: relative; display: inline-flex; align-items: center; min-width: 260px; max-width: 400px; flex: 1 1 310px; }
+  .agent-search-ico { position: absolute; left: 9px; width: 13px; height: 13px; pointer-events: none; color: var(--faint); }
+  .agent-search-wrap:focus-within .agent-search-ico { color: var(--accent); }
   #agent-search {
-    height: 27px; min-width: 190px; max-width: 260px;
-    padding: 0 9px; border-radius: 6px;
+    width: 100%; height: 29px; padding: 0 26px 0 28px; border-radius: 6px;
     font-size: 11px; font-weight: 500;
-    background: var(--soft); color: var(--text);
+    background: var(--card); color: var(--text);
     border: 1px solid var(--border); outline: none;
     transition: border-color 140ms ease, box-shadow 140ms ease;
   }
   #agent-search:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
   #agent-search::placeholder { color: var(--faint); }
+  .agent-search-clear { position: absolute; right: 5px; width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; color: var(--faint); font-size: 14px; cursor: pointer; }
+  .agent-search-clear:hover { color: var(--text); background: var(--soft); }
+  .agent-search-clear.hidden { display: none; }
+  #agents-table tbody td .agent-civil-name { display: block; padding-left: 16px; margin-top: 1px; font-size: 9.5px; font-weight: 500; color: var(--muted2); line-height: 1.2; }
+  .pq-pop-lbl-wrap { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+  .pq-pop-civil { font-size: 9.5px; font-weight: 500; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   /* ─── PowerQuery-Style Hierarchical Column Filters (.pq-*) ─── */
   .pq-th-inner { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
@@ -2730,7 +2738,11 @@
         <span class="text-[10.5px] font-bold text-slate-500 whitespace-nowrap">Statuts</span>
         <div id="filters" class="flex gap-1.5 flex-wrap"></div>
         <div class="flex-1 min-w-[12px]"></div>
-        <input id="agent-search" type="search" placeholder="Filtrer agent, état, skill…" aria-label="Filtrer les agents">
+        <div class="agent-search-wrap">
+          <svg class="agent-search-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <input id="agent-search" type="text" autocomplete="off" spellcheck="false" placeholder="Rechercher un agent (nom, prénom, login, lot…)" aria-label="Rechercher un agent par nom, prénom, login, lot, identifiant, état ou compétence">
+          <button type="button" id="agent-search-clear" class="agent-search-clear hidden" aria-label="Effacer la recherche">×</button>
+        </div>
         <label class="flex items-center gap-1.5 text-[11px] font-medium text-slate-600 cursor-pointer bg-slate-50 hover:bg-slate-100 px-2.5 py-1 rounded-md border border-slate-200 transition whitespace-nowrap">
           <input type="checkbox" id="hide-offline" checked class="h-3.5 w-3.5 rounded accent-teal-600">Masquer déconnectés
         </label>
@@ -3989,25 +4001,44 @@ function pqValuesOf(a, col) {
   return [];
 }
 
+/* ─── Recherche agent : multi-termes, sans accents ni ordre ─── */
+function normAgentSearch(s) {
+  return String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[,;]/g, " ").replace(/\s+/g, " ").trim();
+}
+function agentSearchTokens(q) { return normAgentSearch(q).split(" ").filter(Boolean); }
+function agentSearchHaystack(a) {
+  const la = agentListeEntryOf(a) || {};
+  return normAgentSearch([a.name, la.n, la.l, la.c, la.nice, la.w, a.agentState, a.presenceState, a.interactionState,
+    ...(Array.isArray(a.skills) ? a.skills : [])].filter(Boolean).join(" "));
+}
+function agentMatchesQuery(a, qOrTokens) {
+  const toks = Array.isArray(qOrTokens) ? qOrTokens : agentSearchTokens(qOrTokens);
+  if (!toks.length) return true;
+  const hay = agentSearchHaystack(a);
+  return toks.every(t => hay.includes(t));
+}
+function pqPopMatchesSearch(it, q) {
+  const hay = it.searchText || normAgentSearch(it.value + " " + (it.lot || ""));
+  return agentSearchTokens(q).every(t => hay.includes(t));
+}
+function clearAgentSearchAndFilters() {
+  const inp = document.getElementById("agent-search");
+  if (inp) inp.value = "";
+  activeFilters.clear();
+  pqClearAll();
+  render();
+}
+
 function pqBaseAgents() {
   const hideOffline = document.getElementById("hide-offline")?.checked;
-  const q = (document.getElementById("agent-search")?.value || "").trim().toLowerCase();
+  const qToks = agentSearchTokens(document.getElementById("agent-search")?.value);
   const stateStep = AGENT_PQ.steps.find(s => s.col === "state");
   const explicitOffline = activeFilters.has("Logged Out") || !!(stateStep && stateStep.values.has("Logged Out"));
   return (STATE.agents || []).filter(a => {
     const s = a.agentState || "Unknown";
-    if (isAgentOffline(a) && hideOffline && !explicitOffline && activeFilters.size === 0 && !q) return false;
+    if (isAgentOffline(a) && hideOffline && !explicitOffline && activeFilters.size === 0 && !qToks.length) return false;
     if (activeFilters.size > 0 && !activeFilters.has(s)) return false;
-    if (q) {
-      const hay = [
-        a.name || "",
-        a.agentState || "",
-        a.presenceState || "",
-        a.interactionState || "",
-        ...(Array.isArray(a.skills) ? a.skills : [])
-      ].join(" ").toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
+    if (qToks.length && !agentMatchesQuery(a, qToks)) return false;
     return true;
   });
 }
@@ -4141,6 +4172,14 @@ function pqBuildOptions(col, parentRows, existingStep) {
     count,
     ...pqOptionMeta(col, value, samples.get(value))
   }));
+  if (col === "agent") {
+    for (const it of items) {
+      const sample = samples.get(it.value);
+      const la = (sample && agentListeEntryOf(sample)) || {};
+      it.civil = la.n || "";
+      it.searchText = normAgentSearch([it.value, it.civil, la.c, la.nice, la.w].filter(Boolean).join(" "));
+    }
+  }
   items.sort((a, b) => {
     if (col === "state") {
       const pa = statusPriority(a.value), pb = statusPriority(b.value);
@@ -4315,11 +4354,7 @@ function pqRenderPopoverList() {
   if (!pop || !d) return;
   const listEl = pop.querySelector(".pq-pop-list");
   if (!listEl) return;
-  const q = (d.search || "").trim().toLowerCase();
-  const visible = d.options.filter(it => {
-    if (!q) return true;
-    return it.value.toLowerCase().includes(q) || (it.lot && it.lot.toLowerCase().includes(q));
-  });
+  const visible = d.options.filter(it => pqPopMatchesSearch(it, d.search));
   if (!visible.length) {
     listEl.innerHTML = `<div class="pq-pop-empty">Aucune valeur correspondante</div>`;
     return;
@@ -4333,7 +4368,7 @@ function pqRenderPopoverList() {
     return `<label class="pq-pop-item${it.count === 0 ? " zero" : ""}">
       <input type="checkbox" value="${pqEsc(it.value)}" ${checked}>
       ${dotHtml}
-      <span class="pq-pop-lbl" title="${pqEsc(it.value)}">${pqEsc(it.value)}</span>
+      <span class="pq-pop-lbl-wrap"><span class="pq-pop-lbl" title="${pqEsc(it.value)}">${pqEsc(it.value)}</span>${it.civil && normAgentSearch(it.civil) !== normAgentSearch(it.value) ? `<span class="pq-pop-civil">${pqEsc(it.civil)}</span>` : ""}</span>
       ${lotHtml}
       <span class="pq-pop-cnt">${it.count}</span>
     </label>`;
@@ -4423,7 +4458,7 @@ function pqOpen(ev, col, anchorOverride) {
     </div>
     ${compOrderPanelHtml}
     <div class="pq-pop-tools">
-      <input type="search" class="pq-pop-search" placeholder="${col === "agent" ? "Rechercher agent ou lot…" : "Rechercher une valeur…"}" aria-label="Rechercher">
+      <input type="search" class="pq-pop-search" placeholder="${col === "agent" ? "Rechercher nom, prénom, login, lot…" : "Rechercher une valeur…"}" aria-label="Rechercher">
       <div class="pq-pop-row">
         <div class="pq-pop-quick">
           <button type="button" class="pq-link-btn" data-pq-all>Tout</button>
@@ -4455,25 +4490,16 @@ function pqOpen(ev, col, anchorOverride) {
     setTimeout(() => { try { sInp.focus(); } catch (e) {} }, 0);
   }
   pop.querySelector("[data-pq-all]")?.addEventListener("click", () => {
-    const q = (AGENT_PQ.draft.search || "").trim().toLowerCase();
     for (const it of AGENT_PQ.draft.options) {
-      if (!q || it.value.toLowerCase().includes(q) || (it.lot && it.lot.toLowerCase().includes(q))) {
-        AGENT_PQ.draft.values.add(it.value);
-      }
+      if (pqPopMatchesSearch(it, AGENT_PQ.draft.search)) AGENT_PQ.draft.values.add(it.value);
     }
     pqRenderPopoverList();
     const cntEl = pop.querySelector("[data-pq-selcount]");
     if (cntEl) cntEl.textContent = `${AGENT_PQ.draft.values.size} / ${AGENT_PQ.draft.options.length}`;
   });
   pop.querySelector("[data-pq-none]")?.addEventListener("click", () => {
-    const q = (AGENT_PQ.draft.search || "").trim().toLowerCase();
-    if (!q) AGENT_PQ.draft.values.clear();
-    else {
-      for (const it of AGENT_PQ.draft.options) {
-        if (it.value.toLowerCase().includes(q) || (it.lot && it.lot.toLowerCase().includes(q))) {
-          AGENT_PQ.draft.values.delete(it.value);
-        }
-      }
+    for (const it of AGENT_PQ.draft.options) {
+      if (pqPopMatchesSearch(it, AGENT_PQ.draft.search)) AGENT_PQ.draft.values.delete(it.value);
     }
     pqRenderPopoverList();
     const cntEl = pop.querySelector("[data-pq-selcount]");
@@ -4746,15 +4772,17 @@ document.querySelectorAll(".tab-btn").forEach(btn => {
    donc passé par window.ASSIDUITE, exposé en fin de ce script).
    resolveNiceId (nom Vonage → Nice ID) puis LISTE_ACTIVE_AGENTS[nice].c ;
    fallback listeActiveEntry (matching nom civil / nom de famille). */
-function agentLotOf(a) {
+function agentListeEntryOf(a) {
   try {
     const A = window.ASSIDUITE || {};
-    const nice = typeof A.resolveNiceId === "function" ? A.resolveNiceId((a && a.name) || "") : null;
-    let la = (nice && A.LISTE_ACTIVE_AGENTS && A.LISTE_ACTIVE_AGENTS[nice]) ? A.LISTE_ACTIVE_AGENTS[nice] : null;
-    if (!la && typeof A.listeActiveEntry === "function") la = A.listeActiveEntry({ name: (a && a.name) || "" });
-    return la ? String(la.c || "").trim() : "";
-  } catch (e) { return ""; }
+    const name = (a && a.name) || "";
+    const nice = typeof A.resolveNiceId === "function" ? A.resolveNiceId(name) : null;
+    if (nice && A.LISTE_ACTIVE_AGENTS && A.LISTE_ACTIVE_AGENTS[nice]) return Object.assign({ nice }, A.LISTE_ACTIVE_AGENTS[nice]);
+    return typeof A.listeActiveEntry === "function" ? A.listeActiveEntry({ name }) : null;
+  } catch (e) { return null; }
 }
+function agentCivilNameOf(a) { const la = agentListeEntryOf(a); return la ? String(la.n || "").trim() : ""; }
+function agentLotOf(a) { const la = agentListeEntryOf(a); return la ? String(la.c || "").trim() : ""; }
 /* Une couleur par lot (pas de rouge - réservé aux alertes).
    LOT 3 - Acte et LOT 3 - Heure partagent la même couleur. */
 const LOT_COLORS = {
@@ -5761,12 +5789,15 @@ function render() {
   renderPqChrome();
   const agents = filteredAgents();
   const shownEl = document.getElementById("agents-shown-count");
+  const rawSearchQ = (document.getElementById("agent-search")?.value || "").trim();
+  document.getElementById("agent-search-clear")?.classList.toggle("hidden", !rawSearchQ);
   if (shownEl) {
     const nSteps = AGENT_PQ.steps.length;
     const nSorts = AGENT_PQ.sorts.length;
     const extras = [];
     if (nSteps) extras.push(`${nSteps} filtre${nSteps > 1 ? "s" : ""}`);
     if (nSorts) extras.push(`${nSorts} tri${nSorts > 1 ? "s" : ""}`);
+    if (rawSearchQ) extras.push("recherche");
     shownEl.textContent = extras.length
       ? `${agents.length} / ${STATE.agents.length} agents · ${extras.join(" · ")}`
       : `${agents.length} / ${STATE.agents.length} agents`;
@@ -5793,14 +5824,20 @@ function render() {
     const presenceStyle = getPresenceStyle(a);
     const rowClass = isAgentOffline(a) ? "opacity-40" : "";
 
+    const la = agentListeEntryOf(a);
+    const civil = la ? String(la.n || "").trim() : "";
+    const civilHtml = civil && normAgentSearch(civil) !== normAgentSearch(a.name)
+      ? `<div class="agent-civil-name" title="Nom complet (Liste Active) · Nice ${pqEsc(la.nice || "")}">${pqEsc(civil)}</div>` : "";
+
     return `<tr class="border-b border-slate-100 hover:bg-sky-50/50 transition ${rowClass}" onclick="openModal(${idx})">
       <td class="px-3 py-1.5 font-extrabold text-slate-900">
         <div class="flex items-center gap-2 flex-wrap">
           <span class="w-2 h-2 rounded-full ${stateStyle.dot}"></span>
-          <span class="agent-name hover:text-blue-600 transition">${a.name}</span>
+          <span class="agent-name hover:text-blue-600 transition">${pqEsc(a.name)}</span>
           ${agentLotBadge(a)}
           ${ccaseBadge}
         </div>
+        ${civilHtml}
       </td>
       <td class="px-3 py-1.5">
         ${isNaState(a.agentState)
@@ -5815,7 +5852,7 @@ function render() {
       <td class="px-3 py-1.5 interaction-text text-[8px] font-medium text-slate-600">${a.interactionState || "-"}${a.interactionDuration ? `<span class="duration-text text-[8px] text-slate-400 ml-1 font-medium">${a.interactionDuration}</span>` : ""}${interactionBadges(a) ? `<div class="mt-0.5 flex flex-wrap gap-1">${interactionBadges(a)}</div>` : ""}</td>
       <td class="px-3 py-1.5">${comps}</td>
     </tr>`;
-  }).join("") || `<tr><td colspan="5" class="text-center text-slate-400 py-10 text-[10.5px] font-medium">Aucun agent trouvé${AGENT_PQ.steps.length ? ` · <button type="button" class="underline font-semibold text-teal-600 hover:text-teal-700" onclick="pqClearAll()">Réinitialiser les filtres</button>` : ""}</td></tr>`;
+  }).join("") || `<tr><td colspan="5" class="text-center text-slate-400 py-10 text-[10.5px] font-medium">Aucun agent trouvé${AGENT_PQ.steps.length || activeFilters.size || rawSearchQ ? ` · <button type="button" class="underline font-semibold text-teal-600 hover:text-teal-700" onclick="clearAgentSearchAndFilters()">Effacer la recherche et les filtres</button>` : ""}</td></tr>`;
 
   /* ─── 6. Files & Flux ─── */
   renderQueuesTab();
@@ -6351,7 +6388,19 @@ if (sbToggle) {
   };
 }
 const agentSearchEl = document.getElementById("agent-search");
-if (agentSearchEl) agentSearchEl.addEventListener("input", () => render());
+if (agentSearchEl) {
+  agentSearchEl.addEventListener("input", () => render());
+  agentSearchEl.addEventListener("keydown", e => {
+    if (e.key === "Escape") { agentSearchEl.value = ""; render(); }
+  });
+}
+document.getElementById("agent-search-clear")?.addEventListener("click", () => {
+  agentSearchEl.value = "";
+  render();
+  agentSearchEl.focus();
+});
+/* Les noms civils viennent de assiduite.js, chargé après ce script. */
+document.addEventListener("DOMContentLoaded", () => { if (STATE.agents && STATE.agents.length) render(); });
 
 document.getElementById("refresh").onclick = async () => {
   const btn = document.getElementById("refresh");
