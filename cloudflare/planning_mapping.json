@@ -271,8 +271,8 @@
  },
  "EXTRA_MAPPING": {
   "lunch": {
-   "obs": "PROD",
-   "com": "PROD"
+   "obs": "DEJ",
+   "com": "DEJ"
   },
   "sme support": {
    "obs": "PROD",
@@ -280,6 +280,7 @@
   }
  },
  "OBS_TO_FAM": {
+  "DEJ": "DEJ",
   "PROD": "PROD",
   "FIM": "FORM",
   "DO": "DO",
@@ -312,6 +313,7 @@
   "RECUP",
   "FORM",
   "PROD",
+  "DEJ",
   "NONPLAN",
   "AUTRE"
  ]

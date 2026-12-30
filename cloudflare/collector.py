@@ -2870,7 +2870,7 @@ except Exception:
     openpyxl = None
 
 _PL_MAPPING_PATH = Path(__file__).resolve().parent / "planning_mapping.json"
-_PL_FAM_PRIORITY_DEFAULT = ['CONGE', 'FERIE', 'ABS_NJ', 'ABS_J', 'DEMISSION', 'DEPART', 'RETARD', 'DO', 'RECUP', 'FORM', 'PROD', 'NONPLAN', 'AUTRE']
+_PL_FAM_PRIORITY_DEFAULT = ['CONGE', 'FERIE', 'ABS_NJ', 'ABS_J', 'DEMISSION', 'DEPART', 'RETARD', 'DO', 'RECUP', 'FORM', 'PROD', 'DEJ', 'NONPLAN', 'AUTRE']
 try:
     _PL_MAPPING = json.loads(_PL_MAPPING_PATH.read_text(encoding="utf-8"))
 except Exception:
@@ -2890,7 +2890,9 @@ def _pl_classify(raw_name) -> dict:
     m = _PL_MAPPING["FLASH_ABS_TAG_MAPPING"].get(key) or _PL_MAPPING["EXTRA_MAPPING"].get(key)
     inferred = False
     if not m:
-        if re.match(r"^(voice|chat|e-?mail|mail|back office|assistance|appel|call|wfo|coaching|sme|lunch|pause|dejeuner)", key):
+        if re.match(r"^(lunch|d[ée]jeuner|pause\s*d[ée]j)", key):
+            m = {"obs": "DEJ", "com": "DEJ"}
+        elif re.match(r"^(voice|chat|e-?mail|mail|back office|assistance|appel|call|wfo|coaching|sme|pause)", key):
             m = {"obs": "PROD", "com": "PROD"}
         elif re.match(r"^conge", key):
             m = {"obs": "CONGE", "com": re.sub(r"^conge\s*", "", key).upper() or "CONGE"}
@@ -3077,7 +3079,7 @@ def _pl_finalize_day(rec):
     else:
         primary = next((f for f in _PL_MAPPING["FAM_PRIORITY"] if f in fams), fams[0])
     rec["fam"] = primary
-    rec["flags"] = [f for f in fams if f != primary and f != "PROD" and f != "DO"]
+    rec["flags"] = [f for f in fams if f not in (primary, "PROD", "DO", "DEJ")]
     pseg = [s for s in rec["segs"] if s["fam"] == primary]
     main_seg = None
     if pseg:
